@@ -1,0 +1,31 @@
+## ADDED Requirements
+
+### Requirement: Explicit native admission
+The receiver SHALL keep native admission disabled unless explicitly configured on a selected interface with a reviewed provider and an approved bounded wire contract. The default probe SHALL retain its bodyless behavior.
+
+#### Scenario: A configured session receives a timely grant
+- **WHEN** an admitted sender submits a valid request and its own provider returns an unexpired grant before the deadline
+- **THEN** only that owner reaches Ready, with no media output allocated until a separate authorized start
+
+#### Scenario: Provider or wire contract unavailable
+- **WHEN** native mode is requested without a supported provider or approved request contract
+- **THEN** fail native startup before advertising, without falling back to the local publisher or synthetic policy
+
+#### Scenario: Request exceeds the agreed limit
+- **WHEN** the declaration is ambiguous or larger than the approved bound
+- **THEN** reject and close before allocating the body or calling the provider, without dispatching trailing bytes
+
+### Requirement: Attempt isolation and cleanup
+The receiver SHALL discard stale decisions and cancel denied, expired or disconnected attempts exactly once without exposing secrets in diagnostics.
+
+#### Scenario: A delayed decision races a reconnect
+- **WHEN** the old owner disconnects or times out and a new session reuses its connection number before the prior grant arrives
+- **THEN** the new owner remains unauthorized, the old attempt is cleaned up once and unrelated sessions remain usable
+
+#### Scenario: Denial or expiry
+- **WHEN** a provider rejects admission or an existing grant expires while paused
+- **THEN** stop the affected session, discard pending effects and emit no further output for that owner
+
+### Verification
+
+Run `cargo test --locked --test control` and `cargo test --locked --test sessions` for regressions. For [9.1](../../tasks.md), add and run `cargo test --locked --test pairing` with a deterministic clock and synthetic callbacks. Cover exact size and one byte over, completion just before and at timeout, two simultaneous owners, cancellation and reconnect. Assert allocation and cleanup counts and absence of canary provider data from captured logs. The new target is planned, not present today.
