@@ -8,9 +8,11 @@
 - [x] 1.3 Extract configuration and diagnostics, then pass T0 including restart. [Startup contract](../implement-m0-reference/specs/startup-diagnostics/spec.md) and [local evidence](testing.md#m0-lifecycle-evidence).
 
 ## 2. M1 Transport
-- [ ] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract.
-- [ ] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences.
-- [ ] 2.3 Propose explicit body size limits and allowed methods before accepting any payloads.
+- [x] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract. [Spec](../implement-m1-transport/specs/bounded-reader/spec.md) · [Evidence](../implement-m1-transport/evidence.md#21-bounded-reader)
+- [x] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences. [Spec](../implement-m1-transport/specs/transport-dispatch/spec.md) · [Evidence](../implement-m1-transport/evidence.md#22-transport-dispatch)
+- [x] 2.3 Propose explicit body size limits and allowed methods before accepting any payloads. [Spec](../implement-m1-transport/specs/body-policy/spec.md) · [Evidence](../implement-m1-transport/evidence.md#23-body-policy)
+
+[T1 evidence, source review and proposed limits](m1-transport.md). Reference execution and combined integration remain blocked on M0. No payloads enabled.
 
 ## 3. M2 Discovery
 - [ ] 3.1 Complete the linked discovery change and attach T2 second-host evidence.

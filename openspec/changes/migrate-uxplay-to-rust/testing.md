@@ -10,11 +10,14 @@ From the repository root with stable Rust and the OpenSpec CLI:
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo test --locked --lib transport::replay
 cargo test --locked --test control
 openspec validate --all --strict --no-interactive
 ```
 
 The Rust workflow builds and checks the native executable, lints and tests on Linux, macOS and Windows. Linux also checks formatting and the repository map. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
+
+For T1, `transport::replay` injects chunks into the same connection loop as TCP. The `control` integration target checks the socket adapter separately. See [M1 evidence and source review](m1-transport.md) for the tested revision and comparison limitations.
 
 ## Differential replay protocol (planned)
 
