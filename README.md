@@ -46,6 +46,19 @@ ffmpeg -re -f lavfi -i 'sine=frequency=523:duration=2' -ac 2 -ar 44100 -c:a pcm_
 
 The output is 44.1 kHz stereo signed 16-bit big-endian PCM. For video, use `--receive h264 7000 > received.h264` and send H.264 with in-band parameter sets. Output is Annex B. Only one track over interleaved TCP is accepted. To check both modes with generated inputs, run `cargo build --locked` then `python3 scripts/check_ingress.py` with FFmpeg and libx264 installed.
 
+## Run the YouTube end-to-end relay check
+
+This optional check needs Google Chrome, Python 3 with Playwright, and FFmpeg with WebM, Opus and libx264 support. It contacts YouTube only when invoked. Run in a disposable Python environment:
+
+```sh
+cargo build --locked --bin openplayd
+python3 -m venv .venv
+.venv/bin/python -m pip install playwright==1.66.1
+.venv/bin/python -B scripts/check_youtube.py
+```
+
+On Windows use `.venv\Scripts\python.exe`. The test plays [Big Buck Bunny](https://www.youtube.com/watch?v=aqz-KE-bpKQ) in a fresh headless browser, pauses, seeks, resumes and checks a few seconds in memory. It compares audio samples and decoded moving video frames after **separate** local RTSP sends. No login, user profile, camera, microphone or desktop capture is needed. Do not sign in or disable restrictions if playback is unavailable. It is excluded from CI. A passing relay is **not** a passing [native YouTube AirPlay test](openspec/changes/qualify-youtube-playback/specs/youtube-device/spec.md).
+
 ## Pipe a local HLS playlist to a player
 
 For a trusted, owned clear recording in a local directory, run:

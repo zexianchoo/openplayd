@@ -10,7 +10,9 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | --- | --- |
 | `src/ingress.rs` | Loopback publisher CLI, bounded sequential PCM sessions and binary stdout |
 | `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
-| `scripts/check_ingress.py` | Independent FFmpeg audio and video fidelity checks |
+| `scripts/check_youtube.py` | Manual anonymous YouTube player to local audio/video relay check |
+| `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
+| `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
@@ -60,7 +62,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 - Read your issue, integration prerequisites, [source map](openspec/changes/migrate-uxplay-to-rust/design.md) and [test gate](openspec/changes/migrate-uxplay-to-rust/testing.md). Use one branch/worktree per issue. Never edit a sibling worktree or publish to main from a worker.
 - If a prerequisite has not landed, work on separable fixtures and interfaces first. Do not duplicate the prerequisite. Record integration blockers in the handoff.
-- Keep the default listener local. No implicit multicast or external network in tests. Use owned clear fixtures and deterministic clocks. Do not import protected playback components, credentials or private captures.
+- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube check may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. Do not import protected playback components, credentials or private captures.
 - Check existing tests first. Add a failing regression case before fixing a bug. Keep parsing independent of sockets and rendering. Bound inputs and queues. Return errors instead of panicking on sender data.
 - Credit upstream adaptations with path, revision, notices and change date. Review new dependency licenses. Avoid unrelated lockfile changes.
 

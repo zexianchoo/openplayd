@@ -16,6 +16,10 @@ openspec validate --all --strict --no-interactive
 
 The Rust workflow builds and checks the native executable, lints and tests on Linux, macOS and Windows. Linux also checks formatting and the repository map. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
 
+## YouTube end-to-end checks
+
+See the [opt-in player test](../qualify-youtube-playback/tasks.md) for browser playback through separate local PCM and H.264 sessions. This is an additional T5/T7 interoperability test, not an ordinary contributor requirement or certificate of sender support. An unavailable player blocks it. Do not substitute generated material for this case. Track direct playback and OS mirroring in separate device results.
+
 ## Differential replay protocol (planned)
 
 1. Build the [pinned reference](design.md) separately. Use an isolated test network, one receiver at a time, same sender, fixture, OS and backend. Record build flags and versions. Ordinary CI reads reviewed baselines, not the live upstream branch.

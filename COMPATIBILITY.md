@@ -40,6 +40,10 @@ At the historical preflight revision only:
 
 **Not run.** No unmodified build or reviewed comparison fixtures from #1 were available here for [UxPlay v1.73.7](openspec/changes/migrate-uxplay-to-rust/design.md) (`df67c212a433cf6dda3676dd40c097900d24e645`). No parity or approved difference is recorded.
 
+## YouTube browser relay
+
+[Two real player runs](openspec/changes/qualify-youtube-playback/tasks.md) on macOS arm64 passed pause, seek and resume in anonymous headless Chrome. After conversion, each separate loopback RTSP audio stream matched the sent samples and each video stream matched all 20 decoded frames. This is an opt-in interoperability check. It is **not** a YouTube AirPlay target, native screen mirroring, an audio/video sync test or a physical sender result.
+
 ## Physical senders
 
 All rows are unverified. **Blocked** means no complete sender-to-output path is available, not that a device failed. Discovery is opt-in and has not been tested from a second host. No sender model or OS version was tested. The OS names are targets, not support claims.

@@ -3,7 +3,8 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess as sp
-import tempfile
+import re
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / 'target/debug' / ('openplayd.exe' if os.name == 'nt' else 'openplayd')
@@ -16,20 +17,21 @@ def ff(*args, data=None):
 
 
 def publish(mode, source, fmt):
-    with tempfile.TemporaryFile() as capture, sp.Popen(
-        [BIN, '--receive', mode, '0'], stdout=capture, stderr=sp.PIPE
-    ) as receiver:
+    # Read concurrently to avoid filling a pipe. Do not persist the sample.
+    with ThreadPoolExecutor(1) as pool, sp.Popen(
+            [BIN, '--receive', mode, '0'], stdout=sp.PIPE, stderr=sp.PIPE) as receiver:
         try:
-            line = receiver.stderr.readline().decode().strip()
-            if not line.startswith('openplayd: RTSP on 127.0.0.1:'):
-                raise RuntimeError('listener unavailable')
-            url = 'rtsp://' + line.rsplit(' ', 1)[-1] + '/stream'
-            ff(*fmt, '-i', 'pipe:0', '-c', 'copy', '-f', 'rtsp',
-               '-rtsp_transport', 'tcp', url, data=source)
+            line = pool.submit(receiver.stderr.readline, 128).result(timeout=5)
+            match = re.fullmatch(rb'openplayd: RTSP on 127\.0\.0\.1:([0-9]{1,5})\n', line)
+            if not match:
+                raise RuntimeError('receiver unavailable')
+            port = int(match[1])
+            output = pool.submit(receiver.stdout.read, 8_000_000)
+            ff(*fmt, '-i', 'pipe:0', '-c', 'copy', '-f', 'rtsp', '-rtsp_transport', 'tcp',
+               f'rtsp://127.0.0.1:{port}/stream', data=source)
             if receiver.wait(timeout=5) != 0:
-                raise RuntimeError(receiver.stderr.read().decode())
-            capture.seek(0)
-            return capture.read()
+                raise RuntimeError('receiver failed')
+            return output.result(timeout=5)
         finally:
             if receiver.poll() is None:
                 receiver.kill()
