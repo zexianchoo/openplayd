@@ -43,3 +43,4 @@ jobs:
         run: cargo fmt --check
       - if: runner.os == 'Linux'
         run: python3 scripts/check_agents.py
+      - run: python scripts/compare_m0.py

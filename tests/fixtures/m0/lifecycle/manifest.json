@@ -1,0 +1,19 @@
+{
+  "id": "m0/lifecycle",
+  "gate": "T0",
+  "baseline": "specification-only",
+  "provenance": "Original synthetic openplayd probe and process observations for issue #1. No captures or UxPlay output.",
+  "license": "GPL-3.0-only",
+  "seed": null,
+  "segments": ["OPTIONS * RTSP/1.0\r\nCSeq: 01\r\nX-Test: synthetic-marker\r\n\r\n"],
+  "ticks_ms": [0],
+  "invalid_args": ["--port", "synthetic-marker"],
+  "expected": {
+    "invalid": [1, "openplayd: usage: openplayd [--port PORT]\n"],
+    "listening": "openplayd: RTSP on 127.0.0.1:{port}\n",
+    "occupied": [1, "openplayd: port in use\n"],
+    "response": "RTSP/1.0 200 OK\r\nCSeq: 01\r\nPublic: OPTIONS\r\nContent-Length: 0\r\n\r\n",
+    "shutdown": "terminated",
+    "restart": "same-port"
+  }
+}

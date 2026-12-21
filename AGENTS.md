@@ -8,16 +8,21 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 | Path | Responsibility |
 | --- | --- |
-| `src/main.rs` | Binary, listener and connection admission |
-| `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
+| `src/main.rs` | Process exit, probe selection, listener and connection admission |
+| `src/lib.rs` | Library exports and per-connection entry point |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Native builds, Clippy and tests on three platforms, format and map on Linux |
+| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle and feature checks |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
-| `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
+| `openspec/changes/migrate-uxplay-to-rust/` | Source mapping, M0 reference ledger, milestones, test gates and evidence |
+| `src/config.rs` | Immutable loopback configuration, capability and admission limits, CLI tests |
+| `src/diagnostics.rs` | Closed set of process and worker events, safe stderr output |
+| `tests/fixtures/` | Synthetic case manifests, provenance and frozen expected results |
+| `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
+| `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 
