@@ -16,3 +16,4 @@ Issue or OpenSpec task, affected behavior and intentional differences from UxPla
 - [ ] No private media, secrets or identifying logs are included.
 
 - [ ] Reviewed AGENTS.md and updated any changed paths, responsibilities, commands or invariants.
+- [ ] Linked each assigned task to its own OpenSpec spec, updated evidence and blockers, and ran strict validation.

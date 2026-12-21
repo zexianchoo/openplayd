@@ -28,6 +28,18 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 - Check existing tests first. Add a failing regression case before fixing a bug. Keep parsing independent of sockets and rendering. Bound inputs and queues. Return errors instead of panicking on sender data.
 - Credit upstream adaptations with path, revision, notices and change date. Review new dependency licenses. Avoid unrelated lockfile changes.
 
+## OpenSpec is part of every assigned task
+
+- Start one spec-driven change per milestone in `openspec/changes/<change-id>/`. Include `proposal.md`, `design.md` and `tasks.md`. Link the GitHub issue, parent migration task IDs and acceptance gate. Reuse the change when continuing work.
+- Create a **separate `specs/<capability>/spec.md` for each numbered task** inside that change. Map each task ID to its spec in `tasks.md`. Describe observable behavior with SHALL requirements and WHEN/THEN scenarios for success and failure. Include the test command or manual procedure and expected result. Backfill missing specs for work already underway.
+- Update OpenSpec **as work progresses**, not only at handoff. At each checkpoint record what passed, failed or remains blocked, with reproducible evidence in the change. Update only your assigned rows in the parent checklist. Keep unsupported claims unchecked. Commit specs alongside the behavior they describe.
+- Keep proposals separate from implemented contracts in `openspec/specs/`. Reconcile the latter on integration. Refresh the repository map when adding or archiving a change. Do not duplicate unrelated milestones or overwrite another contributor's evidence.
+
+## Pull requests and integration
+
+- For the M0–M7 migration, workers may push their own scoped branches and open PRs without waiting for manual owner review. Reference the issue and include verification and remaining gaps. Use a draft for blocked integration.
+- The coordinator handles merges in dependency order. Check the combined diff, resolve conflicts, run the checks below and require passing CI before merging. Do not bypass repository protections, self-approve reviews, or force-push shared history. Merge permission does not authorize a release or a claim of device compatibility.
+
 ## Before handoff
 
 Run from the repository root with stable Rust. Stage new paths before checking the map.
