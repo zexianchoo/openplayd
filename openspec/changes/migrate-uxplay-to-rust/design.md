@@ -38,7 +38,17 @@ Paths are relative to the pinned tree. C files include their companion headers. 
 
 ### State, callbacks and cleanup
 
-Proposed internal state: `Connected -> Authorizing -> Ready -> Streaming <-> Paused`. Any state can enter `Closing -> Closed`. Discovery belongs to the listener. Queries such as OPTIONS do not mutate a session. A successful policy decision is required for Ready. An invalid transition produces an explicit error without allocating a renderer. This is an internal model, not a claim that every sender emits the same method sequence.
+Internal state: `Connected -> Authorizing -> Ready -> Streaming <-> Paused`. Any live state can enter `Closing -> Closed`. Discovery belongs to the listener. Queries such as OPTIONS do not mutate a session. A successful policy decision is required for Ready. An invalid transition produces an explicit error without allocating a renderer. This is an internal model, not a claim that every sender emits the same method sequence.
+
+#### M3 adapter boundary (#4)
+
+The isolated `session::Registry` takes a connection limit and an authorization timeout. Each admission gets a fresh handle, a nonblocking `auth::Provider` and a `Shutdown` adapter. Drive `advance_to` with monotonic elapsed time before dispatch and while idle. It polls pending attempts after `Authorize`. Timeout takes precedence over a result at the deadline. A denial, an already expired decision or the expiry of a live grant closes only that owner.
+
+Capture a `Ticket` when starting work. A completion must match both the admission and the flush generation. Each owner queues at most 16 effects and 16 KiB of owned completion data. These are internal limits, not RTSP body allowances. Flush replaces pending effects with a reset to the desired state. Effects are requests, not playback acknowledgments. Stop and EOF bypass the queue. Call `shutdown` explicitly to observe cleanup errors.
+
+M1 (#2) is not integrated here. A future transport adapter must associate the admitted connection with its handle, route EOF and cancellation, drive deadlines, and supply reader, writer and worker shutdown hooks. This does not add wire methods. The M3 rows above are a responsibility map only: the modules and synthetic policy fixtures are original GPL-3.0-only Rust, with no upstream source adaptation or new dependency. No real provider has been selected or reviewed. Review its provenance and rerun T3 before enabling one.
+
+#### Callback mapping
 
 | C callback family in `lib/raop.h` | Rust contract | Invariant |
 |---|---|---|

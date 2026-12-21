@@ -1,5 +1,8 @@
-//! Loopback RTSP control channel. No media or authentication support yet.
+//! Loopback RTSP control channel and a separate, unwired session model.
+pub mod auth;
 mod rtsp;
+pub mod session;
+
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::TcpStream,

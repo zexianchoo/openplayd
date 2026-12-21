@@ -10,9 +10,21 @@ The daemon SHALL run headless protocol tests without linking UxPlay or loading a
 ### Requirement: Session ownership
 The receiver SHALL isolate per-session resources and serialize state transitions. Unauthorized sessions SHALL NOT allocate media sinks.
 
+#### Scenario: Invalid transition
+- **WHEN** a connected session requests streaming before authorization
+- **THEN** the session returns an explicit error without changing state or allocating output
+
 #### Scenario: Authorization denied
 - **WHEN** an authorization provider denies a session
 - **THEN** no media worker starts and a different session remains unaffected
+
+#### Scenario: Authorization timeout or expiry
+- **WHEN** a pending decision times out or an authorization grant expires
+- **THEN** the session initiates cleanup once and rejects new output work
+
+#### Scenario: Late completion after session replacement
+- **WHEN** a completion from a previous generation arrives after a registry slot is reused
+- **THEN** the registry ignores it without changing the replacement session's state or buffers
 
 #### Scenario: Simultaneous close events
 - **WHEN** an EOF and a stop event arrive for the same session

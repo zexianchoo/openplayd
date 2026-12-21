@@ -29,7 +29,7 @@ Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 
 ## Design and license
 
-The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
+The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Its [session lifecycle model](openspec/changes/migrate-uxplay-to-rust/testing.md#t3-synthetic-sessions) runs in synthetic tests only. The probe does not create sessions or install an authorization provider.
 
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 
