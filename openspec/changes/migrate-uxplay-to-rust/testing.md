@@ -1,6 +1,6 @@
 # Migration test plan
 
-Only the local RTSP tests exist today. T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+Local RTSP tests and isolated T6 fixture tests run headless. The T0–T7 matrix lists acceptance criteria, **not** results. No external media, reference binary, comparison runner or lab devices are needed for ordinary tests.
 
 ## Run today
 
@@ -11,6 +11,9 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo test --locked --test control
+cargo test --locked --test hls
+cargo test --locked --lib playback::
+python3 scripts/check_agents.py
 openspec validate --all --strict --no-interactive
 ```
 
@@ -36,6 +39,8 @@ The Rust workflow runs formatting, lint and tests on Linux, macOS and Windows. R
 | T5 Video/output | Feed timestamped clear color bars plus tone into null and real sinks. Change dimensions, pause, lose a frame, stall sink, disconnect. | Format precedes frames. Recover at next supported sync frame. No stale output after reset. Sink failure surfaces and cleanup still completes. Measure synchronization below. |
 | T6 HLS | Local fixture server with two language tracks, seek during delayed response, playlist replacement, missing segment, stop during retry. | Selected language persists. Only latest seek commits. Bounded retries end with explicit failure. No requests after cancellation completes. |
 | T7 Release | 100 connect/stop cycles, 30-minute clear A/V run and device matrix below. | Zero panics, deadlocks, leaked session slots or unexpected disconnects. Every advertised combination has evidence. |
+
+See [T6 fixture evidence](../implement-m6-hls/evidence.md) for issue #7. Session and real output integration remain separate.
 
 ## Measurement and device runs
 

@@ -31,6 +31,8 @@ Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 
 The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
 
+`cargo test --locked --test hls` exercises the [isolated HLS controller](src/playback/) with synthetic playlists, an ephemeral loopback server and a test output. It does not enable HLS in the daemon. See the [T6 fixture results and limits](openspec/changes/implement-m6-hls/evidence.md).
+
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 
 ## Specifications

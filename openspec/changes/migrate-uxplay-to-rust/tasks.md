@@ -24,8 +24,10 @@
 - [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence.
 
 ## 7. M6 HLS
-- [ ] 7.1 Implement per-session playlist storage, language selection and request cancellation.
-- [ ] 7.2 Add acknowledged seek, rate and stop operations. Pass T6 with local fixtures.
+- [x] 7.1 Implement [per-session playlist storage, language selection and request cancellation](../implement-m6-hls/specs/playlist-lifecycle/spec.md).
+- [x] 7.2 Add [acknowledged seek, rate and stop operations](../implement-m6-hls/specs/playback-commands/spec.md). Pass T6 with local fixtures.
+
+Both [M6 tasks](../implement-m6-hls/tasks.md) passed with [isolated local fixtures](../implement-m6-hls/evidence.md) at `9771e1c`. Daemon integration still requires #4 and #6.
 
 ## 8. M7 Release
 - [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations.
