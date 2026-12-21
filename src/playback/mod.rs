@@ -1,5 +1,6 @@
-//! Isolated control for owned, clear HLS fixtures. Not wired to the RTSP listener.
+//! Local clear HLS control and ordered TS output, independent of RTSP.
 mod controller;
+mod local;
 mod playlist;
 mod sessions;
 mod store;
@@ -8,6 +9,7 @@ pub use controller::{
     Command, Completion, FetchError, MAX_SEGMENT_BYTES, Output, OutputError, PlaybackController,
     Rate, RequestId, SegmentSource, Snapshot,
 };
+pub use local::write_hls;
 pub use sessions::{PlaybackSession, PlaybackSessions, SessionError};
 pub use store::PlaylistStore;
 

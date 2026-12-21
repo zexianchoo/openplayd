@@ -54,6 +54,10 @@ impl PlaylistStore {
         &self.tracks[self.selected].0
     }
 
+    pub(super) fn starts(&self) -> Vec<Duration> {
+        self.tracks[self.selected].1.starts()
+    }
+
     pub(super) fn locate(&self, position: Duration) -> Result<(&str, Duration), Error> {
         self.tracks[self.selected].1.locate(position)
     }

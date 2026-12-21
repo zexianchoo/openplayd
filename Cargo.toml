@@ -20,3 +20,6 @@ ctrlc = "3.5.4"
 if-addrs = { version = "0.15", optional = true }
 mdns-sd = { version = "0.23.1", default-features = false, optional = true }
 gstreamer-app = { version = "0.25.2", features = ["v1_20"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32", features = ["fs"] }
