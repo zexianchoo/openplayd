@@ -1,5 +1,16 @@
 ## ADDED Requirements
 
+### Requirement: Real-time headless observation
+The optional GStreamer soak SHALL measure 1,800 consecutive one-second slots after ten warm-up slots and distinguish headless sink delivery from physical device output.
+
+#### Scenario: A scheduled marker is absent
+- **WHEN** the clock misses a whole slot, a callback fails to arrive or the paired timestamps differ
+- **THEN** the test fails rather than dropping the slot from the p95 calculation
+
+#### Scenario: Complete run
+- **WHEN** both headless sinks observe all markers
+- **THEN** absolute callback-time difference p95 is at most 80 ms, every enqueue fits the queue limits and both pipelines return to NULL in under two seconds
+
 ### Requirement: Repeatable loopback preflight
 The [#8](https://github.com/zexianchoo/openplayd/issues/8) [task 8.1](../../../migrate-uxplay-to-rust/tasks.md#8-m7-release) preflight SHALL exercise 100 consecutive connections on an ephemeral loopback listener using synthetic OPTIONS requests. It SHALL report test-process RSS every ten cycles or mark the sample unavailable. It SHALL NOT count a connection as a receiver session.
 

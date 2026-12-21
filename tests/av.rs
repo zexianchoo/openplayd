@@ -365,6 +365,23 @@ mod native {
 
     #[test]
     fn native_paired_headless_callbacks() {
+        paired(false);
+    }
+
+    #[test]
+    #[ignore = "30 minutes plus 10 s warm-up, manual T7 headless test"]
+    fn realtime_native_soak() {
+        paired(true);
+    }
+
+    struct WallClock(Instant);
+    impl Clock for WallClock {
+        fn now(&self) -> Duration {
+            self.0.elapsed()
+        }
+    }
+
+    fn paired(realtime: bool) {
         gst::init().unwrap();
         let (audio, arx) = endpoint(TONE);
         let (video, vrx) = endpoint(FLASH);
@@ -387,13 +404,32 @@ mod native {
             .unwrap();
         source.link(&audio).unwrap();
         pipeline.set_state(gst::State::Playing).unwrap();
-        let clock = VirtualClock::default();
         let renderer = GstVideo::new(video.clone().upcast(), VIDEO).unwrap();
-        let mut av = Av::new(&clock, Pcm { pipeline, source }, renderer, AUDIO, VIDEO).unwrap();
+        let simulated = VirtualClock::default();
+        let wall = WallClock(Instant::now());
+        let clock: &dyn Clock = if realtime { &wall } else { &simulated };
+        let mut av = Av::new(clock, Pcm { pipeline, source }, renderer, AUDIO, VIDEO).unwrap();
+        let start = clock.now();
         let mut offsets = Vec::new();
         for n in 0..1810 {
+            let due = start + Duration::from_secs(n.into());
+            if realtime {
+                std::thread::sleep(due.saturating_sub(clock.now()));
+                assert!(
+                    clock.now() < due + Duration::from_secs(1),
+                    "missed slot {n}"
+                );
+            }
             av.push_audio(0, tone(n)).unwrap();
+            assert_eq!(av.audio_queued(), (1, 4));
             av.push_video(flash(0, n)).unwrap();
+            assert_eq!(
+                av.video_queued(),
+                Limits {
+                    frames: 1,
+                    bytes: 8
+                }
+            );
             let step = av.poll().unwrap();
             assert_eq!(step.audio, Some(n));
             assert_eq!(step.video, Progress::Presented);
@@ -404,7 +440,18 @@ mod native {
             if n >= 10 {
                 offsets.push(at.max(vt).duration_since(at.min(vt)));
             }
-            clock.advance(Duration::from_secs(1));
+            simulated.advance(Duration::from_secs(1));
+            if realtime && n % 300 == 0 {
+                eprintln!("observed marker {n} at {:?}", clock.now());
+            }
+        }
+        if realtime {
+            let end = start + Duration::from_secs(1810);
+            std::thread::sleep(end.saturating_sub(clock.now()));
+            eprintln!(
+                "wall time {:?}, audio peak 1/4 B, video peak 1/8 B",
+                clock.now() - start
+            );
         }
         let start = Instant::now();
         av.close().unwrap();

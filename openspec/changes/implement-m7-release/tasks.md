@@ -8,6 +8,8 @@ Update each item when evidence changes. A checked subtask is not acceptance of t
 
 ## 8.1 [Compatibility matrix](specs/compatibility-matrix/spec.md)
 
+The manual headless soak is `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture` with GStreamer available. It never selects a device. Do not count the accelerated callback check as this measurement. Each scheduled second is a separate monotonic deadline, including ten warm-up seconds before the 1,800 measured pairs. The test checks both queue levels on every enqueue and samples callback times rather than comparing assigned timestamps alone.
+
 - [x] 8.1.1 Run the local preflight (`fa1f561`). `cargo test --locked --test soak -- --nocapture --test-threads=1` passed five tests, including 100 connections and synthetic sync boundary and missing-marker cases. An earlier macOS error setting a timeout after close was resolved by keeping the original read timeout. See [measurements and fixture hashes](../../../COMPATIBILITY.md#simulated-sender-and-synthetic-timing).
 - [x] 8.1.2 Record [unsupported combinations](../../../COMPATIBILITY.md#physical-senders) (`5167544`). Six receiver/sender rows, eight blocked feature cells each, no hardware runs. [Reference comparison](../../../COMPATIBILITY.md#reference-comparison) not run.
 - [ ] 8.1.3 Collect T0–T6 evidence and integrated T7 results. Blocked on #1–#7, including real session teardown counters, 30 minutes of clear sink observations and fault runs. See [integration requirements](../../../COMPATIBILITY.md#integration-needed-before-promotion).
