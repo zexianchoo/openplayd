@@ -1,0 +1,12 @@
+## ADDED Requirements
+
+### Requirement: Explicit clear stream receiver
+The receiver SHALL restrict the one-shot clear profile to loopback, one client, one track and a matching local output type. It SHALL enforce a 4096-byte ANNOUNCE limit and reject ambiguous framing before reading a body.
+
+#### Scenario: Normal publication
+- **WHEN** a local publisher negotiates the selected format with ANNOUNCE, SETUP and RECORD and sends interleaved RTP
+- **THEN** the receiver emits the corresponding clear elementary stream to stdout and closes the session after TEARDOWN or EOF
+
+#### Scenario: Invalid sequence
+- **WHEN** media arrives before RECORD or the stream type does not match the selected profile
+- **THEN** no payload is emitted and the receiver closes the invalid connection

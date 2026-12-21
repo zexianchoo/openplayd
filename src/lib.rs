@@ -3,7 +3,7 @@ mod control;
 mod transport;
 pub mod wire;
 
-pub use transport::serve;
+pub use transport::{Profile, receive, serve};
 pub mod auth;
 #[cfg(feature = "discovery")]
 pub mod discovery;

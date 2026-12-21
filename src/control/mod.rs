@@ -3,7 +3,7 @@ mod request;
 mod response;
 
 pub(crate) use frame::Frame;
-use request::{Method, Request, Target};
+pub(crate) use request::{Method, Request, Target};
 pub(crate) use response::Response;
 
 /// Only RTSP/1.0 reaches method dispatch. No HTTP fallback or body handler.

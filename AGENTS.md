@@ -1,6 +1,6 @@
 # Working on openplayd
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant OpenSpec before editing. This is an independent GPL-3.0-only Rust rewrite of UxPlay. The current daemon is a loopback RTSP probe, not a working AirPlay receiver. Never present proposed features as available.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant OpenSpec before editing. This is an independent GPL-3.0-only Rust rewrite of UxPlay. The default daemon is a loopback RTSP probe. Opt-in clear RTP is not Apple screen mirroring. Never present proposed features as available.
 
 ## Repository map
 
@@ -8,6 +8,10 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 | Path | Responsibility |
 | --- | --- |
+| `src/ingress.rs` | Explicit one-shot loopback publisher CLI and binary stdout |
+| `scripts/check_ingress.py` | Independent FFmpeg audio and video fidelity checks |
+| `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
+| `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/main.rs` | Binary, listener and connection admission |
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
@@ -29,7 +33,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter and offline registration tests |
 | `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
 | `src/auth/` | Nonblocking per-session policy interface and expiring decisions, no real provider |
-| `src/session/` | Isolated lifecycle reducer, bounded effects, session registry and ordered shutdown |
+| `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry and ordered shutdown |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
 | `src/media/` | Audio clock and RTP reordering, clear frame reassembly and bounded video queue |
@@ -40,7 +44,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
 | `openspec/changes/implement-m5-video/` | Clear-video and renderer contracts, evidence and outstanding T5 gates |
-| `src/playback/` | Isolated HLS fixture playlists, per-session selection, cancellation and output acknowledgements |
+| `src/playback/` | Session-scoped HLS fixture playlists, per-session selection, cancellation and output acknowledgements |
 | `tests/hls.rs` | T6 loopback fixture server and HLS controller regression tests |
 | `openspec/changes/implement-m6-hls/` | Isolated playlist lifecycle and playback command contracts, T6 evidence and integration boundaries |
 | `tests/soak/` | M7 loopback connection preflight and synthetic sink timing checks, not session or device evidence |

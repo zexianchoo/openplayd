@@ -1,4 +1,4 @@
-//! Isolated lifecycle model. The RTSP probe does not create sessions.
+//! Connection lifecycle model. Used by clear ingress, never by the default probe.
 mod events;
 mod registry;
 mod state;

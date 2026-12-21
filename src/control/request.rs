@@ -1,23 +1,27 @@
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Method<'a> {
+pub(crate) enum Method<'a> {
     Options,
     Other(&'a str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Target<'a> {
+pub(crate) enum Target<'a> {
     Asterisk,
     Resource(&'a str),
 }
 
-pub(super) struct Request<'a> {
+pub(crate) struct Request<'a> {
     pub method: Method<'a>,
     pub target: Target<'a>,
     pub seq: &'a str,
+    pub length: usize,
+    pub content_type: Option<&'a str>,
+    pub transport: Option<&'a str>,
+    pub session: Option<&'a str>,
 }
 
 #[derive(Debug)]
-pub(super) enum ParseError {
+pub(crate) enum ParseError {
     RequestLine,
     Header,
     Sequence,
@@ -25,7 +29,15 @@ pub(super) enum ParseError {
 }
 
 impl<'a> Request<'a> {
-    pub(super) fn parse(frame: &'a [u8]) -> Result<Self, ParseError> {
+    pub(crate) fn parse(frame: &'a [u8]) -> Result<Self, ParseError> {
+        Self::parse_with_policy(frame, false)
+    }
+
+    pub(crate) fn parse_ingress(frame: &'a [u8]) -> Result<Self, ParseError> {
+        Self::parse_with_policy(frame, true)
+    }
+
+    fn parse_with_policy(frame: &'a [u8], ingress: bool) -> Result<Self, ParseError> {
         use ParseError::*;
 
         let mut lines = std::str::from_utf8(frame)
@@ -53,7 +65,10 @@ impl<'a> Request<'a> {
         };
 
         let mut seq = None;
-        let mut has_length = false;
+        let mut length = None;
+        let mut content_type = None;
+        let mut transport = None;
+        let mut session = None;
         for line in lines {
             let (name, value) = line.split_once(':').ok_or(Header)?;
             if name.is_empty()
@@ -71,10 +86,31 @@ impl<'a> Request<'a> {
                 value.parse::<u32>().map_err(|_| Sequence)?;
                 seq = Some(value);
             } else if name.eq_ignore_ascii_case("Content-Length") {
-                if has_length || value != "0" {
+                if length.is_some()
+                    || value.is_empty()
+                    || !value.bytes().all(|b| b.is_ascii_digit())
+                {
                     return Err(Framing);
                 }
-                has_length = true;
+                let size = value.parse::<usize>().map_err(|_| Framing)?;
+                if size > 4096
+                    || (value != "0" && !(ingress && method == Method::Other("ANNOUNCE")))
+                {
+                    return Err(Framing);
+                }
+                length = Some(size);
+            } else if ingress && name.eq_ignore_ascii_case("Content-Type") {
+                if content_type.replace(value).is_some() {
+                    return Err(Header);
+                }
+            } else if ingress && name.eq_ignore_ascii_case("Transport") {
+                if transport.replace(value).is_some() {
+                    return Err(Header);
+                }
+            } else if ingress && name.eq_ignore_ascii_case("Session") {
+                if session.replace(value).is_some() {
+                    return Err(Header);
+                }
             } else if name.eq_ignore_ascii_case("Transfer-Encoding") {
                 return Err(Framing);
             }
@@ -83,6 +119,10 @@ impl<'a> Request<'a> {
             method,
             target,
             seq: seq.ok_or(Sequence)?,
+            length: length.unwrap_or_default(),
+            content_type,
+            transport,
+            session,
         })
     }
 }
