@@ -10,35 +10,51 @@ pub enum Capabilities {
 }
 
 pub struct Config {
-    port: u16,
+    pub endpoint: Endpoint,
     pub capabilities: Capabilities,
+}
+
+pub enum Endpoint {
+    Loopback(SocketAddrV4),
+    #[cfg(feature = "discovery")]
+    Advertised(std::net::SocketAddr),
 }
 
 impl Config {
     pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Self, ()> {
-        let port = match args.next() {
-            None => 7000,
+        let local = |port| Endpoint::Loopback(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+        let endpoint = match args.next() {
+            None => local(7000),
             Some(flag) if flag == "--port" => {
                 let value = args.next().ok_or(())?;
                 let digits = value.to_str().ok_or(())?;
-                if args.next().is_some()
-                    || digits.len() > 5
-                    || !digits.bytes().all(|b| b.is_ascii_digit())
-                {
+                if digits.len() > 5 || !digits.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(());
                 }
-                digits.parse().map_err(|_| ())?
+                local(digits.parse().map_err(|_| ())?)
+            }
+            #[cfg(feature = "discovery")]
+            Some(flag) if flag == "--advertise" || flag == "--bind" => {
+                let second = args.next().ok_or(())?;
+                let third = args.next().ok_or(())?;
+                let value = if flag == "--advertise" && second == "--bind" {
+                    third
+                } else if flag == "--bind" && third == "--advertise" {
+                    second
+                } else {
+                    return Err(());
+                };
+                Endpoint::Advertised(value.to_str().ok_or(())?.parse().map_err(|_| ())?)
             }
             Some(_) => return Err(()),
         };
+        if args.next().is_some() {
+            return Err(());
+        }
         Ok(Self {
-            port,
+            endpoint,
             capabilities: Capabilities::OptionsOnly,
         })
-    }
-
-    pub fn address(&self) -> SocketAddrV4 {
-        SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port)
     }
 }
 
@@ -46,18 +62,45 @@ impl Config {
 mod tests {
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<SocketAddrV4, ()> {
-        Config::parse(args.iter().map(OsString::from)).map(|config| config.address())
+    fn parse(args: &[&str]) -> Result<Endpoint, ()> {
+        Config::parse(args.iter().map(OsString::from)).map(|config| config.endpoint)
     }
 
     #[test]
-    fn only_the_port_can_change() {
-        assert_eq!(parse(&[]).unwrap().to_string(), "127.0.0.1:7000");
+    fn port_alone_is_always_loopback() {
+        assert!(
+            matches!(parse(&[]), Ok(Endpoint::Loopback(addr)) if addr.to_string() == "127.0.0.1:7000")
+        );
         for port in [0, 1, 7001, 65535] {
-            assert_eq!(
-                parse(&["--port", &port.to_string()]),
-                Ok(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+            assert!(matches!(parse(&["--port", &port.to_string()]),
+                Ok(Endpoint::Loopback(addr)) if addr == SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)));
+        }
+    }
+
+    #[test]
+    fn discovery_is_an_exclusive_explicit_pair() {
+        let addr = "192.0.2.5:0";
+        for args in [
+            ["--advertise", "--bind", addr],
+            ["--bind", addr, "--advertise"],
+        ] {
+            #[cfg(feature = "discovery")]
+            assert!(
+                matches!(parse(&args), Ok(Endpoint::Advertised(socket)) if socket.to_string() == addr)
             );
+            #[cfg(not(feature = "discovery"))]
+            assert!(parse(&args).is_err());
+        }
+        for args in [
+            &["--bind", addr][..],
+            &["--advertise", "--bind"],
+            &["--advertise", "--bind", "example.invalid:0"],
+            &["--advertise", "--bind", addr, "--advertise"],
+            &["--advertise", "--bind", addr, "--bind", addr],
+            &["--advertise", "--bind", addr, "--port", "0"],
+            &["--port", "0", "--advertise", "--bind", addr],
+        ] {
+            assert!(parse(args).is_err());
         }
     }
 

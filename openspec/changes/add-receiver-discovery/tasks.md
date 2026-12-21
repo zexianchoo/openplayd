@@ -2,7 +2,7 @@ Mapped to [M2 task 3.1](../migrate-uxplay-to-rust/tasks.md#3-m2-discovery). See 
 
 ## 1. Configuration and transport
 
-- [ ] 1.1 Test default loopback mode and reject incomplete or unsafe LAN options. [Opt-in cases](../implement-m2-discovery/specs/discovery-acceptance/spec.md#requirement-offline-opt-in-and-interface-gate) pass at the library boundary. Process tests await #2.
+- [x] 1.1 Test default loopback mode and reject incomplete or unsafe LAN options. [Opt-in cases](../implement-m2-discovery/specs/discovery-acceptance/spec.md#requirement-offline-opt-in-and-interface-gate) and [daemon process tests](../implement-m2-discovery/evidence.md#combined-daemon-follow-up-base-f3f08dd) pass on macOS.
 - [x] 1.2 Add explicit interface selection and bind before publishing. [Specific interface selected](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-specific-interface-selected) and [bound probe](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-bound-probe) cover the listener owner.
 
 ## 2. Discovery lifecycle
@@ -15,4 +15,4 @@ Mapped to [M2 task 3.1](../migrate-uxplay-to-rust/tasks.md#3-m2-discovery). See 
 
 - [ ] 3.1 Run formatting, Clippy and tests on Linux, macOS and Windows. macOS passed locally. [Missing runs](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-missing-or-inconclusive-run) cannot certify the matrix.
 - [ ] 3.2 Resolve the service and complete an OPTIONS exchange from a second LAN host. Record OS, interface, result and shutdown behavior per [trusted LAN acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance).
-- [x] 3.3 [Document trusted-network usage](../../../README.md#discovery-tests-library-only) and distinguish discovery from media support per [bound probe](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-bound-probe) and [trusted LAN acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance).
+- [x] 3.3 [Document trusted-network usage](../implement-m2-discovery/design.md#migration-plan) and distinguish discovery from media support per [bound probe](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-bound-probe) and [trusted LAN acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance).
