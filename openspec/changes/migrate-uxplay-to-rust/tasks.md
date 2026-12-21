@@ -16,8 +16,10 @@
 - [ ] 4.2 Add authorization provider boundary and denial fixtures. Review provider provenance and pass T3 before enabling any real provider.
 
 ## 5. M4 Audio
-- [ ] 5.1 Implement virtual clock, timestamp conversion, reorder window and flush logic.
-- [ ] 5.2 Deliver synthetic audio to a null sink and pass T4 loss and wrap cases.
+- [x] 5.1 Implement virtual clock, timestamp conversion, reorder window and flush logic.
+- [x] 5.2 Deliver synthetic audio to a null sink and pass T4 loss and wrap cases.
+
+[T4 evidence](testing.md#t4-headless-audio) covers the isolated library only. Session integration awaits M3 (#4).
 
 ## 6. M5 Video and output
 - [ ] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling.

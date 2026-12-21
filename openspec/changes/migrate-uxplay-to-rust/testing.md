@@ -1,6 +1,6 @@
 # Migration test plan
 
-Only the local RTSP tests exist today. T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+Local RTSP and isolated synthetic audio tests run today. The T0–T7 matrix below defines acceptance gates, **not** results. The reference binary, external media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -11,10 +11,31 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo test --locked --test control
+cargo test --locked --test audio
 openspec validate --all --strict --no-interactive
 ```
 
 The Rust workflow runs formatting, lint and tests on Linux, macOS and Windows. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
+
+## T4 headless audio
+
+`src/media/` implements the [M4 source-map responsibilities](design.md#source-map-and-order) independently under GPL-3.0-only. No upstream code, external fixtures or new dependencies were imported. `Audio` accepts one stream of already separated RTP fields. It copies accepted payloads and hands owned frames to a synchronous sink. Playout times are metadata, not device scheduling.
+
+- The first packet establishes the expected sequence and clock anchor. The packet limit also bounds forward distance to less than half the sequence space. Reject out-of-window input, empty payloads and byte overflows. An in-order packet bypasses the queue so it can unblock a full window.
+- Poll the injected clock even during silence. At expiry, skip holes through the furthest due packet, then drain contiguous packets. Convert timestamps in delivery order, carrying fractional nanoseconds. Drop backward or half-range timestamp jumps without moving the last good anchor.
+- **Integration blocked on #4:** the session owner must create one pipeline per authorized stream, tag input at ingress, drive polling, serialize flushes with session resets and drop the pipeline on close. No session, socket, codec or renderer integration is exercised here.
+
+### Simulated evidence, 2026-12-21, issue #5
+
+`cargo test --locked --test audio` passed 8/8 on macOS 27.3 arm64, stable Rust 1.100.1, commit `dba7e2f775eae9942168b7ae074eca9b284661a7`. The [self-contained fixture and assertions](../../../tests/audio.rs) use deterministic generated PCM, a virtual clock and a null sink, with no plugins, sender or random seed. Fixture source SHA-256: `234d361faf99488b2b16128882a691f1e1f60a128493105a599897742fde18ad`.
+
+| Case | Expected and observed |
+| --- | --- |
+| Wrap and duplicate | 65534, 0, 65535, 0, 1 produced 65534, 65535, 0, 1 at 0, 1, 2, 3 ms. Four packets, 64 bytes. |
+| Missing 65535 | Only 65534 had been emitted by 9 ms. Poll at 10 ms released 0 and 1. One loss and one late drop. |
+| Flush and limits | No stale delivery after reset. A full four-packet, 64-byte window could drain or flush. A separate 31-byte limit rejected a second 16-byte payload. |
+
+Specification-only: the fixture injects typed packets directly, not a sender session. UxPlay comparison and physical playback were not run. No parity or device support is claimed.
 
 ## Differential replay protocol (planned)
 

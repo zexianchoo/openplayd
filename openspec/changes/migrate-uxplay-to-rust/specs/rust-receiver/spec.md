@@ -28,3 +28,15 @@ The receiver SHALL bound per-session queues by bytes and packet count, and inval
 #### Scenario: Slow consumer
 - **WHEN** the renderer stops draining its queue
 - **THEN** the queue stays within both limits and cancellation remains available
+
+#### Scenario: Reordered audio across wrap
+- **WHEN** audio arrives within the reorder window as 65534, 0, 65535, 0, 1 with a wrapping RTP timestamp
+- **THEN** the sink receives 65534, 65535, 0, 1 once each with nondecreasing playout times in the same generation
+
+#### Scenario: Audio loss at the deadline
+- **WHEN** a buffered packet reaches its wait limit with an earlier sequence still missing
+- **THEN** the next poll or arrival advances past the gap, counts the loss and rejects the missing packet even if it arrives exactly at the deadline
+
+#### Scenario: Audio flush with outstanding work
+- **WHEN** a flush invalidates the current generation
+- **THEN** queued audio is discarded without draining, delayed old-generation input is rejected and the next generation starts with fresh sequence and time anchors
