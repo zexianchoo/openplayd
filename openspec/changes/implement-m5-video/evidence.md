@@ -79,4 +79,10 @@ Construct `media::av::Av` after authorization with one injected clock, both sink
 
 These checks use caller-supplied headless appsinks only. PTS and duration are media timestamps, not measured physical synchronization. No external sender, device, reference comparison or new soak result. Task 6.2.5 remains separate.
 
+### Paired native impairment replay
+
+On the merged adapter from `19e8a3b`, `cargo test --locked --all-features --test av -- --nocapture` uses production `GstAudio` and `GstVideo`, not the earlier PCM fixture. The accelerated clean replay observed 1,800 pairs after warm-up with zero misses, callback p95 14.875 µs and close 67.583 µs on macOS arm64. The separate null-sink test measured 12 ms with an injected stall.
+
+With seed 42 and virtual 0–60 ms arrival jitter, the impairment replay omitted one slot in every hundred plus two slots at seconds 600 and 601. Of 1,800 scheduled pairs, 1,780 matched at both headless sinks. Audio reported 20 lost, 19 recoveries and no unexpected missing markers. Video reached the next sync marker on its arrival. Audio resumed after the 10 ms reorder wait, at most 70 ms after the next scheduled slot including jitter. Each enqueue occupied one audio packet / 4 bytes and one video frame / 8 bytes. Both queues ended empty and both pipelines reached NULL in 93.125 µs. Recovery is measured on the injected clock, not physical output.
+
 After staging, `python3 scripts/check_agents.py` covered 45 components and `openspec validate --all --strict --no-interactive` passed all 13 items.

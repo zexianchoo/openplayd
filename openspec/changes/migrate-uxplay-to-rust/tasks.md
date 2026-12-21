@@ -35,6 +35,8 @@
 - [x] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling. [Isolated RGBA contracts](../implement-m5-video/specs/video-reassembly/spec.md) and [results](../implement-m5-video/evidence.md).
 - [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence. [Headless checks](../implement-m5-video/specs/renderer-validation/spec.md) passed, [paired callback results and outstanding real-time checks](../implement-m5-video/tasks.md).
 
+- [x] 6.3 Integrate [bounded native PCM](../implement-m5-video/specs/native-audio-output/spec.md) with paired video, authorization, pause, flush, backpressure and teardown. [Headless evidence](../implement-m5-video/evidence.md#63-native-pcm-output).
+
 ## 7. M6 HLS
 - [x] 7.1 Implement [per-session playlist storage, language selection and request cancellation](../implement-m6-hls/specs/playlist-lifecycle/spec.md).
 - [x] 7.2 Add [acknowledged seek, rate and stop operations](../implement-m6-hls/specs/playback-commands/spec.md). Pass T6 with local fixtures.

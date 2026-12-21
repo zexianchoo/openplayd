@@ -303,10 +303,10 @@ fn paired_null_markers_and_failed_reset() {
 mod native {
     use super::*;
     use gstreamer_app::{
-        AppSink, AppSinkCallbacks, AppSrc,
+        AppSink, AppSinkCallbacks,
         gst::{self, prelude::*},
     };
-    use openplayd::output::gstreamer::GstVideo;
+    use openplayd::output::gstreamer::{GstAudio, GstVideo};
     use std::{
         sync::mpsc::{Receiver, sync_channel},
         time::Instant,
@@ -343,26 +343,6 @@ mod native {
         (sink, rx)
     }
 
-    // Fixture only: the M4 sink is infallible, not a native device interface.
-    struct Pcm {
-        pipeline: gst::Pipeline,
-        source: AppSrc,
-    }
-    impl AudioSink for Pcm {
-        fn write(&mut self, frame: AudioFrame) {
-            let mut buffer = gst::Buffer::from_slice(frame.payload);
-            buffer
-                .make_mut()
-                .set_pts(gst::ClockTime::try_from(frame.playout).unwrap());
-            self.source.push_buffer(buffer).unwrap();
-        }
-    }
-    impl Drop for Pcm {
-        fn drop(&mut self) {
-            let _ = self.pipeline.set_state(gst::State::Null);
-        }
-    }
-
     #[test]
     fn native_paired_headless_callbacks() {
         paired(false);
@@ -372,6 +352,75 @@ mod native {
     #[ignore = "30 minutes plus 10 s warm-up, manual T7 headless test"]
     fn realtime_native_soak() {
         paired(true);
+    }
+
+    #[test]
+    fn native_loss_jitter_and_two_second_outage() {
+        gst::init().unwrap();
+        let (audio, arx) = endpoint(TONE);
+        let (video, vrx) = endpoint(FLASH);
+        let clock = VirtualClock::default();
+        let pcm = GstAudio::new(audio.clone().upcast(), AUDIO, 1).unwrap();
+        let renderer = GstVideo::new(video.clone().upcast(), VIDEO).unwrap();
+        let mut av = Av::new(&clock, pcm, renderer, AUDIO, VIDEO).unwrap();
+        let mut seed = 42u32;
+        let mut observed = 0;
+        let mut recovering = false;
+        let mut recoveries = 0;
+        let mut max_recovery = Duration::ZERO;
+        for n in 0..1800u16 {
+            let due = Duration::from_secs(n.into());
+            // Omit one marker per 100, plus an independent two-slot outage.
+            if n % 100 == 42 || (600..602).contains(&n) {
+                recovering = true;
+                continue;
+            }
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let arrival = due + MS * (seed % 61);
+            clock.advance(arrival - clock.now());
+            av.push_audio(0, tone(n)).unwrap();
+            assert_eq!(av.audio_queued(), (1, 4));
+            av.push_video(flash(0, n)).unwrap();
+            assert_eq!(
+                av.video_queued(),
+                Limits {
+                    frames: 1,
+                    bytes: 8
+                }
+            );
+            let mut step = av.poll().unwrap();
+            assert_eq!(step.video, Progress::Presented);
+            if recovering {
+                assert_eq!(step.audio, None);
+                clock.advance(AUDIO.max_wait);
+                step = av.poll().unwrap();
+                max_recovery = max_recovery.max(clock.now() - due);
+                recoveries += 1;
+                recovering = false;
+            }
+            assert_eq!(step.audio, Some(n));
+            let (a, _) = arx.recv_timeout(Duration::from_secs(2)).unwrap();
+            let (v, _) = vrx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(a, gst::ClockTime::from_seconds(n.into()));
+            assert_eq!(v, a);
+            observed += 1;
+        }
+        assert_eq!(
+            (observed, recoveries, av.audio_stats().lost),
+            (1780, 19, 20)
+        );
+        assert!(max_recovery <= MS * 70);
+        assert_eq!(av.audio_queued(), (0, 0));
+        assert_eq!(av.video_queued(), Limits::default());
+        let start = Instant::now();
+        av.close().unwrap();
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_secs(2));
+        assert_eq!(audio.current_state(), gst::State::Null);
+        assert_eq!(video.current_state(), gst::State::Null);
+        eprintln!(
+            "impaired appsinks: {observed} pairs, 20 omitted, {recoveries} recoveries, max virtual recovery after next due slot={max_recovery:?}, close={elapsed:?}"
+        );
     }
 
     struct WallClock(Instant);
@@ -385,30 +434,12 @@ mod native {
         gst::init().unwrap();
         let (audio, arx) = endpoint(TONE);
         let (video, vrx) = endpoint(FLASH);
-        let caps = gst::Caps::builder("audio/x-raw")
-            .field("format", "S16LE")
-            .field("layout", "interleaved")
-            .field("channels", 1i32)
-            .field("rate", 1000i32)
-            .build();
-        let source = AppSrc::builder()
-            .caps(&caps)
-            .format(gst::Format::Time)
-            .is_live(true)
-            .max_buffers(1)
-            .max_bytes(4)
-            .build();
-        let pipeline = gst::Pipeline::new();
-        pipeline
-            .add_many([source.upcast_ref::<gst::Element>(), audio.upcast_ref()])
-            .unwrap();
-        source.link(&audio).unwrap();
-        pipeline.set_state(gst::State::Playing).unwrap();
+        let pcm = GstAudio::new(audio.clone().upcast(), AUDIO, 1).unwrap();
         let renderer = GstVideo::new(video.clone().upcast(), VIDEO).unwrap();
         let simulated = VirtualClock::default();
         let wall = WallClock(Instant::now());
         let clock: &dyn Clock = if realtime { &wall } else { &simulated };
-        let mut av = Av::new(clock, Pcm { pipeline, source }, renderer, AUDIO, VIDEO).unwrap();
+        let mut av = Av::new(clock, pcm, renderer, AUDIO, VIDEO).unwrap();
         let start = clock.now();
         let mut offsets = Vec::new();
         for n in 0..1810 {
