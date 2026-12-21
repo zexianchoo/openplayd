@@ -13,7 +13,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Stable Rust matrix and repository map check |
+| `.github/workflows/test.yml` | Native builds, Clippy and tests on three platforms, format and map on Linux |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
@@ -47,6 +47,7 @@ Run from the repository root with stable Rust. Stage new paths before checking t
 
 ```sh
 cargo fmt --check
+cargo build --locked --bin openplayd
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 python3 scripts/check_agents.py
