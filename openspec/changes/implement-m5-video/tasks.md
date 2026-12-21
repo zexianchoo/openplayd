@@ -13,3 +13,8 @@
 - [x] 6.2.4 Integrate [#5](https://github.com/zexianchoo/openplayd/issues/5) clock and audio sink contracts in the shared `media::av::Av` owner. Verify coordinated generations, pause, flush and cleanup in `cargo test --locked --test av`.
 - [x] 6.2.4a Bind the shared owner to the authorized session lifecycle and verify session-level teardown in `cargo test --locked --test av session_requires_a_grant_and_closes_on_expiry` (denial, pause, flush, stale generation, expiry and idempotent teardown).
 - [ ] 6.2.5 Collect integrated T5 null and real A/V presentation, impairment and teardown evidence. Record device output and pinned reference comparisons separately before claiming support.
+
+## 6.3 Native audio output
+
+- [x] 6.3.1 Implement [bounded native PCM output](specs/native-audio-output/spec.md) alongside video, preserving M4 synchronous sinks.
+- [x] 6.3.2 Verify paired session control, timing, stalls and terminal cleanup with `cargo test --locked --features gstreamer --test gstreamer`. [Headless evidence](evidence.md#63-native-pcm-output).

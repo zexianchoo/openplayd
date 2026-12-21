@@ -5,7 +5,7 @@ use super::{
     Audio, AudioFrame, AudioSink, Clock, Config, DropReason, RtpPacket, Stats,
     video::{self, Format, Fragment, Limits, Progress, Video},
 };
-use crate::output::{Frame, Status, VideoSink};
+use crate::output::{AudioOutput, Frame, Status, VideoSink};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -17,14 +17,18 @@ pub enum Error<E> {
     InvalidAudioConfig,
     Audio(DropReason),
     AudioFull,
+    AudioOutput(E),
+    BothOutputs(E, video::Error<E>),
     Video(video::Error<E>),
     Closed,
 }
 
 #[derive(Debug)]
 pub struct Step {
-    /// Sequence handed to the synchronous audio sink on this poll.
+    /// Sequence accepted by the audio sink on this poll.
     pub audio: Option<u16>,
+    /// A due frame is still queued. Retry on a later poll.
+    pub audio_stalled: bool,
     pub video: Progress,
 }
 
@@ -96,9 +100,8 @@ impl<V: VideoSink> VideoSink for Timed<V> {
     }
 }
 
-/// `A` must consume synchronously without retaining scheduled output. M4's
-/// infallible sink contract has no device flush or cancellation callback.
-pub struct Av<'a, A: AudioSink, V: VideoSink> {
+/// Either a synchronous M4 sink or a fallible, bounded audio output.
+pub struct Av<'a, A: AudioOutput<V::Error>, V: VideoSink> {
     clock: &'a dyn Clock,
     epoch: Duration,
     paused_at: Option<Duration>,
@@ -108,7 +111,7 @@ pub struct Av<'a, A: AudioSink, V: VideoSink> {
     video: Video<Timed<V>>,
 }
 
-impl<'a, A: AudioSink, V: VideoSink> Av<'a, A, V> {
+impl<'a, A: AudioOutput<V::Error>, V: VideoSink> Av<'a, A, V> {
     pub fn new(
         clock: &'a dyn Clock,
         audio: A,
@@ -118,6 +121,9 @@ impl<'a, A: AudioSink, V: VideoSink> Av<'a, A, V> {
     ) -> Result<Self, Error<V::Error>> {
         let reorder =
             Audio::new(clock, RefCell::default(), config).map_err(|_| Error::InvalidAudioConfig)?;
+        audio
+            .validate_rate(config.clock_rate)
+            .map_err(Error::AudioOutput)?;
         let timed = Timed {
             sink: video,
             position: Cell::default(),
@@ -181,10 +187,9 @@ impl<'a, A: AudioSink, V: VideoSink> Av<'a, A, V> {
         self.open()?;
         self.video.push(part).map_err(Error::Video)
     }
-    /// At most one submission per stream. A stalled video sink cannot hold
-    /// audio hostage. Polling the video bus first avoids audio after a fatal error.
+    /// At most one submission per stream. Check both buses even while paused.
     pub fn poll(&mut self) -> Result<Step, Error<V::Error>> {
-        self.open()?;
+        self.audio_command(|sink| sink.poll())?;
         let position = self
             .paused_at
             .unwrap_or_else(|| self.clock.now())
@@ -196,24 +201,35 @@ impl<'a, A: AudioSink, V: VideoSink> Av<'a, A, V> {
         } else {
             progress
         };
+        let mut step = Step {
+            audio: None,
+            audio_stalled: false,
+            video,
+        };
         if self.paused_at.is_some() {
-            return Ok(Step { audio: None, video });
+            return Ok(step);
         }
         self.audio.poll();
-        let sink = self.output.as_mut().ok_or(Error::Closed)?;
         let due = self.audio.sink().borrow_mut().take_due(position);
-        let audio = due.map(|frame| {
+        if let Some(frame) = due {
             let seq = frame.sequence;
-            sink.write(frame);
-            seq
-        });
-        Ok(Step { audio, video })
+            if let Some(pending) = self.audio_command(|sink| sink.submit(frame))? {
+                let mut ready = self.audio.sink().borrow_mut();
+                ready.bytes += pending.payload.len();
+                ready.frames.push_front(pending);
+                step.audio_stalled = true;
+            } else {
+                step.audio = Some(seq);
+            }
+        }
+        Ok(step)
     }
     pub fn set_paused(&mut self, paused: bool) -> Result<(), Error<V::Error>> {
         self.open()?;
         if paused == self.paused_at.is_some() {
             return Ok(());
         }
+        self.audio_command(|sink| sink.set_paused(paused))?;
         self.video
             .set_paused(paused)
             .map_err(|e| self.terminal(e))?;
@@ -228,7 +244,7 @@ impl<'a, A: AudioSink, V: VideoSink> Av<'a, A, V> {
     /// Discard without draining, even if a reorder deadline already elapsed.
     /// On success return the new, unpaused generation for both ingress paths.
     pub fn flush(&mut self) -> Result<u64, Error<V::Error>> {
-        self.open()?;
+        self.audio_command(|sink| sink.reset())?;
         self.video.reset().map_err(|e| self.terminal(e))?;
         self.discard_audio();
         self.epoch = self.clock.now();
@@ -240,13 +256,41 @@ impl<'a, A: AudioSink, V: VideoSink> Av<'a, A, V> {
         self.audio.sink().replace(Ready::default());
     }
     fn terminal(&mut self, error: video::Error<V::Error>) -> Error<V::Error> {
-        let _ = self.close();
+        if let Err(Error::AudioOutput(audio)) = self.close() {
+            return Error::BothOutputs(audio, error);
+        }
         Error::Video(error)
     }
+    fn audio_command<T>(
+        &mut self,
+        run: impl FnOnce(&mut A) -> Result<T, V::Error>,
+    ) -> Result<T, Error<V::Error>> {
+        let sink = self.output.as_mut().ok_or(Error::Closed)?;
+        run(sink).map_err(|error| match self.close() {
+            Err(Error::Video(video) | Error::BothOutputs(_, video)) => {
+                Error::BothOutputs(error, video)
+            }
+            _ => Error::AudioOutput(error),
+        })
+    }
     pub fn close(&mut self) -> Result<(), Error<V::Error>> {
-        if self.output.take().is_some() {
+        let audio = if let Some(mut output) = self.output.take() {
             self.discard_audio();
+            output.stop()
+        } else {
+            Ok(())
+        };
+        match (audio, self.video.close()) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(e), Ok(())) => Err(Error::AudioOutput(e)),
+            (Ok(()), Err(e)) => Err(Error::Video(e)),
+            (Err(a), Err(v)) => Err(Error::BothOutputs(a, v)),
         }
-        self.video.close().map_err(Error::Video)
+    }
+}
+
+impl<A: AudioOutput<V::Error>, V: VideoSink> Drop for Av<'_, A, V> {
+    fn drop(&mut self) {
+        let _ = self.close();
     }
 }
