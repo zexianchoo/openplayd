@@ -1,22 +1,32 @@
 # [wip] openplayer
 
-An independent, cross-platform AirPlay receiver project written in Go. The goal is to receive screen mirroring and audio on macOS, Linux, and Windows.
+An experimental AirPlay receiver written in Rust for macOS, Linux, and Windows.
 
-**Early prototype:** Only RTSP `OPTIONS` is implemented. The server listens on `127.0.0.1:7000` and does not advertise itself on the network. Discovery, pairing, streaming, and media playback are not implemented yet.
+**Not yet a working AirPlay receiver.** The prototype answers RTSP `OPTIONS` on `127.0.0.1:7000`. It does not advertise on the network, pair with devices, mirror screens, or play media.
 
-## Run locally
+## Try it
 
-With Go 1.22 or newer:
-
-```sh
-go test ./...
-go run ./cmd/openplayer
-```
-
-In a second terminal, send a capability request with a version of curl that supports RTSP:
+Use stable Rust with edition 2024 support. No external crates or media libraries are required.
 
 ```sh
-curl -i -X OPTIONS rtsp://127.0.0.1:7000/
+cargo test --locked
+cargo run --locked
 ```
 
-The server responds with `200 OK`, echoes the request sequence number, and advertises `Public: OPTIONS`.
+In a second terminal, run this Python 3 probe:
+
+```python
+import socket
+with socket.create_connection(('127.0.0.1', 7000), timeout=3) as s:
+    s.sendall(b'OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n')
+    s.shutdown(socket.SHUT_WR)
+    print(s.makefile('r').read())
+```
+
+Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
+
+## Design and license
+
+The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
+
+Licensed under [GPL-3.0-only](LICENSE). Inspired by [UxPlay](https://github.com/FDH2/UxPlay). This prototype replaces OpenPlayer's own Go implementation and does not include UxPlay source or its third-party media components.

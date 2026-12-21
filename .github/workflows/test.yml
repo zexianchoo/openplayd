@@ -1,4 +1,4 @@
-name: Test
+name: Rust
 on: [push, pull_request]
 permissions:
   contents: read
@@ -10,9 +10,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
-      - run: go test ./...
-      - run: go build ./cmd/openplayer
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked

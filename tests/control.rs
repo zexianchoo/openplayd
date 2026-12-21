@@ -1,0 +1,43 @@
+use std::{
+    io::{Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    thread,
+    time::Duration,
+};
+fn exchange(bytes: &[u8]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let server = thread::spawn(move || openplayer::serve(listener.accept().unwrap().0));
+    client.write_all(bytes).unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    let mut reply = String::new();
+    client.read_to_string(&mut reply).unwrap();
+    server.join().unwrap().unwrap();
+    reply
+}
+#[test]
+fn pipelined_requests() {
+    let reply =
+        exchange(b"OPTIONS * RTSP/1.0\r\ncseq: 01\r\n\r\nPLAY * RTSP/1.0\r\nCSeq: 2\r\n\r\n");
+    assert_eq!(
+        reply,
+        concat!(
+            "RTSP/1.0 200 OK\r\nCSeq: 01\r\nPublic: OPTIONS\r\nContent-Length: 0\r\n\r\n",
+            "RTSP/1.0 501 Not Implemented\r\nCSeq: 2\r\nPublic: OPTIONS\r\nContent-Length: 0\r\n\r\n"
+        )
+    );
+}
+#[test]
+fn rejects_payload_and_closes() {
+    assert_eq!(
+        exchange(b"OPTIONS * RTSP/1.0\r\nCSeq: 3\r\nContent-Length: 1\r\n\r\n"),
+        "RTSP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+    );
+}
+#[test]
+fn header_budget() {
+    assert!(exchange(&[b'x'; 16384]).is_empty());
+}
