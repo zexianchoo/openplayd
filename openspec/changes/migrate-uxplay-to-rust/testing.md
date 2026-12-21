@@ -40,6 +40,8 @@ See the [opt-in player test](../qualify-youtube-playback/tasks.md) for browser p
 | T5 Video/output | Feed timestamped clear color bars plus tone into null and real sinks. Change dimensions, pause, lose a frame, stall sink, disconnect. | Format precedes frames. Recover at next supported sync frame. No stale output after reset. Sink failure surfaces and cleanup still completes. Measure synchronization below. |
 | T6 HLS | Local fixture server with two language tracks, seek during delayed response, playlist replacement, missing segment, stop during retry. | Selected language persists. Only latest seek commits. Bounded retries end with explicit failure. No requests after cancellation completes. |
 | T7 Release | 100 connect/stop cycles, 30-minute clear A/V run and device matrix below. | Zero panics, deadlocks, leaked session slots or unexpected disconnects. Every advertised combination has evidence. |
+| [T8 Native pairing](../implement-m8-pairing/tasks.md) | After T2, test first pairing, cancellation, disconnect and reconnect separately on iPhone and Mac. Replay timeout, expiry and stale decisions offline. | Only an unexpired, current-owner grant reaches Ready. No output on rejection, no inherited grant on reconnect, teardown within 2 s. Record real sender and receiver confirmation. |
+| [T9 Native screen mirroring](../implement-m9-mirroring/tasks.md) | After T8, select OS Screen Mirroring on each sender. Test format change, physical A/V timing, interruption and reconnect. | Correct geometry and sound on selected devices, 1,800 physical pairs with zero misses and p95 ≤ 80 ms after warm-up, no stale output or live session resources after 2 s. |
 
 ## Measurement and device runs
 

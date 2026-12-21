@@ -21,3 +21,7 @@ The manual headless soak is `cargo test --locked --all-features --test av realti
 - [ ] 8.2.2 Verify the integrated per-file ledger, dependencies, notices and corresponding source. [Per-file inventory](provenance.md) checked against 51 upstream file headers and 81 locked dependency declarations. Packaging, nonstandard notices and native distribution review remain outstanding.
 - [x] 8.2.3 Rehearse rollback and attach both revisions and restored-default results. [Disposable clone of the merged receiver](../../../COMPATIBILITY.md#integration-rollback) restored the exact pre-merge tree and loopback-only probe.
 - [ ] 8.2.4 Review and publish a candidate-specific compatibility report before promotion. Blocked on 8.1, distribution, review and candidate-specific checks. The [working report](../../../COMPATIBILITY.md) is not release sign-off.
+
+### Native feature prerequisites for 8.1 and 8.2
+
+Require [M8 pairing evidence](../implement-m8-pairing/tasks.md) for native authorization claims. Also require [M9 physical mirroring evidence](../implement-m9-mirroring/tasks.md) for screen mirroring. Keep unavailable combinations blocked and report [direct YouTube playback](../qualify-youtube-playback/tasks.md#2-direct-sender) independently.

@@ -26,6 +26,6 @@ The receiver SHALL discard stale decisions and cancel denied, expired or disconn
 - **WHEN** a provider rejects admission or an existing grant expires while paused
 - **THEN** stop the affected session, discard pending effects and emit no further output for that owner
 
-### Verification
+#### Verification
 
 Run `cargo test --locked --test control` and `cargo test --locked --test sessions` for regressions. For [9.1](../../tasks.md), add and run `cargo test --locked --test pairing` with a deterministic clock and synthetic callbacks. Cover exact size and one byte over, completion just before and at timeout, two simultaneous owners, cancellation and reconnect. Assert allocation and cleanup counts and absence of canary provider data from captured logs. The new target is planned, not present today.

@@ -13,6 +13,6 @@ Each supported sender and receiver combination SHALL demonstrate pairing and rec
 - **THEN** no session reaches Ready or allocates output for that attempt, and a later supported attempt can start cleanly
 - **AND** an unavailable or unobservable route remains blocked rather than passing on discovery alone
 
-### Verification
+#### Verification
 
 For [9.2](../../tasks.md), verify T2 first. On a trusted network use an independent iPhone and Mac in separate runs. Start with a fresh test identity, cancel once, repeat to completion, stop, reconnect and stop again. Compare with the pinned UxPlay build in a separate run using the same sender. Record revision, OS versions, sender model, provider version, outcomes and stop times using the [evidence template](../../../migrate-uxplay-to-rust/testing.md#evidence-record-one-per-case). Omit identifiers, prompts, codes, credentials and raw captures. Record any reference difference or unavailable comparison. Do not infer mirroring or direct YouTube support.

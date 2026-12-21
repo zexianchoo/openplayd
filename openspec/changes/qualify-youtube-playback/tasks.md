@@ -14,3 +14,5 @@ Each comparison uses the **same** sample on both sides. Browser scheduling and s
 
 ## 2. Direct sender
 - [ ] 2.1 Complete [native YouTube AirPlay](specs/youtube-device/spec.md) on authorized hardware. Blocked: the listener is OPTIONS-only, no Apple pairing or screen mirroring, no independent device run.
+
+[Native pairing (M8)](../implement-m8-pairing/tasks.md) is a prerequisite, not a direct playback result. Record YouTube viewed through [OS screen mirroring (M9)](../implement-m9-mirroring/specs/mirror-device/spec.md) separately. Neither M9 nor the browser relay completes 2.1.
