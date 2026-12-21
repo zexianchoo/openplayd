@@ -11,15 +11,17 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/main.rs` | Binary, listener and connection admission |
 | `src/lib.rs` | Per-connection deadlines, bounded TCP framing, response loop and library exports |
 | `src/media/` | Clear RGBA fixture reassembly, video queue limits, generations and delivery |
-| `src/output/` | Video sink contract and headless counter sink |
+| `src/output/` | Video sink contract, null counters and opt-in GStreamer adapter |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
+| `tests/gstreamer.rs` | Feature-gated native headless video and shutdown tests |
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Stable Rust matrix and repository map check |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
+| `openspec/changes/implement-m5-video/` | Clear-video and renderer contracts, evidence and outstanding T5 gates |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
@@ -44,6 +46,8 @@ cargo test --locked
 python3 scripts/check_agents.py
 openspec validate --all --strict --no-interactive
 ```
+
+For optional renderer changes, with the GStreamer 1.20+ SDK and base plugins available, also run `cargo clippy --locked --features gstreamer --all-targets -- -D warnings` and `cargo test --locked --features gstreamer`. Keep tests headless with an explicit bounded appsink. See [M5 evidence](openspec/changes/implement-m5-video/evidence.md) for simulated versus native checks.
 
 **Update this file in the same change** if you add, remove, rename or reassign a component, change commands, or alter an invariant. Fix affected links and retain other contributors' rows when resolving conflicts. Do not add task logs or placeholder modules. The map check detects path drift, not stale descriptions. Review those manually.
 

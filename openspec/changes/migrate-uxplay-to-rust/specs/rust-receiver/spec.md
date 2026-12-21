@@ -28,15 +28,3 @@ The receiver SHALL bound per-session queues by bytes and packet count, and inval
 #### Scenario: Slow consumer
 - **WHEN** the renderer stops draining its queue
 - **THEN** the queue stays within both limits and cancellation remains available
-
-#### Scenario: Clear video discontinuity
-- **WHEN** a clear frame is incomplete, lost, rejected at capacity or changes dimensions
-- **THEN** only a complete sync frame may start or resume the affected stream, with a timestamped format event before the first frame of each generation or changed format
-
-#### Scenario: Video reset under backpressure
-- **WHEN** a reset succeeds while a sink is stalled
-- **THEN** the sink and queue discard prior-generation data including any incomplete frame, and late fragments cannot affect the new generation
-
-#### Scenario: Video sink failure
-- **WHEN** the sink rejects a command, fails delivery or reports an asynchronous error
-- **THEN** the operation reports the failure, queued data is discarded and shutdown is attempted even at capacity

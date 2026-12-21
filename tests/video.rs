@@ -253,3 +253,57 @@ fn failed_command_stops_even_when_full() {
     video.close().unwrap();
     assert_eq!(video.sink().seen, [Event::Stop]);
 }
+
+#[test]
+fn stale_fragments_cannot_disrupt_reassembly_or_rewind_pts() {
+    let mut video = Video::new(NullVideo::default(), LIMITS).unwrap();
+    let dependent = |sequence| Fragment {
+        sync: false,
+        ..part(sequence, 0, &[1; 4])
+    };
+    assert_eq!(video.push(dependent(0)), Err(Error::NeedSync));
+    video.push(part(1, 0, &[1; 4])).unwrap();
+    video.push(part(2, 0, &[2])).unwrap();
+    assert_eq!(video.push(part(1, 0, &[1; 4])), Err(Error::Late));
+    assert_eq!(
+        video.push(Fragment {
+            generation: 1,
+            ..part(2, 1, &[8; 3])
+        }),
+        Err(Error::Late)
+    );
+    video.push(part(2, 1, &[2; 3])).unwrap();
+    video.pump().unwrap();
+    video.pump().unwrap();
+    assert_eq!(
+        video.push(Fragment {
+            pts: Duration::ZERO,
+            ..dependent(3)
+        }),
+        Err(Error::Late)
+    );
+    assert_eq!(video.push(dependent(4)), Err(Error::NeedSync));
+    video.push(part(5, 0, &[5; 4])).unwrap();
+    let wide = Format {
+        width: 2,
+        height: 1,
+    };
+    assert_eq!(
+        video.push(Fragment {
+            format: wide,
+            ..dependent(6)
+        }),
+        Err(Error::NeedSync)
+    );
+    video
+        .push(Fragment {
+            format: wide,
+            ..part(7, 0, &[7; 8])
+        })
+        .unwrap();
+    assert_eq!(video.late_drops(), 3);
+    assert_eq!(video.pump(), Ok(Progress::Presented));
+    assert_eq!(video.pump(), Ok(Progress::Presented));
+    assert_eq!(video.sink().formats, 2);
+    assert_eq!(video.sink().last_pts, Some(Duration::from_millis(7)));
+}

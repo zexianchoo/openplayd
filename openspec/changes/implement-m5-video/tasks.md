@@ -1,0 +1,14 @@
+[Issue #6](https://github.com/zexianchoo/openplayd/issues/6) · [Parent M5](../migrate-uxplay-to-rust/tasks.md#6-m5-video-and-output) · [T5](../migrate-uxplay-to-rust/testing.md#acceptance-matrix) · [Evidence and blockers](evidence.md)
+
+## 6.1 Video reassembly
+
+- [x] 6.1.1 Write failing [clear-video contracts](specs/video-reassembly/spec.md), then own and reassemble ordered RGBA fragments under count and byte limits.
+- [x] 6.1.2 Verify format-before-frame, loss, pause, reset, stale rejection and recovery with `cargo test --locked --test video`.
+
+## 6.2 Renderer validation
+
+- [x] 6.2.1 Exercise null output, simulated markers and impaired replay with `cargo test --locked --test t5 -- --nocapture` and the video contracts.
+- [x] 6.2.2 Review optional licenses and exercise the [native sink contract](specs/renderer-validation/spec.md) with `cargo test --locked --features gstreamer --test gstreamer -- --nocapture`.
+- [x] 6.2.3 Run complete default and optional checks, stage new paths, validate the map and all OpenSpec changes. [Local checks](evidence.md#local-checks) passed.
+- [ ] 6.2.4 After [#5](https://github.com/zexianchoo/openplayd/issues/5) lands, integrate its clock and audio sink contracts and coordinate generation changes with the session owner. Do not duplicate M4 here.
+- [ ] 6.2.5 Collect integrated T5 null and real A/V presentation, impairment and teardown evidence. Record device output and pinned reference comparisons separately before claiming support.

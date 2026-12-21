@@ -8,7 +8,7 @@ Credit for the original receiver goes to [antimof](https://github.com/antimof/Ux
 
 ## Try it
 
-Use stable Rust with edition 2024 support. No external crates or media libraries are required.
+Use stable Rust with edition 2024 support. The default build requires no external crates or media libraries.
 
 ```sh
 cargo test --locked
@@ -30,6 +30,8 @@ Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 ## Design and license
 
 The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
+
+The isolated video library accepts synthetic RGBA fragments, not network media. Run `cargo test --locked --test video --test t5` for the headless fixtures. The optional `gstreamer` feature supports a caller-supplied video sink. With a GStreamer 1.20+ SDK and base plugins, `cargo test --locked --features gstreamer --test gstreamer` uses an in-memory sink, not a display. See [M5 evidence and remaining A/V checks](openspec/changes/implement-m5-video/evidence.md).
 
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 

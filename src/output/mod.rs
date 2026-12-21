@@ -36,3 +36,6 @@ pub trait VideoSink {
     fn reset(&mut self) -> Result<(), Self::Error>;
     fn stop(&mut self) -> Result<(), Self::Error>;
 }
+
+#[cfg(feature = "gstreamer")]
+pub mod gstreamer;
