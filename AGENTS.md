@@ -11,6 +11,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/main.rs` | Binary, listener and connection admission |
 | `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
+| `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Stable Rust matrix and repository map check |

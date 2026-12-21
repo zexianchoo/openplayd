@@ -1,5 +1,6 @@
 //! Loopback RTSP control channel. No media or authentication support yet.
 mod rtsp;
+pub mod wire;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::TcpStream,
