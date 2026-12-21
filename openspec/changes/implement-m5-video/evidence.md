@@ -50,3 +50,20 @@ cargo test --locked --features gstreamer -- --nocapture
 
 - [#5](https://github.com/zexianchoo/openplayd/issues/5) is absent. Connect the shared clock, audio sink, generation and shutdown contracts after integration. Run the paired sink tests and count workers and sockets after stop. No integrated T5 pass or issue closure.
 - Pinned UxPlay comparison not run. These are internal fixture APIs, not a sender-compatible receiver. No physical sender, display/audio device, Linux or Windows validation. No hardware, reference parity or playback claim.
+
+## Integrated follow-up at `f3f08dd` (2026-12-21)
+
+The combined tree now contains M4. The baseline `cargo test --locked --test audio --test video --test t5` passed 16 tests. The new `cargo test --locked --test av` initially failed with unresolved `media::av`. This follow-up tests the session-owner interface without modifying the session layer or connecting the listener.
+
+### Shared owner and paired replay
+
+On macOS 27.3 arm64 with stable Rust 1.100.1, `tests/av.rs` SHA-256 `dd4c770c237e35148ad6f94886e41865a270a647e3e4de871bdb8ff9436ee26d`:
+
+- `cargo test --locked --test av -- --nocapture`: the M4 `NullSink` and M5 `NullVideo` consumed 1,810 paired PCM and RGBA markers. After ten warm-up ticks, 1,800 pairs, zero misses and p95 12 ms by shared virtual clock with a deliberate 12 ms video stall. Audio continued while video was stalled.
+- `cargo test --locked --features gstreamer --test av -- --nocapture` with the local SDK environment above: 5 passed. M5 `GstVideo` and a test-only PCM appsrc fed separate bounded appsinks. Both callbacks checked bytes and paired PTS. After the same warm-up, 1,800 pairs, zero misses, p95 absolute host-monotonic callback difference 3.458 µs in this run. Close to both pipelines NULL took 115.375 µs. **Accelerated** one-second PTS ticks, sync disabled at both appsinks. This measures callback delivery, not wall-clock playback, physical synchronization or a production audio backend.
+- Loss advanced at the 10 ms M4 deadline. A dependent video frame was rejected until the next sync. Saturation held at three packets / 12 bytes and two frames / 16 bytes. A separate 8-byte budget covered reordered and scheduled audio together. Pause held both streams, flush rejected both stale inputs and reanchored fresh media, and failed reset closed both outputs.
+- `cargo fmt --check`, `cargo build --locked --bin openplayd`, strict all-target Clippy and the locked suites passed with 66 default and 72 GStreamer-enabled tests. `openspec validate --all --strict --no-interactive` passed 12 items. After staging, `python3 scripts/check_agents.py` reported only the missing `tests/av.rs` row. Coordinator owns the map and parent checklist.
+
+### Integration handoff
+
+Construct `media::av::Av` after authorization with one injected clock, both sinks and their limits. Capture `generation()` at ingress for `push_audio` and `push_video`. Supply generation-relative video PTS with zero corresponding to the first ordered audio timestamp. Serialize `poll` (including idle ticks), `set_paused`, `flush` and `close`. `flush` returns the new unpaused generation. Poll submits at most one due sample per stream. Audio writes must finish synchronously without retaining pending output. No worker, socket or device is created by this owner. Wiring it to session events, session resource counts, real-time paired scheduling, physical output and reference comparison remain unverified.
