@@ -10,3 +10,14 @@ The receiver SHALL restrict the one-shot clear profile to loopback, one client, 
 #### Scenario: Invalid sequence
 - **WHEN** media arrives before RECORD or the stream type does not match the selected profile
 - **THEN** no payload is emitted and the receiver closes the invalid connection
+
+### Requirement: Gap and end-of-stream handling
+The receiver SHALL drive audio expiry while idle, bound every control or media frame by its original deadline, drain valid queued PCM on clean EOF or TEARDOWN and reject truncated H.264 without emitting a partial NAL. Verify with `cargo test --locked --test ingress`.
+
+#### Scenario: A packet never arrives
+- **WHEN** samples 1 and 3 arrive but 2 is missing
+- **THEN** both valid samples are emitted in order after the 40 ms reorder interval or on earlier end of input, without waiting for another packet, and sink errors fail the receiver
+
+#### Scenario: Incomplete fragmented H.264
+- **WHEN** a FU-A start is followed by TEARDOWN or EOF without its end
+- **THEN** the capture fails and any TEARDOWN response reports an error

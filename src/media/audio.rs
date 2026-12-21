@@ -154,6 +154,11 @@ impl<'a, S: AudioSink> Audio<'a, S> {
         });
     }
 
+    /// End of input: missing predecessors cannot arrive after this point.
+    pub(crate) fn finish(&mut self) {
+        self.drain(self.queue.queued().0);
+    }
+
     /// Discard rather than drain, including when a deadline has elapsed.
     pub fn flush(&mut self) {
         self.generation = self.generation.wrapping_add(1);

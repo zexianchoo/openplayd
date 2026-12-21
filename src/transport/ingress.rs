@@ -1,6 +1,6 @@
 //! Explicit, one-publisher clear RTP mode. No sender-provided paths or codecs
 //! reach the OS. The normal control listener never enters this state machine.
-use super::{ChunkReader, SocketReader, TIMEOUT, h264::Depacketizer};
+use super::{TIMEOUT, h264::Depacketizer};
 use crate::{
     auth::{Decision, Provider},
     control::{Frame, Method, Request},
@@ -47,7 +47,11 @@ struct Pcm<'a>(&'a mut dyn Write, bool);
 impl AudioSink for Pcm<'_> {
     fn write(&mut self, frame: AudioFrame) {
         if !self.1 {
-            self.1 = self.0.write_all(&frame.payload).is_err();
+            self.1 = self
+                .0
+                .write_all(&frame.payload)
+                .and_then(|_| self.0.flush())
+                .is_err();
         }
     }
 }
@@ -133,12 +137,32 @@ fn rtp<'a>(bytes: &'a [u8], id: u8, source: &mut Option<u32>) -> io::Result<RtpP
 struct Stream<'a> {
     track: Option<u8>,
     source: Option<u32>,
-    profile: Profile,
     audio: Option<Audio<'a, Pcm<'a>>>,
     video: Depacketizer,
     writer: Option<&'a mut dyn Write>,
 }
 impl Stream<'_> {
+    fn reset(&mut self) {
+        if let Some(audio) = &mut self.audio {
+            audio.flush();
+        }
+        self.video = Depacketizer::default();
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        if let Some(audio) = &mut self.audio {
+            audio.finish();
+            if audio.sink().1 {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+        }
+        self.video.finish()?;
+        if let Some(output) = &mut self.writer {
+            output.flush()?;
+        }
+        Ok(())
+    }
+
     fn packet(&mut self, bytes: &[u8]) -> io::Result<()> {
         let packet = rtp(bytes, self.track.ok_or_else(invalid)?, &mut self.source)?;
         if let Some(audio) = self.audio.as_mut() {
@@ -155,9 +179,68 @@ impl Stream<'_> {
             let mut out = self.writer.as_deref_mut().ok_or_else(invalid)?;
             self.video
                 .push(packet.sequence, packet.timestamp, packet.payload, &mut out)?;
+            if bytes[1] & 0x80 != 0 {
+                out.flush()?;
+            }
         }
         Ok(())
     }
+}
+
+// Drive the jitter queue even when a peer is silent or sending a partial
+// control frame. Timer wakeups never extend the per-frame read budget.
+struct Input<'a> {
+    socket: &'a TcpStream,
+    start: Instant,
+    stream: Stream<'a>,
+}
+impl Read for Input<'_> {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let mut wait = TIMEOUT.saturating_sub(self.start.elapsed());
+            if wait.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if let Some(audio) = &mut self.stream.audio {
+                audio.poll();
+                if audio.sink().1 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                if audio.queued().0 != 0 {
+                    wait = wait.min(Duration::from_millis(5));
+                }
+            }
+            self.socket.set_read_timeout(Some(wait))?;
+            match self.socket.read(dst) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    continue;
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
+fn supported_transport(value: &str) -> bool {
+    let mut fields = value.split(';').map(str::trim);
+    if fields.next() != Some("RTP/AVP/TCP") {
+        return false;
+    }
+    let (mut unicast, mut channels, mut record) = (false, false, false);
+    for field in fields {
+        match field {
+            "unicast" if !unicast => unicast = true,
+            "interleaved=0-1" if !channels => channels = true,
+            "mode=record" | "mode=\"record\"" if !record => record = true,
+            _ => return false,
+        }
+    }
+    unicast && channels
 }
 
 /// Receive one clear stream over interleaved RTSP on an explicit loopback socket.
@@ -171,28 +254,29 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
     let id = sessions
         .connect(ConnectionId(0), Local, Close(&socket))
         .map_err(|_| invalid())?;
-    let mut input = BufReader::new(SocketReader {
-        socket: &socket,
-        start: clock.0,
-    });
     let mut reply = &socket;
     let mut frame = Frame::default();
-    let mut stream = Stream {
+    let stream = Stream {
         track: None,
         source: None,
-        profile,
         audio: None,
         video: Depacketizer::default(),
         writer: Some(output),
     };
+    let mut input = BufReader::new(Input {
+        socket: &socket,
+        start: clock.0,
+        stream,
+    });
     let mut packet = Vec::new();
     let mut setup = false;
     let session_id = std::hash::RandomState::new();
     use std::hash::BuildHasher;
     let name = format!("{:016x}", session_id.hash_one(socket.peer_addr()?));
     loop {
-        input.get_mut().begin_frame();
+        input.get_mut().start = Instant::now();
         let Some(&first) = input.fill_buf()?.first() else {
+            input.get_mut().stream.finish()?;
             break;
         };
         sessions.advance_to(clock.now()).map_err(|_| invalid())?;
@@ -210,7 +294,7 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
             packet.resize(size, 0);
             input.read_exact(&mut packet)?;
             if h[1] == 0 {
-                stream.packet(&packet)?;
+                input.get_mut().stream.packet(&packet)?;
             }
             continue;
         }
@@ -222,7 +306,9 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
         let mut extra = String::new();
         let status = match request.method {
             Method::Options => {
-                extra.push_str("Public: OPTIONS, ANNOUNCE, SETUP, RECORD, TEARDOWN\r\n");
+                extra.push_str(
+                    "Public: OPTIONS, ANNOUNCE, SETUP, RECORD, PAUSE, FLUSH, TEARDOWN\r\n",
+                );
                 "200 OK"
             }
             Method::Other("ANNOUNCE")
@@ -230,7 +316,8 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
             {
                 let mut body = vec![0; request.length];
                 input.read_exact(&mut body)?;
-                stream.track = track(&body, stream.profile);
+                let stream = &mut input.get_mut().stream;
+                stream.track = track(&body, profile);
                 if stream.track.is_none() {
                     "415 Unsupported Media Type"
                 } else {
@@ -245,12 +332,7 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
                 }
             }
             Method::Other("SETUP") if state == State::Ready && !setup => {
-                let mut parts = request
-                    .transport
-                    .unwrap_or_default()
-                    .split(';')
-                    .map(str::trim);
-                if parts.next() != Some("RTP/AVP/TCP") || !parts.any(|v| v == "interleaved=0-1") {
+                if !supported_transport(request.transport.unwrap_or_default()) {
                     "461 Unsupported Transport"
                 } else {
                     setup = true;
@@ -262,6 +344,8 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
             _ if setup && request.session != Some(&name) => "454 Session Not Found",
             Method::Other("RECORD") if setup && state == State::Ready => {
                 sessions.step(&id, Command::Start).map_err(|_| invalid())?;
+                sessions.pop_effect(&id).ok_or_else(invalid)?;
+                let stream = &mut input.get_mut().stream;
                 if profile == Profile::L16 {
                     let sink = Pcm(stream.writer.take().ok_or_else(invalid)?, false);
                     stream.audio = Some(
@@ -280,7 +364,29 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
                 }
                 "200 OK"
             }
-            Method::Other("TEARDOWN") if setup => "200 OK",
+            Method::Other(method @ ("PAUSE" | "FLUSH" | "RECORD")) if setup => {
+                let command = match (method, state) {
+                    ("PAUSE", State::Streaming) => Some(Command::Pause),
+                    ("FLUSH", State::Streaming | State::Paused) => Some(Command::Flush),
+                    ("RECORD", State::Paused) => Some(Command::Resume),
+                    _ => None,
+                };
+                if let Some(command) = command {
+                    sessions.step(&id, command).map_err(|_| invalid())?;
+                    sessions.pop_effect(&id).ok_or_else(invalid)?;
+                    if command != Command::Resume {
+                        input.get_mut().stream.reset();
+                    }
+                    "200 OK"
+                } else {
+                    "455 Method Not Valid in This State"
+                }
+            }
+            Method::Other("TEARDOWN") if setup => match input.get_mut().stream.finish() {
+                Ok(()) => "200 OK",
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => "400 Bad Request",
+                Err(e) => return Err(e),
+            },
             _ => "455 Method Not Valid in This State",
         };
         if setup {

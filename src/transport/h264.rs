@@ -15,6 +15,13 @@ struct Fragment {
 }
 
 impl Depacketizer {
+    pub(super) fn finish(&self) -> io::Result<()> {
+        if self.pending.is_some() {
+            return Err(InvalidData.into());
+        }
+        Ok(())
+    }
+
     pub(super) fn push(
         &mut self,
         sequence: u16,
