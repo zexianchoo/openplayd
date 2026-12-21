@@ -30,6 +30,17 @@ A controller SHALL permit at most one active segment request, with a fresh ident
 - **WHEN** a read is empty or exceeds 1 MiB
 - **THEN** the controller returns `InvalidSegment` without retry or output delivery
 
+### Requirement: Registry-scoped fixture ownership
+The playback owner SHALL construct a controller only after M3 grants access and accepts Start. Expiry and stop SHALL cancel the owner's reader before stopping its output and releasing the registry slot.
+
+#### Scenario: Denied or pending policy
+- **WHEN** Start is requested before a grant or after denial
+- **THEN** the controller factory is not called and no read starts
+
+#### Scenario: Expiry and reuse
+- **WHEN** a grant expires during a read and a new session reuses its connection key
+- **THEN** the old reader closes, its late completion is stale and another authorized session can still commit its own read
+
 **Verification**
 
 [Issue #7](https://github.com/zexianchoo/openplayd/issues/7) · [Parent task 7.1](../../../migrate-uxplay-to-rust/tasks.md#7-m6-hls) · [T6](../../../migrate-uxplay-to-rust/testing.md#acceptance-matrix)
