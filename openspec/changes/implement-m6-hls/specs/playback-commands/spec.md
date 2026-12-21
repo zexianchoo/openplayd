@@ -33,6 +33,17 @@ The controller SHALL report only acknowledged rates and stop state. Stop SHALL c
 - **THEN** the last acknowledged snapshot remains unchanged and new seeks and rate changes return `Stopped`
 - **AND** a subsequent successful stop updates the snapshot without reopening admission
 
+### Requirement: Registry generation and shutdown
+Each valid streaming seek SHALL flush the M3 generation before dispatch. Completion SHALL require both the live streaming ticket and the active attempt ID. Registry shutdown SHALL report output failure without skipping other owners or implicitly retrying a refused stop.
+
+#### Scenario: Seek invalidates prior generation
+- **WHEN** a second valid seek supersedes an outstanding read
+- **THEN** the old socket closes and only the new ticket paired with the new request can commit the segment
+
+#### Scenario: One output rejects shutdown
+- **WHEN** two sessions have active reads and the first output rejects stop
+- **THEN** both reads close, both sessions are removed and shutdown reports the refusal after attempting each output once
+
 **Verification**
 
 [Issue #7](https://github.com/zexianchoo/openplayd/issues/7) · [Parent task 7.2](../../../migrate-uxplay-to-rust/tasks.md#7-m6-hls) · [T6](../../../migrate-uxplay-to-rust/testing.md#acceptance-matrix)

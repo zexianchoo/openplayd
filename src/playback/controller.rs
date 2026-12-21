@@ -74,7 +74,7 @@ pub enum Completion {
     Stale,
 }
 
-struct Pending {
+pub(super) struct Pending {
     id: RequestId,
     uri: String,
     position: Duration,
@@ -151,21 +151,25 @@ impl<S: SegmentSource, O: Output> PlaybackController<S, O> {
     /// Success means the read started, not that output has moved. Only
     /// `complete` returning `Applied` acknowledges this position.
     pub fn seek(&mut self, position: Duration) -> Result<(), Error> {
+        let pending = self.prepare_seek(position)?;
+        self.dispatch(pending);
+        Ok(())
+    }
+
+    pub(super) fn prepare_seek(&self, position: Duration) -> Result<Pending, Error> {
         self.ensure_open()?;
         let (uri, offset) = self.store.locate(position)?;
-        let pending = Pending {
+        Ok(Pending {
             id: RequestId(Arc::new(())),
             uri: uri.to_owned(),
             position,
             offset,
             attempt: 1,
-        };
-        self.cancel();
-        self.start(pending);
-        Ok(())
+        })
     }
 
-    fn start(&mut self, pending: Pending) {
+    pub(super) fn dispatch(&mut self, pending: Pending) {
+        self.cancel();
         self.source.start(pending.id.clone(), &pending.uri);
         self.pending = Some(pending);
     }
@@ -185,7 +189,7 @@ impl<S: SegmentSource, O: Output> PlaybackController<S, O> {
             Err(_) => {
                 pending.id = RequestId(Arc::new(()));
                 pending.attempt += 1;
-                self.start(pending);
+                self.dispatch(pending);
                 return Ok(Completion::Retrying);
             }
         };
@@ -227,6 +231,9 @@ impl<S: SegmentSource, O: Output> PlaybackController<S, O> {
 
 impl<S: SegmentSource, O: Output> Drop for PlaybackController<S, O> {
     fn drop(&mut self) {
-        let _ = self.stop();
+        // A refused stop may be retried explicitly, never by registry teardown.
+        if !self.closing {
+            let _ = self.stop();
+        }
     }
 }

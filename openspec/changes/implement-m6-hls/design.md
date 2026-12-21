@@ -17,4 +17,6 @@ The M6 row maps responsibilities only. `src/playback/` and the T6 fixtures are o
 
 ## Integration and rollback
 
-Integration needs **#4** to own a controller per authorized session, route completions and stop it on teardown, and **#6** to provide real output acknowledgements and failure propagation. The loopback test adapters are not daemon backends. No listener, RTSP dispatch or advertised capabilities change. To roll back, remove the isolated library export and fixture tests. There is no persistent state to migrate.
+`PlaybackSessions` uses the M3 `Registry` for authorization, monotonic deadlines, generation tickets and teardown. The caller drives `advance_to` before dispatch and during idle periods. Start builds output only after a grant. A valid seek consumes the Flush reset ticket before starting its read. The caller returns that ticket with each attempt ID, including retries. The owner checks both without copying segment data into the M3 control queue. An acknowledged pause cancels the in-flight read.
+
+The registry shutdown hook cancels reads and then stops and removes the controller. There are no independent writers or workers. An output refusal is reported once and does not retain the slot. The M5 video backend is not an HLS output adapter. No listener, RTSP dispatch or advertised capabilities change. To roll back this integration, remove the sessions adapter and registry tests. There is no persistent state to migrate.

@@ -4,7 +4,7 @@
 
 ## What Changes
 
-- Own bounded language-labelled playlists and a single cancellable request per controller.
+- Own bounded language-labelled playlists and a single cancellable request per controller, bound to the M3 Registry lifecycle.
 - Commit playback state on output acknowledgement and reject stale responses.
 - Exercise the contracts with local synthetic manifests, segment markers and an output test double.
 
@@ -19,4 +19,4 @@ None. The current RTSP probe remains bodyless and advertises only OPTIONS.
 
 ## Impact
 
-Adds a Rust library module, fixtures and headless tests without dependencies or daemon wiring. [Integration](design.md#integration-and-rollback) requires #4 and #6. [Evidence](evidence.md) is simulated only.
+Adds a Rust library module, fixtures and headless tests without new dependencies or daemon wiring. [Integration](design.md#integration-and-rollback) uses #4 with synthetic decisions and test output, not native HLS playback. [Evidence](evidence.md) is simulated only.

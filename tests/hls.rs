@@ -53,11 +53,15 @@ struct Sink {
     reject: Rc<Cell<bool>>,
     seeks: Rc<RefCell<SeekLog>>,
     stops: Rc<Cell<usize>>,
+    stop_attempts: Rc<Cell<usize>>,
     rate: Rc<Cell<Option<Rate>>>,
 }
 
 impl Output for Sink {
     fn apply(&mut self, command: Command<'_>) -> Result<(), OutputError> {
+        if matches!(command, Command::Stop) {
+            self.stop_attempts.set(self.stop_attempts.get() + 1);
+        }
         if self.reject.get() {
             return Err(OutputError);
         }
@@ -82,26 +86,34 @@ struct Server {
 
 type Player = PlaybackController<Local, Sink>;
 
-fn setup() -> (Server, Player) {
+fn fixture() -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let local = Local {
         address: listener.local_addr().unwrap(),
         pending: Rc::default(),
         requests: Rc::default(),
     };
-    let server = Server {
+    Server {
         listener,
         local,
         sink: Sink::default(),
-    };
-    let en = server.playlist("en.m3u8");
-    let fr = server.playlist("fr.m3u8");
-    let tracks = PlaylistStore::parse([("en", en.as_str()), ("fr", fr.as_str())]).unwrap();
-    let player = Player::new(tracks, server.local.clone(), server.sink.clone());
+    }
+}
+
+fn setup() -> (Server, Player) {
+    let server = fixture();
+    let player = server.player();
     (server, player)
 }
 
 impl Server {
+    fn player(&self) -> Player {
+        let en = self.playlist("en.m3u8");
+        let fr = self.playlist("fr.m3u8");
+        let tracks = PlaylistStore::parse([("en", en.as_str()), ("fr", fr.as_str())]).unwrap();
+        Player::new(tracks, self.local.clone(), self.sink.clone())
+    }
+
     fn receive(&self, expected: &str) -> TcpStream {
         let socket = self.listener.accept().unwrap().0;
         socket.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -370,4 +382,193 @@ fn invalid_segment_sizes_are_terminal_and_never_reach_output() {
         player.complete(&id, Ok(&data[..MAX_SEGMENT_BYTES])),
         Ok(Completion::Applied)
     );
+}
+
+mod registry {
+    use super::*;
+    use openplayd::{
+        auth::{Decision, Provider},
+        playback::{PlaybackSession, PlaybackSessions},
+        session::{ConnectionId, State},
+    };
+    use std::task::Poll;
+
+    struct Policy(Decision);
+    impl Provider for Policy {
+        fn poll(&mut self, _: Duration) -> Poll<Decision> {
+            Poll::Ready(self.0)
+        }
+    }
+    type Sessions = PlaybackSessions<Policy, Local, Sink>;
+    const SECOND: Duration = Duration::from_secs(1);
+
+    fn admit(sessions: &mut Sessions, key: u64, expiry: Duration) -> PlaybackSession<Local, Sink> {
+        sessions
+            .connect(
+                ConnectionId(key),
+                Policy(Decision::Granted { expires_at: expiry }),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn expiry_cancels_only_its_reader_and_reconnect_rejects_old_results() {
+        let mut sessions = Sessions::new(2, SECOND);
+        let (a, b) = (fixture(), fixture());
+        let first = admit(&mut sessions, 1, SECOND);
+        let second = admit(&mut sessions, 2, 4 * SECOND);
+        assert!(sessions.start(&first, || panic!("not authorized")).is_err());
+        sessions.advance_to(Duration::ZERO).unwrap();
+        sessions.start(&first, || a.player()).unwrap();
+        sessions.start(&second, || b.player()).unwrap();
+        sessions.select_language(&first, "fr").unwrap();
+        let expired = sessions.seek(&first, Duration::ZERO).unwrap();
+        let (old, mut socket) = a.accept("fr-0.ts");
+        let live = sessions.seek(&second, SECOND).unwrap();
+        sessions.advance_to(SECOND).unwrap();
+        assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+        assert_eq!(sessions.state(&first), None);
+        assert_eq!(a.sink.stops.get(), 1);
+        assert_eq!(b.sink.stops.get(), 0);
+        let replacement = admit(&mut sessions, 1, 5 * SECOND);
+        sessions.advance_to(SECOND).unwrap();
+        sessions.start(&replacement, || a.player()).unwrap();
+        assert_eq!(
+            sessions
+                .complete(&replacement, &expired, &old, Err(FetchError::Missing))
+                .unwrap(),
+            Completion::Stale
+        );
+        assert_eq!(a.local.requests.get(), 1);
+        sessions.stop(&first).unwrap();
+        assert_eq!(sessions.state(&replacement), Some(State::Streaming));
+        let (id, client) = b.local.pending.take().unwrap();
+        let body = b.exchange("en-0.ts", client).unwrap();
+        assert_eq!(
+            sessions
+                .complete(&second, &live, &id, Ok(body.as_bytes()))
+                .unwrap(),
+            Completion::Applied
+        );
+        assert_eq!(sessions.snapshot(&second).unwrap().position, Some(SECOND));
+        sessions.shutdown().unwrap();
+        assert_eq!((a.sink.stops.get(), b.sink.stops.get()), (2, 1));
+    }
+
+    #[test]
+    fn seek_rotates_generation_and_stop_cancels_retry() {
+        let server = fixture();
+        let mut sessions = Sessions::new(1, SECOND);
+        let owner = admit(&mut sessions, 1, 10 * SECOND);
+        sessions.advance_to(Duration::ZERO).unwrap();
+        sessions.start(&owner, || server.player()).unwrap();
+        sessions.select_language(&owner, "fr").unwrap();
+        let old = sessions.seek(&owner, Duration::ZERO).unwrap();
+        let (obsolete, mut delayed) = server.accept("fr-0.ts");
+        assert!(sessions.seek(&owner, Duration::MAX).is_err());
+        let current = sessions.seek(&owner, 2 * SECOND).unwrap();
+        assert_ne!(old, current);
+        assert_eq!(delayed.read(&mut [0]).unwrap(), 0);
+        let (id, client) = server.local.pending.take().unwrap();
+        let data = server.exchange("fr-1.ts", client).unwrap();
+        for (ticket, request) in [(&old, &id), (&current, &obsolete)] {
+            assert_eq!(
+                sessions
+                    .complete(&owner, ticket, request, Ok(b"late"))
+                    .unwrap(),
+                Completion::Stale
+            );
+        }
+        assert_eq!(
+            sessions
+                .complete(&owner, &current, &id, Ok(data.as_bytes()))
+                .unwrap(),
+            Completion::Applied
+        );
+        assert_eq!(
+            &*server.sink.seeks.borrow(),
+            &[(Duration::from_millis(500), b"clear:fr-1.ts".to_vec())]
+        );
+        sessions.set_rate(&owner, Rate::Paused).unwrap();
+        assert_eq!(sessions.state(&owner), Some(State::Paused));
+        sessions.set_rate(&owner, Rate::Normal).unwrap();
+        let text = server.playlist("fr-replaced.m3u8");
+        sessions
+            .replace(
+                &owner,
+                PlaylistStore::parse([("fr", text.as_str())]).unwrap(),
+            )
+            .unwrap();
+        let ticket = sessions.seek(&owner, 2 * SECOND).unwrap();
+        let (id, client) = server.local.pending.take().unwrap();
+        let failure = server.exchange("missing.ts", client).unwrap_err();
+        assert_eq!(
+            sessions
+                .complete(&owner, &ticket, &id, Err(failure))
+                .unwrap(),
+            Completion::Retrying
+        );
+        let (retry, mut socket) = server.accept("missing.ts");
+        sessions.stop(&owner).unwrap();
+        sessions.stop(&owner).unwrap();
+        assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+        assert_eq!(
+            sessions
+                .complete(&owner, &ticket, &retry, Err(FetchError::Timeout))
+                .unwrap(),
+            Completion::Stale
+        );
+        assert_eq!(server.local.requests.get(), 4);
+        assert_eq!(server.sink.stops.get(), 1);
+    }
+
+    #[test]
+    fn shutdown_reports_refusal_once_and_still_releases_both_readers() {
+        let mut sessions = Sessions::new(2, SECOND);
+        let (a, b) = (fixture(), fixture());
+        let first = admit(&mut sessions, 1, SECOND);
+        let second = admit(&mut sessions, 2, SECOND);
+        sessions.advance_to(Duration::ZERO).unwrap();
+        sessions.start(&first, || a.player()).unwrap();
+        sessions.start(&second, || b.player()).unwrap();
+        sessions.seek(&first, Duration::ZERO).unwrap();
+        sessions.seek(&second, Duration::ZERO).unwrap();
+        let (_, mut left) = a.accept("en-0.ts");
+        let (_, mut right) = b.accept("en-0.ts");
+        a.sink.reject.set(true);
+        assert!(matches!(
+            sessions.shutdown(),
+            Err(openplayd::session::Error::Shutdown(_))
+        ));
+        sessions.shutdown().unwrap();
+        assert_eq!(left.read(&mut [0]).unwrap(), 0);
+        assert_eq!(right.read(&mut [0]).unwrap(), 0);
+        assert_eq!(sessions.state(&first), None);
+        assert_eq!(sessions.state(&second), None);
+        assert_eq!(a.sink.stop_attempts.get(), 1);
+        assert_eq!(b.sink.stops.get(), 1);
+    }
+
+    #[test]
+    fn denial_never_builds_output_and_paused_expiry_releases_slot() {
+        let mut sessions = Sessions::new(1, SECOND);
+        let denied = sessions
+            .connect(ConnectionId(1), Policy(Decision::Denied))
+            .unwrap();
+        sessions.advance_to(Duration::ZERO).unwrap();
+        assert!(sessions.start(&denied, || panic!("denied")).is_err());
+        let server = fixture();
+        let owner = admit(&mut sessions, 1, SECOND);
+        sessions.advance_to(Duration::ZERO).unwrap();
+        sessions.start(&owner, || server.player()).unwrap();
+        server.sink.reject.set(true);
+        assert!(sessions.set_rate(&owner, Rate::Paused).is_err());
+        assert_eq!(sessions.state(&owner), Some(State::Streaming));
+        server.sink.reject.set(false);
+        sessions.set_rate(&owner, Rate::Paused).unwrap();
+        sessions.advance_to(SECOND).unwrap();
+        assert_eq!(server.sink.stops.get(), 1);
+        assert!(sessions.seek(&owner, Duration::ZERO).is_err());
+        assert_eq!(server.local.requests.get(), 0);
+    }
 }
