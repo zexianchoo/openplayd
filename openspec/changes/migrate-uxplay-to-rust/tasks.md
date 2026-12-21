@@ -40,5 +40,5 @@
 Both [M6 tasks](../implement-m6-hls/tasks.md) passed with [isolated local fixtures](../implement-m6-hls/evidence.md) at `9771e1c`. Daemon integration still requires #4 and #6.
 
 ## 8. M7 Release
-- [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations.
-- [ ] 8.2 Review provenance and distribution notices, validate rollback, publish compatibility report before promoting features.
+- [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations. [Spec](../implement-m7-release/specs/compatibility-matrix/spec.md) · [Preflight and blockers](../implement-m7-release/tasks.md#81-compatibility-matrix)
+- [ ] 8.2 Review provenance and distribution notices, validate rollback, publish compatibility report before promoting features. [Spec](../implement-m7-release/specs/release-readiness/spec.md) · [Review and blockers](../implement-m7-release/tasks.md#82-release-readiness)

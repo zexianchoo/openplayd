@@ -43,6 +43,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/playback/` | Isolated HLS fixture playlists, per-session selection, cancellation and output acknowledgements |
 | `tests/hls.rs` | T6 loopback fixture server and HLS controller regression tests |
 | `openspec/changes/implement-m6-hls/` | Isolated playlist lifecycle and playback command contracts, T6 evidence and integration boundaries |
+| `tests/soak/` | M7 loopback connection preflight and synthetic sink timing checks, not session or device evidence |
+| `openspec/changes/implement-m7-release/` | M7 compatibility matrix, soak evidence and release readiness criteria |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 
