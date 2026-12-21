@@ -9,4 +9,5 @@ pub mod auth;
 pub mod discovery;
 pub mod media;
 pub mod output;
+pub mod playback;
 pub mod session;

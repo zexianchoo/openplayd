@@ -19,7 +19,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
 | `src/config.rs` | Immutable loopback configuration, capability and admission limits, CLI tests |
 | `src/diagnostics.rs` | Closed set of process and worker events, safe stderr output |
-| `tests/fixtures/` | Synthetic case manifests, provenance and frozen expected results |
+| `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
 | `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch and response encoding |
@@ -40,6 +40,9 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
 | `openspec/changes/implement-m5-video/` | Clear-video and renderer contracts, evidence and outstanding T5 gates |
+| `src/playback/` | Isolated HLS fixture playlists, per-session selection, cancellation and output acknowledgements |
+| `tests/hls.rs` | T6 loopback fixture server and HLS controller regression tests |
+| `openspec/changes/implement-m6-hls/` | Isolated playlist lifecycle and playback command contracts, T6 evidence and integration boundaries |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 
