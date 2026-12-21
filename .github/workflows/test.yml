@@ -44,5 +44,6 @@ jobs:
       - if: runner.os == 'Linux'
         run: python3 scripts/check_agents.py
       - run: python scripts/compare_m0.py
+      - run: python scripts/soak_ingress.py
       - run: cargo clippy --locked --features discovery --all-targets -- -D warnings
       - run: cargo test --locked --features discovery

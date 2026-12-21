@@ -17,7 +17,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle and feature checks |
+| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak and feature checks |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |

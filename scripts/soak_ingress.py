@@ -29,6 +29,8 @@ def rss(pid):
 
 def publish(port, marker, pid):
     with socket.create_connection(('127.0.0.1', port), timeout=LIMIT) as sock, sock.makefile('rb') as reader:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
         def request(seq, method, headers=b'', body=b''):
             hdr = f'{method} / RTSP/1.0\r\nCSeq: {seq}\r\n'.encode()
             sock.sendall(hdr + headers + b'\r\n' + body)
