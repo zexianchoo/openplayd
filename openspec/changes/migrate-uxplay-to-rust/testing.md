@@ -59,7 +59,7 @@ result / known limitation / sanitized artifact link / reviewer:
 
 ## M0 lifecycle evidence
 
-- `m0/lifecycle` / T0 / 2026-12-21 / issue #1. openplayd `84ef6f8bb49ceca9e73ad1ede9757aa17c5b798f`, macOS 27.3 arm64, stable Rust 1.100.1, debug, Python 3.14.6. Synthetic TCP client, no backend or plugins. [Reference build blocked](reference.md#reference-build-record).
+- `m0/lifecycle` / T0 / 2026-12-21 / issue #1. openplayd `84ef6f8bb49ceca9e73ad1ede9757aa17c5b798f`, macOS 27.3 arm64, stable Rust 1.100.1, debug, Python 3.14.6. Synthetic TCP client, no backend or plugins. [Later unmodified reference build](reference.md#reference-build-record).
 - Manifest SHA-256 `58c76c93a665fd048b4b7db87992a79698a193d23ded670a410568395f5f3cab`, no random seed. Ran the commands above and the no-argument variant. Formatting, Clippy, 10 Rust tests, build, 13-component map and strict OpenSpec validation passed.
 - **Match (specification-only)** in both modes. Invalid arguments and the competing bind exited 1 with fixed diagnostics. The first child and its same-port replacement returned 200, CSeq `01`, `Public: OPTIONS` and zero content length. Both exited on SIGTERM. No unexpected stdout or stderr. No mismatch. Separate in-memory changes to the expected status, CSeq or Public each failed at the first response.
 - `lsof -nP -a -p <child-pid> -i` on the no-argument process showed one TCP listener at `127.0.0.1:7000` and no UDP sockets. No discovery code or registrar is wired into this build. This is a local socket snapshot and source check, not a LAN browse.
@@ -75,7 +75,7 @@ Run `cargo test --locked --test sessions` for lifecycle integration tests and `c
 
 - The first packet establishes the expected sequence and clock anchor. The packet limit also bounds forward distance to less than half the sequence space. Reject out-of-window input, empty payloads and byte overflows. An in-order packet bypasses the queue so it can unblock a full window.
 - Poll the injected clock even during silence. At expiry, skip holes through the furthest due packet, then drain contiguous packets. Convert timestamps in delivery order, carrying fractional nanoseconds. Drop backward or half-range timestamp jumps without moving the last good anchor.
-- **Integration blocked on #4:** the session owner must create one pipeline per authorized stream, tag input at ingress, drive polling, serialize flushes with session resets and drop the pipeline on close. No session, socket, codec or renderer integration is exercised here.
+- **T4 scope:** this fixture predates session integration. `cargo test --locked --test av` now verifies grant-gated allocation, generations, flush, pause, expiry and teardown. `python3 scripts/check_ingress.py` exercises real RTSP input separately. Neither proves device playback.
 
 ### Simulated evidence, 2026-12-21, issue #5
 

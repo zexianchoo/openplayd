@@ -12,7 +12,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/check_ingress.py` | Independent FFmpeg audio and video fidelity checks |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
-| `src/main.rs` | Binary, listener and connection admission |
+| `src/main.rs` | Binary, listener, bounded worker admission, cancellation and joining |
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |

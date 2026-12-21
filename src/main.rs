@@ -7,9 +7,9 @@ use diagnostics::Event;
 use std::{
     env,
     io::{self, ErrorKind},
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     process::ExitCode,
-    sync::{Arc, mpsc},
+    sync::mpsc,
     thread,
     time::Duration,
 };
@@ -98,6 +98,32 @@ fn poll_accept(result: io::Result<(TcpStream, SocketAddr)>) -> Result<Option<Tcp
     }
 }
 
+struct Workers(Vec<(TcpStream, thread::JoinHandle<()>)>);
+
+impl Workers {
+    fn reap(&mut self) -> Result<(), Event> {
+        for i in (0..self.0.len()).rev() {
+            if self.0[i].1.is_finished() {
+                let (_, worker) = self.0.swap_remove(i);
+                worker.join().map_err(|_| Event::WorkerFailed)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        // Wake every blocked read/write before waiting for any worker.
+        for (socket, _) in &self.0 {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+        for (_, worker) in self.0.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
 fn admit(
     capabilities: Capabilities,
     log: fn(Event),
@@ -107,8 +133,9 @@ fn admit(
     let serve = match capabilities {
         Capabilities::OptionsOnly => openplayd::serve,
     };
-    let slots = Arc::new(());
+    let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
     while let Err(mpsc::TryRecvError::Empty) = stopped.try_recv() {
+        workers.reap()?;
         let Some(stream) = accept()? else {
             if matches!(
                 stopped.recv_timeout(Duration::from_millis(10)),
@@ -118,19 +145,43 @@ fn admit(
             }
             break;
         };
-        // Only this accept loop creates permits. Workers only drop them.
-        if Arc::strong_count(&slots) > MAX_CONNECTIONS {
+        if workers.0.len() >= MAX_CONNECTIONS {
             continue;
         }
-        let permit = Arc::clone(&slots);
-        thread::Builder::new()
+        let cancel = stream.try_clone().map_err(|_| Event::WorkerFailed)?;
+        let worker = thread::Builder::new()
             .spawn(move || {
-                let _permit = permit;
                 if serve(stream).is_err() {
                     log(Event::ConnectionFailed);
                 }
             })
             .map_err(|_| Event::WorkerFailed)?;
+        workers.0.push((cancel, worker));
     }
     Ok(())
+}
+
+#[test]
+fn stop_cancels_active_reads_before_returning() {
+    use std::io::Read;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut accepted = Some(listener.accept().unwrap().0);
+    assert!(
+        admit(
+            Capabilities::OptionsOnly,
+            |_| {},
+            rx,
+            || {
+                tx.send(()).unwrap();
+                Ok(accepted.take())
+            }
+        )
+        .is_ok()
+    );
+    client
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    assert_eq!(client.read(&mut [0]).unwrap(), 0);
 }

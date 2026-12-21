@@ -1,5 +1,12 @@
 ## ADDED Requirements
 
+### Requirement: Bounded service shutdown
+The listener SHALL own at most 32 active connection workers, cancel outstanding I/O and join the workers on both requested and error exits.
+
+#### Scenario: Stop with idle peers
+- **WHEN** shutdown is requested while clients have not closed their sockets
+- **THEN** the admission loop returns only after its server-side sockets have been closed and its workers joined
+
 ### Requirement: Integrated validation
 The migration SHALL qualify the combined build separately from individual branch reports and preserve the default probe.
 

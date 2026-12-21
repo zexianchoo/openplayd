@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define the local probe supported by openplayd without claiming playback compatibility.
+Define the default OPTIONS probe, also used by opt-in discovery. The separate loopback-only `--receive` profile follows the [clear ingress contract](../../changes/integrate-receiver-runtime/specs/clear-ingress/spec.md). Neither mode establishes device compatibility.
 
 ## Requirements
 
