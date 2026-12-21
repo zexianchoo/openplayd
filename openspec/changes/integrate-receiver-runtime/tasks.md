@@ -14,6 +14,8 @@ Run `cargo build --locked` then `python3 scripts/soak_ingress.py`. Before the op
 
 ## Progress
 
+Combined revision `58213d7` (macOS arm64): 93 default, 104 discovery and 110 all-feature tests passed. One long test excluded by default, run separately. All three Clippy profiles passed. T0, FFmpeg L16/H.264, the 100-session standalone trial (max stop 0.165 ms) and HLS output all passed. `python3 scripts/check_hls.py` produced three ordered segments totaling 90,804 bytes. Decoding both paths matched 1,658,880 YUV and 290,816 PCM bytes. The map covers 45 components. All 13 strict OpenSpec items passed.
+
 Initial integration `f3f08dd`: all original branches combined, default T0 process comparison and discovery-feature test suite passed on macOS. Original milestone evidence reflects the individual branch at the time of measurement.
 
 `cargo test --locked --test ingress` exercises 100 fresh socket sessions and six refusal paths. `python3 scripts/check_ingress.py` matched 176,400 PCM bytes and 864,000 decoded YUV bytes on macOS arm64 with FFmpeg. These are clear local streams, not Apple device trials.

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Explicit clear stream receiver
-The receiver SHALL restrict the one-shot clear profile to loopback, one client, one track and a matching local output type. It SHALL enforce a 4096-byte ANNOUNCE limit and reject ambiguous framing before reading a body.
+The receiver SHALL restrict clear publication to loopback, one client at a time, one track per client and a matching local output type. It SHALL enforce a 4096-byte ANNOUNCE limit and reject ambiguous framing before reading a body.
 
 #### Scenario: Normal publication
 - **WHEN** a local publisher negotiates the selected format with ANNOUNCE, SETUP and RECORD and sends interleaved RTP

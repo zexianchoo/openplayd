@@ -4,7 +4,7 @@
 
 ## Integrated local checks, December 21, 2026
 
-On macOS arm64, the [combined suite](openspec/changes/integrate-receiver-runtime/tasks.md) passed T0 restart, T1 framing, offline discovery, session lifetime, audio, video and local HLS controller tests. An independent FFmpeg publisher delivered 176,400 PCM bytes and ten H.264 frames (864,000 decoded YUV bytes) exactly. The one-shot receiver is loopback-only. Native GStreamer callback timing was accelerated, not a real-time device soak. No LAN service was published in these tests.
+On macOS arm64, the [combined suite](openspec/changes/integrate-receiver-runtime/tasks.md) passed T0 restart, T1 framing, offline discovery, session lifetime, audio, video and local HLS controller tests. An independent FFmpeg publisher delivered 176,400 PCM bytes and ten H.264 frames (864,000 decoded YUV bytes) exactly. The one-shot receiver is loopback-only. Local clear HLS VOD also passed an [independent decode comparison](openspec/changes/implement-m6-hls/evidence.md#local-output-73). Accelerated native GStreamer callback timing is not a real-time device soak. No LAN service was published in these tests.
 
 The [unmodified UxPlay build](openspec/changes/implement-m0-reference/tasks.md#isolated-cli-comparison) was compared for informational switches only. No upstream network parity is established. The tests below describe the original pre-integration snapshot, not the current dependency set or a release candidate.
 

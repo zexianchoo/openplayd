@@ -37,7 +37,9 @@
 - [x] 7.1 Implement [per-session playlist storage, language selection and request cancellation](../implement-m6-hls/specs/playlist-lifecycle/spec.md).
 - [x] 7.2 Add [acknowledged seek, rate and stop operations](../implement-m6-hls/specs/playback-commands/spec.md). Pass T6 with local fixtures.
 
-Both [M6 tasks](../implement-m6-hls/tasks.md) passed with [isolated local fixtures](../implement-m6-hls/evidence.md) at `9771e1c`. The registry now owns per-session controllers. A live playlist and playback backend is not wired to the daemon.
+- [x] 7.3 Add local, operator-selected [clear MPEG-TS VOD output](../implement-m6-hls/specs/local-hls-output/spec.md). [Decode comparison](../implement-m6-hls/evidence.md#local-output-73).
+
+The initial two [M6 tasks](../implement-m6-hls/tasks.md) passed with [isolated local fixtures](../implement-m6-hls/evidence.md) at `9771e1c`. The registry now owns per-session controllers. A live playlist and playback backend is not wired to the daemon.
 
 ## 8. M7 Release
 - [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations. [Spec](../implement-m7-release/specs/compatibility-matrix/spec.md) · [Preflight and blockers](../implement-m7-release/tasks.md#81-compatibility-matrix)
