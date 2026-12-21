@@ -28,5 +28,5 @@
 - [ ] 7.2 Add acknowledged seek, rate and stop operations. Pass T6 with local fixtures.
 
 ## 8. M7 Release
-- [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations.
-- [ ] 8.2 Review provenance and distribution notices, validate rollback, publish compatibility report before promoting features.
+- [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations. [Spec](../implement-m7-release/specs/compatibility-matrix/spec.md) · [Preflight and blockers](../implement-m7-release/tasks.md#81-compatibility-matrix)
+- [ ] 8.2 Review provenance and distribution notices, validate rollback, publish compatibility report before promoting features. [Spec](../implement-m7-release/specs/release-readiness/spec.md) · [Review and blockers](../implement-m7-release/tasks.md#82-release-readiness)
