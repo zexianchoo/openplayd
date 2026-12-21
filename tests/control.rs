@@ -59,6 +59,14 @@ fn truncated_request_never_succeeds() {
 }
 
 #[test]
+fn bare_line_break_in_target_stops_the_pipeline() {
+    assert_eq!(
+        exchange(b"OPTIONS *\n RTSP/1.0\r\nCSeq: 1\r\n\r\nOPTIONS * RTSP/1.0\r\nCSeq: 2\r\n\r\n"),
+        "RTSP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+    );
+}
+
+#[test]
 fn ambiguous_headers_rejected_over_tcp() {
     for header in [
         "CSeq: 1\r\ncseq: 2",
