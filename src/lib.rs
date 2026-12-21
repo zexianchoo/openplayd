@@ -4,3 +4,5 @@ mod transport;
 pub mod wire;
 
 pub use transport::serve;
+#[cfg(feature = "discovery")]
+pub mod discovery;

@@ -1,0 +1,207 @@
+use std::{
+    io,
+    net::IpAddr,
+    time::{Duration, Instant},
+};
+
+use mdns_sd::{
+    DaemonEvent, DaemonStatus, IfKind, IfPredicate, Receiver, RecvTimeoutError, ServiceDaemon,
+    ServiceInfo, UnregisterStatus,
+};
+
+use super::{Registrar, SERVICE_TYPE, Service, Withdrawal};
+
+pub(super) struct Mdns;
+
+pub(super) struct Registration {
+    daemon: ServiceDaemon,
+    name: String,
+}
+
+impl Service {
+    fn matches(self, ip: IpAddr, index: Option<u32>) -> bool {
+        ip == self.endpoint.ip() && index == Some(self.interface_index)
+    }
+
+    fn scope(self) -> IfKind {
+        if self.endpoint.is_ipv4() {
+            IfKind::IndexV4(self.interface_index)
+        } else {
+            IfKind::IndexV6(self.interface_index)
+        }
+    }
+}
+
+fn record(service: Service) -> io::Result<ServiceInfo> {
+    let mut info = ServiceInfo::new(
+        SERVICE_TYPE,
+        "openplayd",
+        "openplayd.local.",
+        service.endpoint.ip(),
+        service.endpoint.port(),
+        None,
+    )
+    .map_err(io::Error::other)?;
+    info.set_interfaces(vec![service.scope()]);
+    Ok(info)
+}
+
+fn confirmed(name: &str, event: DaemonEvent) -> io::Result<bool> {
+    match event {
+        DaemonEvent::Announce(actual, _) => Ok(actual.eq_ignore_ascii_case(name)),
+        DaemonEvent::Error(error) => Err(io::Error::other(error)),
+        DaemonEvent::NameChange(_) => Err(io::Error::other("mDNS name conflict")),
+        _ => Ok(false),
+    }
+}
+
+fn receive<T>(channel: &Receiver<T>, deadline: Instant) -> io::Result<T> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or(io::ErrorKind::TimedOut)?;
+    channel
+        .recv_timeout(remaining)
+        .map_err(|error| match error {
+            RecvTimeoutError::Timeout => {
+                io::Error::new(io::ErrorKind::TimedOut, "mDNS response timed out")
+            }
+            RecvTimeoutError::Disconnected => {
+                io::Error::new(io::ErrorKind::BrokenPipe, "mDNS daemon disconnected")
+            }
+        })
+}
+
+impl Registrar for Mdns {
+    type Registration = Registration;
+
+    fn register(&self, service: Service) -> io::Result<Registration> {
+        let info = record(service)?;
+        let registration = Registration {
+            name: info.get_fullname().to_owned(),
+            daemon: ServiceDaemon::new().map_err(io::Error::other)?,
+        };
+        if let Err(error) = registration.publish(service, info) {
+            // Even a timeout may leave a queued registration. Commands are FIFO.
+            if let Err(cleanup) = registration.withdraw() {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("{error} (mDNS cleanup: {cleanup})"),
+                ));
+            }
+            return Err(error);
+        }
+        Ok(registration)
+    }
+}
+
+impl Registration {
+    fn publish(&self, service: Service, info: ServiceInfo) -> io::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let events = self.daemon.monitor().map_err(io::Error::other)?;
+        self.daemon
+            .disable_interface(IfKind::All)
+            .map_err(io::Error::other)?;
+        self.daemon
+            .enable_interface(IfKind::Predicate(IfPredicate::new(move |i| {
+                service.matches(i.ip(), i.index)
+            })))
+            .map_err(io::Error::other)?;
+        // These are queued commands. Verify the resulting membership before
+        // submitting a record, including the case where joining multicast failed.
+        let status = self.daemon.status().map_err(io::Error::other)?;
+        let DaemonStatus::Running(state) = receive(&status, deadline)? else {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        };
+        let [interface] = state.enabled_intfs() else {
+            return Err(io::ErrorKind::AddrNotAvailable.into());
+        };
+        let membership = match (interface.ipv4(), interface.ipv6()) {
+            (Some(m), None) | (None, Some(m)) => m,
+            _ => return Err(io::ErrorKind::AddrNotAvailable.into()),
+        };
+        if !membership.is_joined()
+            || interface.index() != service.interface_index
+            || membership.addrs() != [service.endpoint.ip()]
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrNotAvailable,
+                "mDNS interface unavailable",
+            ));
+        }
+        self.daemon.register(info).map_err(io::Error::other)?;
+        // register() only queues the command. Allow time for probing, but do not
+        // reset the deadline when unrelated interface notifications arrive.
+        while !confirmed(&self.name, receive(&events, deadline)?)? {}
+        Ok(())
+    }
+
+    fn unregister(&self) -> io::Result<()> {
+        let status = self
+            .daemon
+            .unregister(&self.name)
+            .map_err(io::Error::other)?;
+        match receive(&status, Instant::now() + Duration::from_secs(1))? {
+            UnregisterStatus::OK => Ok(()),
+            _ => Err(io::Error::other("mDNS registration not found")),
+        }
+    }
+}
+
+impl Withdrawal for Registration {
+    fn withdraw(self) -> io::Result<()> {
+        let result = self.unregister();
+        // Always shut down the dedicated daemon, even if unregister failed.
+        let status = self.daemon.shutdown().map_err(io::Error::other)?;
+        match receive(&status, Instant::now() + Duration::from_secs(1))? {
+            DaemonStatus::Shutdown => result,
+            _ => Err(io::Error::other("mDNS daemon did not stop")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daemon_scope_pins_both_address_and_index() {
+        let service = Service {
+            endpoint: "192.0.2.1:7000".parse().unwrap(),
+            interface_index: 7,
+        };
+        assert!(service.matches(service.endpoint.ip(), Some(7)));
+        assert!(!service.matches(service.endpoint.ip(), Some(8)));
+        assert!(!service.matches("192.0.2.2".parse().unwrap(), Some(7)));
+        assert!(!service.matches(service.endpoint.ip(), None));
+    }
+
+    #[test]
+    fn publishes_only_the_bound_endpoint_without_capability_claims() {
+        for addr in ["192.0.2.1:49152", "[2001:db8::1]:7000"] {
+            let endpoint = addr.parse().unwrap();
+            let service = Service {
+                endpoint,
+                interface_index: 7,
+            };
+            let info = record(service).unwrap();
+            assert!(matches!(
+                (endpoint.is_ipv4(), service.scope()),
+                (true, IfKind::IndexV4(7)) | (false, IfKind::IndexV6(7))
+            ));
+            assert_eq!(info.get_type(), "_airplay._tcp.local.");
+            assert_eq!(info.get_port(), endpoint.port());
+            assert_eq!(info.get_addresses(), &[endpoint.ip()].into());
+            assert!(!info.is_addr_auto());
+            assert!(info.get_properties().is_empty());
+        }
+    }
+
+    #[test]
+    fn only_matching_announcement_confirms_registration() {
+        let name = "openplayd._airplay._tcp.local.";
+        let announce = |s: &str| DaemonEvent::Announce(s.into(), String::new());
+        assert!(!confirmed(name, announce("other")).unwrap());
+        assert!(confirmed(name, announce(name)).unwrap());
+        assert!(confirmed(name, DaemonEvent::Error(mdns_sd::Error::Again)).is_err());
+    }
+}

@@ -6,3 +6,10 @@ license = "GPL-3.0-only"
 description = "Work-in-progress Rust rewrite of UxPlay, the AirPlay receiver by FDH2, antimof and contributors"
 repository = "https://github.com/zexianchoo/openplayd"
 publish = false
+
+[features]
+discovery = ["dep:if-addrs", "dep:mdns-sd"]
+
+[dependencies]
+if-addrs = { version = "0.15", optional = true }
+mdns-sd = { version = "0.23.1", default-features = false, optional = true }
