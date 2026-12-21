@@ -62,10 +62,20 @@ Protected playback is excluded for every combination. Recording and X-specific w
 - **#5–#6:** Run 30 minutes of clear flash/tone after warm-up on each claimed output path. Capture actual sink presentation pairs, missed markers, and byte and packet counts versus limits at every enqueue. Separate device output from scheduling. Report fixed-seed jitter, 1% loss and 2 s interruption runs separately with recovery time, drops and final state.
 - **#7:** Supply T6 local playlist, cancellation and acknowledged control evidence before testing supported HLS cells. Require T0–T6 evidence for every advertised feature and physical results per combination.
 
+## Integration rollback
+
+December 21, 2026, macOS arm64, stable Rust. The merged integration `a14d95e47d91e347cc248d236e23ca58f1c4d1e1` matched the QA-passed tree `3e7a82f`. [PR checks](https://github.com/zexianchoo/openplayd/actions/runs/50873598194) and [post-merge checks](https://github.com/zexianchoo/openplayd/actions/runs/50874113431) both passed Linux, Windows and macOS. These jobs exercise default and discovery profiles, not GStreamer or hardware.
+
+From an isolated, disposable clone only, check out the integration detached, omit all optional modes, run `cargo build --locked --offline` then `python3 scripts/compare_m0.py --default-port`. The default probe passed occupied-port rejection, OPTIONS and same-port restart. Revert the merge with `git revert --no-edit -m 1 HEAD`. In this trial the local-only revert was `805e7b7`. Its tree `5d29b23dd46f52fbf6163932e94234b3acd46ec3` matched parent `a0965b2e6981fc95ca7e452a0818afdd33331e88` exactly (`git diff --exit-code a0965b2 HEAD`). No public branch was reverted.
+
+The restored `cargo test --locked --offline` passed the prior seven tests. Rebuild the old daemon with the same offline flags, run it without arguments, and inspect only the child using `lsof -nP -a -p CHILD_PID -i`. Observed one TCP listener at 127.0.0.1:7000 and no UDP sockets. The local OPTIONS exchange returned exactly 200, CSeq 5, Public OPTIONS and zero body. The restored tree has no registrar. This is a rollback test, not LAN visibility evidence.
+
+See the [integration source inventory](openspec/changes/implement-m7-release/provenance.md) for unresolved packaging checks.
+
 ## Source review and rollback
 
 At the historical preflight revision only:
 
 The [manifest](Cargo.toml) declares GPL-3.0-only and disables publication. The [license](LICENSE) and [upstream credits](README.md) are present. `cargo tree --locked --offline --target all` listed only openplayd 0.1.0. These M7 tests are original Rust using the standard library. No UxPlay source, plugins or media are added. Review the #1 per-file ledger, integrated dependencies, distribution notices and corresponding source against the actual candidate before sign-off.
 
-**Rollback not validated.** `git diff --exit-code 0d8e7d1 -- src/ Cargo.toml Cargo.lock LICENSE tests/control.rs` was clean and `cargo test --locked --test control` passed all six baseline cases. There is no integrated receiver capability or integration commit here to disable and revert. Perform the [rollback rehearsal](MAINTAINING.md#m7-release-checklist-issue-8) on the candidate and record the restored default listener and absence of advertising. Keep tasks 8.1 and 8.2 open.
+**Historical probe only, before integration rollback was possible.** `git diff --exit-code 0d8e7d1 -- src/ Cargo.toml Cargo.lock LICENSE tests/control.rs` was clean and `cargo test --locked --test control` passed all six baseline cases. There is no integrated receiver capability or integration commit here to disable and revert. Perform the [rollback rehearsal](MAINTAINING.md#m7-release-checklist-issue-8) on the candidate and record the restored default listener and absence of advertising. Keep tasks 8.1 and 8.2 open.

@@ -18,6 +18,6 @@ The manual headless soak is `cargo test --locked --all-features --test av realti
 ## 8.2 [Release readiness](specs/release-readiness/spec.md)
 
 - [x] 8.2.1 Document the [release checklist](../../../MAINTAINING.md#m7-release-checklist-issue-8) and [probe-only source review](../../../COMPATIBILITY.md#source-review-and-rollback) (`5167544`). `cargo tree --locked --offline --target all` showed only openplayd. `cargo test --locked --test control` passed all six baseline tests.
-- [ ] 8.2.2 Verify the integrated per-file ledger, dependencies, notices and corresponding source. Blocked on #1 and the candidate distribution.
-- [ ] 8.2.3 Rehearse rollback and attach both revisions and restored-default results. Blocked on an integration commit. Unchanged probe sources are not rollback evidence.
-- [ ] 8.2.4 Review and publish a candidate-specific compatibility report before promotion. Blocked on 8.1, distribution and rollback evidence, review and cross-platform checks. The [working report](../../../COMPATIBILITY.md) is not release sign-off.
+- [ ] 8.2.2 Verify the integrated per-file ledger, dependencies, notices and corresponding source. [Per-file inventory](provenance.md) checked against 51 upstream file headers and 81 locked dependency declarations. Packaging, nonstandard notices and native distribution review remain outstanding.
+- [x] 8.2.3 Rehearse rollback and attach both revisions and restored-default results. [Disposable clone of the merged receiver](../../../COMPATIBILITY.md#integration-rollback) restored the exact pre-merge tree and loopback-only probe.
+- [ ] 8.2.4 Review and publish a candidate-specific compatibility report before promotion. Blocked on 8.1, distribution, review and candidate-specific checks. The [working report](../../../COMPATIBILITY.md) is not release sign-off.

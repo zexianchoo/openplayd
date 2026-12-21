@@ -2,7 +2,7 @@
 - [x] 1.1 Wire control to session lifecycle and bounded clear audio and video delivery. Verify sample and decoded-frame fidelity with a separate publisher.
 
 ## 2. [Combined qualification](specs/combined-qualification/spec.md)
-- [ ] 2.1 Check combined features, tests, CLI defaults, shutdown and native CI. Record unsupported cases in COMPATIBILITY.md.
+- [x] 2.1 Check combined features, tests, CLI defaults, shutdown and native CI. Record unsupported cases in COMPATIBILITY.md.
 
 ## 3. [Publisher control](specs/publisher-control/spec.md)
 - [x] 3.1 Drive pause, resume and flush through the session owner. Reject conflicting transport parameters. Verify repeated transitions and fresh timelines.
@@ -13,6 +13,8 @@
 Run `cargo build --locked` then `python3 scripts/soak_ingress.py`. Before the option existed the script failed at startup. Afterward the standalone macOS daemon delivered all 100 ordered markers, with no missed close, in a single process. See [measurements](../../../COMPATIBILITY.md#sequential-audio).
 
 ## Progress
+
+PR #18 merged as `a14d95e` after independent QA on `3e7a82f`. All three native runner jobs passed both [before](https://github.com/zexianchoo/openplayd/actions/runs/50873598194) and [after merge](https://github.com/zexianchoo/openplayd/actions/runs/50874113431). [Compatibility and rollback](../../../COMPATIBILITY.md#integration-rollback) qualify this integration only, not T2 device visibility or T7 release.
 
 Combined revision `58213d7` (macOS arm64): 93 default, 104 discovery and 110 all-feature tests passed. One long test excluded by default, run separately. All three Clippy profiles passed. T0, FFmpeg L16/H.264, the 100-session standalone trial (max stop 0.165 ms) and HLS output all passed. `python3 scripts/check_hls.py` produced three ordered segments totaling 90,804 bytes. Decoding both paths matched 1,658,880 YUV and 290,816 PCM bytes. The map covers 45 components. All 13 strict OpenSpec items passed.
 
