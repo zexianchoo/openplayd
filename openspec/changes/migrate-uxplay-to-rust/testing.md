@@ -1,6 +1,6 @@
 # Migration test plan
 
-Only the local RTSP tests exist today. T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -18,6 +18,10 @@ openspec validate --all --strict --no-interactive
 The Rust workflow builds and checks the native executable, lints and tests on Linux, macOS and Windows. Linux also checks formatting and the repository map. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
 
 For T1, `transport::replay` injects chunks into the same connection loop as TCP. The `control` integration target checks the socket adapter separately. See [M1 evidence and source review](m1-transport.md) for the tested revision and comparison limitations.
+
+### T3 synthetic sessions
+
+Run `cargo test --locked --test sessions` for lifecycle integration tests and `cargo test --locked --lib session` for the state/event unit table. Use synthetic decisions and a deterministic clock for denial, timeout and grant expiry. These tests do not exercise transport (#2), real providers, playback or devices.
 
 ## Differential replay protocol (planned)
 

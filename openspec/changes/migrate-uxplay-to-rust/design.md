@@ -38,7 +38,9 @@ Paths are relative to the pinned tree. C files include their companion headers. 
 
 ### State, callbacks and cleanup
 
-Proposed internal state: `Connected -> Authorizing -> Ready -> Streaming <-> Paused`. Any state can enter `Closing -> Closed`. Discovery belongs to the listener. Queries such as OPTIONS do not mutate a session. A successful policy decision is required for Ready. An invalid transition produces an explicit error without allocating a renderer. This is an internal model, not a claim that every sender emits the same method sequence.
+Internal state: `Connected -> Authorizing -> Ready -> Streaming <-> Paused`. Any live state can enter `Closing -> Closed`. Discovery belongs to the listener. Queries such as OPTIONS do not mutate a session. A successful policy decision is required for Ready. An invalid transition produces an explicit error without allocating a renderer. This is an internal model, not a claim that every sender emits the same method sequence.
+
+The [M3 design](../implement-m3-sessions/design.md) describes the isolated Rust model, its synthetic authorization boundary and the transport adapter still required after #2.
 
 | C callback family in `lib/raop.h` | Rust contract | Invariant |
 |---|---|---|

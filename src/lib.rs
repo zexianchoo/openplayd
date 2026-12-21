@@ -4,5 +4,7 @@ mod transport;
 pub mod wire;
 
 pub use transport::serve;
+pub mod auth;
 #[cfg(feature = "discovery")]
 pub mod discovery;
+pub mod session;
