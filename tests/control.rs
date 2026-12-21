@@ -37,6 +37,21 @@ fn rejects_payload_and_closes() {
         "RTSP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
     );
 }
+
+#[test]
+fn proposed_set_parameter_payloads_remain_disabled() {
+    let header = "SET_PARAMETER /local RTSP/1.0\r\nCSeq: 4\r\nContent-Type: text/parameters\r\n";
+    for length in [0, 1, 4096, 4097] {
+        let request = format!("{header}Content-Length: {length}\r\n\r\n");
+        let expected = if length == 0 {
+            "RTSP/1.0 501 Not Implemented\r\nCSeq: 4\r\nPublic: OPTIONS\r\nContent-Length: 0\r\n\r\n"
+        } else {
+            "RTSP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+        };
+        assert_eq!(exchange(request.as_bytes()), expected, "length {length}");
+    }
+}
+
 #[test]
 fn header_budget() {
     assert!(exchange(&[b'x'; 16384]).is_empty());
