@@ -11,5 +11,5 @@
 - [x] 6.2.2 Review optional licenses and exercise the [native sink contract](specs/renderer-validation/spec.md) with `cargo test --locked --features gstreamer --test gstreamer -- --nocapture`.
 - [x] 6.2.3 Run complete default and optional checks, stage new paths, validate the map and all OpenSpec changes. [Local checks](evidence.md#local-checks) passed.
 - [x] 6.2.4 Integrate [#5](https://github.com/zexianchoo/openplayd/issues/5) clock and audio sink contracts in the shared `media::av::Av` owner. Verify coordinated generations, pause, flush and cleanup in `cargo test --locked --test av`.
-- [ ] 6.2.4a Bind the shared owner to the authorized session lifecycle and verify session-level teardown in the coordinator's integration.
+- [x] 6.2.4a Bind the shared owner to the authorized session lifecycle and verify session-level teardown in `cargo test --locked --test av session_requires_a_grant_and_closes_on_expiry` (denial, pause, flush, stale generation, expiry and idempotent teardown).
 - [ ] 6.2.5 Collect integrated T5 null and real A/V presentation, impairment and teardown evidence. Record device output and pinned reference comparisons separately before claiming support.

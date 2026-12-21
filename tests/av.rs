@@ -419,3 +419,58 @@ mod native {
         assert!(delta <= 80 * MS && elapsed < Duration::from_secs(2));
     }
 }
+
+#[test]
+fn session_requires_a_grant_and_closes_on_expiry() {
+    use openplayd::{
+        auth::{Decision, Provider},
+        session::{State, av::Receiver},
+    };
+    struct Policy(Decision);
+    impl Provider for Policy {
+        fn poll(&mut self, _: Duration) -> std::task::Poll<Decision> {
+            std::task::Poll::Ready(self.0)
+        }
+    }
+    let clock = VirtualClock::default();
+    let mut denied =
+        Receiver::<_, NullSink, NullVideo>::connect(&clock, Policy(Decision::Denied), MS).unwrap();
+    assert!(denied.start(|| panic!("unapproved factory")).is_err());
+    assert_eq!(denied.state().unwrap(), State::Closed);
+    let mut session = Receiver::connect(
+        &clock,
+        Policy(Decision::Granted {
+            expires_at: MS * 500,
+        }),
+        MS * 10,
+    )
+    .unwrap();
+    session
+        .start(|| {
+            Av::new(
+                &clock,
+                NullSink::default(),
+                NullVideo::default(),
+                AUDIO,
+                VIDEO,
+            )
+        })
+        .unwrap();
+    session.audio(0, tone(0)).unwrap();
+    session.video(flash(0, 0)).unwrap();
+    let step = session.poll().unwrap();
+    assert_eq!(step.audio, Some(0));
+    assert_eq!(step.video, Progress::Presented);
+    session.pause().unwrap();
+    let next = session.flush().unwrap();
+    assert_eq!(next, 1);
+    assert!(session.audio(next, tone(1)).is_err());
+    session.resume().unwrap();
+    assert!(session.video(flash(0, 1)).is_err());
+    session.audio(next, tone(1)).unwrap();
+    session.video(flash(next, 0)).unwrap();
+    clock.advance(MS * 500);
+    assert!(session.poll().is_err());
+    assert_eq!(session.state().unwrap(), State::Closed);
+    session.close().unwrap();
+}

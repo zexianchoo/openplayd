@@ -21,22 +21,23 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
-| `src/config.rs` | Immutable loopback configuration, capability and admission limits, CLI tests |
+| `src/config.rs` | Default loopback and opt-in discovery configuration, capability and admission limits, CLI tests |
 | `src/diagnostics.rs` | Closed set of process and worker events, safe stderr output |
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
 | `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch and response encoding |
-| `src/transport/` | TCP deadlines, injectable connection loop and deterministic T1 chunk replay |
+| `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress and H.264 RTP depacketization |
 | `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
 | `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
 | `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter and offline registration tests |
 | `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
 | `src/auth/` | Nonblocking per-session policy interface and expiring decisions, no real provider |
-| `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry and ordered shutdown |
+| `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
 | `src/media/` | Audio clock and RTP reordering, clear frame reassembly and bounded video queue |
+| `tests/av.rs` | Paired A/V timing, native headless callbacks and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
 | `src/output/` | Video sink contract, null counters and opt-in GStreamer adapter |
