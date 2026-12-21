@@ -41,3 +41,34 @@ fn rejects_payload_and_closes() {
 fn header_budget() {
     assert!(exchange(&[b'x'; 16384]).is_empty());
 }
+
+#[test]
+fn accepts_complete_headers_up_to_limit() {
+    let prefix = "OPTIONS * RTSP/1.0\r\nCSeq: 4294967295\r\nX-Pad: ";
+    let suffix = "\r\n\r\n";
+    for size in [16383, 16384] {
+        let pad = "x".repeat(size - prefix.len() - suffix.len());
+        let frame = format!("{prefix}{pad}{suffix}");
+        assert!(exchange(frame.as_bytes()).starts_with("RTSP/1.0 200 OK\r\nCSeq: 4294967295\r\n"));
+    }
+}
+
+#[test]
+fn truncated_request_never_succeeds() {
+    assert_eq!(exchange(b"OPTIONS * RTSP/1.0\r\nCSeq: 7\r\n"), "");
+}
+
+#[test]
+fn ambiguous_headers_rejected_over_tcp() {
+    for header in [
+        "CSeq: 1\r\ncseq: 2",
+        "CSeq: 4294967296",
+        "CSeq: 3\r\nTransfer-Encoding: chunked",
+    ] {
+        let request = format!("OPTIONS * RTSP/1.0\r\n{header}\r\n\r\n");
+        assert_eq!(
+            exchange(request.as_bytes()),
+            "RTSP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+        );
+    }
+}
