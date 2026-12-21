@@ -1,4 +1,4 @@
-# OpenPlayer
+# [wip] openplayer
 
 An independent, cross-platform AirPlay receiver project written in Go. The goal is to receive screen mirroring and audio on macOS, Linux, and Windows.
 
