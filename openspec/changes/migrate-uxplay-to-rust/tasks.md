@@ -12,8 +12,10 @@
 - [ ] 3.1 Complete the linked discovery change and attach T2 second-host evidence.
 
 ## 4. M3 Session lifecycle
-- [ ] 4.1 Add typed events, state transition table, session registry and shutdown coordinator.
-- [ ] 4.2 Add authorization provider boundary and denial fixtures. Review provider provenance and pass T3 before enabling any real provider.
+[Issue #4](https://github.com/zexianchoo/openplayd/issues/4) · [Task specs and progress](../implement-m3-sessions/tasks.md) · [T3 evidence and blockers](../implement-m3-sessions/evidence.md). The checklist covers the isolated model, not transport integration (#2) or a real provider.
+
+- [x] 4.1 Add [typed events, state transition table, session registry and shutdown coordinator](../implement-m3-sessions/specs/session-transitions/spec.md).
+- [x] 4.2 Add [authorization provider boundary and denial fixtures](../implement-m3-sessions/specs/authorization-boundary/spec.md). Review provider provenance and pass T3 before enabling any real provider.
 
 ## 5. M4 Audio
 - [ ] 5.1 Implement virtual clock, timestamp conversion, reorder window and flush logic.
