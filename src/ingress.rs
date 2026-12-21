@@ -1,14 +1,14 @@
 //! The output profile is selected by the local operator, never by the publisher.
 use openplayd::{Profile, receive};
 use std::{
-    env,
+    ffi::OsString,
     io::{self, Write},
     net::{Ipv4Addr, TcpListener},
     process::ExitCode,
 };
 
-pub fn run() -> ExitCode {
-    match listen() {
+pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
+    match listen(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => {
             eprintln!("openplayd: receive failed (usage: --receive l16|h264 PORT [--sessions N])");
@@ -17,8 +17,7 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn listen() -> io::Result<()> {
-    let mut args = env::args_os().skip(2);
+fn listen(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let profile = match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("l16") => Profile::L16,
         Some("h264") => Profile::H264,

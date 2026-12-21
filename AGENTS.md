@@ -15,7 +15,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
 | `src/lib.rs` | Library exports and per-connection entry point |
-| `tests/control.rs` | Loopback integration tests using ephemeral ports |
+| `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Three-platform builds, probe lifecycle and feature checks |
 | `openspec/specs/rtsp-control/` | Current wire contract |
@@ -23,7 +23,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
 | `src/config.rs` | Default loopback and opt-in discovery configuration, capability and admission limits, CLI tests |
-| `src/diagnostics.rs` | Closed set of process and worker events, safe stderr output |
+| `src/diagnostics.rs` | Help and version on stdout, closed set of process and worker diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |

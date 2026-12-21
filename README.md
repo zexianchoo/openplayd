@@ -12,6 +12,7 @@ Use current stable Rust. Cargo fetches the locked dependencies. The default buil
 
 ```sh
 cargo test --locked
+cargo run --locked -- --help
 cargo run --locked
 ```
 

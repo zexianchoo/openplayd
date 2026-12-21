@@ -1,5 +1,7 @@
 ## Context
 
+The integrated CLI accepts standalone -h/--help and -v/--version before creating any listener. These match the role of the measured upstream flags, not its output or unsupported switches. Inspect arguments once and reject mixed operations.
+
 This change records the M0 implementation for [issue #1](https://github.com/zexianchoo/openplayd/issues/1). The [parent checklist](../migrate-uxplay-to-rust/tasks.md#1-m0-reference-and-configuration) tracks milestones. The [T0 matrix](../migrate-uxplay-to-rust/testing.md#acceptance-matrix) defines local acceptance.
 
 ## Goals / Non-Goals

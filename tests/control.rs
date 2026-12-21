@@ -4,6 +4,32 @@ use std::{
     thread,
     time::Duration,
 };
+#[test]
+fn informational_switches_never_start_the_receiver() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_openplayd"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for flag in ["-v", "--version", "-h", "--help"] {
+        let info = run(&[flag]);
+        assert!(info.status.success() && info.stderr.is_empty());
+        let text = String::from_utf8(info.stdout).unwrap();
+        if flag == "-v" || flag == "--version" {
+            assert_eq!(text, concat!("openplayd ", env!("CARGO_PKG_VERSION"), "\n"));
+        } else {
+            for token in ["--port", "--receive", "--sessions", "--hls", "UxPlay"] {
+                assert!(text.contains(token));
+            }
+            assert_eq!(text.contains("--advertise"), cfg!(feature = "discovery"));
+        }
+        let mixed = run(&[flag, "synthetic-marker"]);
+        assert!(!mixed.status.success() && mixed.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&mixed.stderr).contains("synthetic-marker"));
+    }
+}
+
 fn exchange(bytes: &[u8]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();

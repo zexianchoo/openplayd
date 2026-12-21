@@ -10,6 +10,8 @@
 - [x] 1.3 [Startup diagnostics](specs/startup-diagnostics/spec.md): verify configuration and T0 including same-port restart.
   - 2026-12-21: macOS 27.3 arm64, Rust 1.100.1. Three configuration tests and both replay modes passed. The competing instance exited 1. The owned process terminated and a replacement answered on the same port without extra logs. [Full T0 observations and fixture checksum](../migrate-uxplay-to-rust/testing.md#m0-lifecycle-evidence). No local blocker.
 
+- [x] 1.4 Support standalone [informational switches](specs/cli-information/spec.md) without binding or echoing user input. The initial loopback prototype exited 1 for both switches. With the change, `cargo test --locked --test control informational` passed with and without discovery. The short and long versions return 0, no stderr and project-specific stdout. Mixed operations fail without echoing their arguments. The original comparison below describes the previous build, not the new CLI.
+
 ## Isolated CLI comparison
 
 2026-12-21, issue #1, macOS 27.3 arm64. Compared the pinned UxPlay `df67c212a433cf6dda3676dd40c097900d24e645` with openplayd `f3f08ddc1edf6855c9c0154c1b4c5f3574e01dad`. For each binary pass **only** `-v` or `-h` in separate invocations. Use an empty scratch working directory and HOME, an environment limited to that HOME, `LC_ALL=C` and `PATH=/usr/bin:/bin`, closed stdin and a five-second timeout. Run via macOS `sandbox-exec` denying `network*`, mDNSResponder Mach lookup and file writes. Deny reads of the real home except the scratch area, read-only SDK and probe executable. Capture stdout and stderr separately.

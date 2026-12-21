@@ -15,8 +15,21 @@ use std::{
 };
 
 fn main() -> ExitCode {
-    let mut args = env::args_os().skip(1);
-    if args.next().is_some_and(|arg| arg == "--hls") {
+    let mut args = env::args_os().skip(1).peekable();
+    let mode = args.peek().and_then(|arg| arg.to_str());
+    if matches!(mode, Some("-h" | "--help" | "-v" | "--version")) {
+        let help = matches!(mode, Some("-h" | "--help"));
+        if args.nth(1).is_some() {
+            diagnostics::stderr(Event::Usage);
+            return ExitCode::FAILURE;
+        }
+        return match diagnostics::information(help) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
+    if mode == Some("--hls") {
+        args.next();
         if let (Some(path), None) = (args.next(), args.next())
             && openplayd::playback::write_hls(path.as_ref(), io::stdout().lock()).is_ok()
         {
@@ -25,10 +38,10 @@ fn main() -> ExitCode {
         eprintln!("openplayd: local HLS failed (usage: --hls PATH)");
         return ExitCode::FAILURE;
     }
-    if env::args_os().nth(1).is_some_and(|arg| arg == "--receive") {
-        return ingress::run();
+    if mode == Some("--receive") {
+        return ingress::run(args.skip(1));
     }
-    let result = Config::parse(env::args_os().skip(1))
+    let result = Config::parse(args)
         .map_err(|_| Event::Usage)
         .and_then(|config| run(config, diagnostics::stderr));
     match result {

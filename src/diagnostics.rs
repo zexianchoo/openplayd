@@ -3,6 +3,44 @@ use std::{
     net::SocketAddr,
 };
 
+pub fn information(help: bool) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "openplayd {}", env!("CARGO_PKG_VERSION"))?;
+    if help {
+        writeln!(
+            out,
+            "Independent Rust rewrite of UxPlay. No Apple pairing or screen mirroring.\n"
+        )?;
+        writeln!(
+            out,
+            "  openplayd [--port PORT]                   Loopback OPTIONS probe (default 7000)"
+        )?;
+        writeln!(
+            out,
+            "  openplayd --receive l16 PORT [--sessions N]  Stereo 44.1 kHz s16be, 1-1000 sessions"
+        )?;
+        writeln!(
+            out,
+            "  openplayd --receive h264 PORT              H.264 Annex B, one publisher"
+        )?;
+        writeln!(
+            out,
+            "  openplayd --hls PATH                       Local clear VOD to MPEG-TS"
+        )?;
+        #[cfg(feature = "discovery")]
+        writeln!(
+            out,
+            "  openplayd --advertise --bind IP:PORT      Advertise OPTIONS on a trusted LAN"
+        )?;
+        writeln!(out, "  openplayd -h, --help | -v, --version")?;
+        writeln!(
+            out,
+            "\nUse port 0 for an available port. Redirect binary media stdout to a file or decoder."
+        )?;
+    }
+    out.flush()
+}
+
 // Keep raw arguments, sender data and OS error text out of the logging API.
 pub enum Event {
     Listening(SocketAddr),

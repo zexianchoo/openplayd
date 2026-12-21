@@ -7,6 +7,8 @@
   - [Defaults and ledger](reference.md), [fixture](../../../tests/fixtures/m0/lifecycle/manifest.json) and [runner](../../../scripts/compare_m0.py) available. [Unmodified build and CLI comparison](../implement-m0-reference/tasks.md#isolated-cli-comparison) completed separately from the probe replay.
 - [x] 1.3 Extract configuration and diagnostics, then pass T0 including restart. [Startup contract](../implement-m0-reference/specs/startup-diagnostics/spec.md) and [local evidence](testing.md#m0-lifecycle-evidence).
 
+- [x] 1.4 Add [help and version switches](../implement-m0-reference/specs/cli-information/spec.md) with original project identity and explicit capability boundaries.
+
 ## 2. M1 Transport
 - [x] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract. [Spec](../implement-m1-transport/specs/bounded-reader/spec.md) · [Evidence](../implement-m1-transport/evidence.md#21-bounded-reader)
 - [x] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences. [Spec](../implement-m1-transport/specs/transport-dispatch/spec.md) · [Evidence](../implement-m1-transport/evidence.md#22-transport-dispatch)
