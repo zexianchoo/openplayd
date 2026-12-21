@@ -45,6 +45,16 @@ ffmpeg -re -f lavfi -i 'sine=frequency=523:duration=2' -ac 2 -ar 44100 -c:a pcm_
 
 The output is 44.1 kHz stereo signed 16-bit big-endian PCM. For video, use `--receive h264 7000 > received.h264` and send H.264 with in-band parameter sets. Output is Annex B. Only one track over interleaved TCP is accepted. To check both modes with generated inputs, run `cargo build --locked` then `python3 scripts/check_ingress.py` with FFmpeg and libx264 installed.
 
+## Pipe a local HLS playlist to a player
+
+For a trusted, owned clear recording in a local directory, run:
+
+```sh
+cargo run --quiet --locked -- --hls ./recording/index.m3u8 | ffplay -f mpegts -i -
+```
+
+This one-shot mode opens no listener and does not fetch URLs. It copies the listed MPEG-TS segments to binary stdout without decoding. Use a finite FFmpeg-style version 3 media playlist with `ENDLIST` and simple sibling filenames. The limits are 64 KiB per playlist, 512 entries and 1 MiB per segment. Master playlists, live updates, protected content, unsupported tags, paths and symlink entries are rejected. A later error can leave an already-written prefix. See the [profile](openspec/changes/implement-m6-hls/design.md#local-output-73) and [decode check](openspec/changes/implement-m6-hls/evidence.md#local-output-73).
+
 ## Optional discovery
 
 Only on a trusted LAN, use `cargo run --locked --features discovery -- --advertise --bind <local-ip>:7000` with a specific local interface address. This advertises the OPTIONS probe, **not** the media receiver. Stop with Ctrl+C to withdraw the record. Second-host discovery tests remain outstanding.

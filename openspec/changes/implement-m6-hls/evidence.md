@@ -37,3 +37,11 @@ Task 7.2 replay: `cargo test --locked --test hls -- latest_seek failed_output mi
 - One refused stop returned a shutdown error. Both sockets reached EOF, both registry slots were released and neither output was stopped twice.
 
 `cargo test --locked --test hls` passed 10/10. `cargo test --locked` passed 66/66 with default features. Formatting, locked binary build, strict all-target Clippy, repository map (37 components) and strict OpenSpec validation (12/12) passed. No native HLS backend, physical sender or reference comparison was exercised.
+
+## Local output 7.3
+
+2026-12-21, `followup/hls-output` based on `79430de`, macOS 27.3 arm64, Rust 1.100.1, FFmpeg 8.0. The unmodified executable rejected the new success case with its usage message. `cargo test --locked --test hls_cli` now passes 4/4 groups: ordered and repeated names, exclusive arguments and unsupported playlists, bounded clear packets and regular files, and Unix symlink refusals. A missing second segment failed after exactly the first 188-byte test packet. Bad tags including KEY and nonlocal names produced no output.
+
+`cargo build --locked --bin openplayd` then `python3 scripts/check_hls.py` generated an independent three-second H.264/AAC transport stream (160×96 at 24 fps, 659 Hz tone at 48 kHz). FFmpeg remuxed it without re-encoding to version 3 VOD. The executable emitted all three segments in order, exactly 90,804 TS bytes. Independent FFmpeg decodes of the original and output matched byte for byte: 1,658,880 YUV420p bytes and 290,816 signed 16-bit PCM bytes. The generated files are temporary and not committed.
+
+`cargo fmt --check`, locked binary build, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (87 passed), staged map check (44 components) and strict OpenSpec validation (13 passed) succeeded. Linux, Windows, hardware, player UI and UxPlay comparison were not tested. This verifies only the [trusted local profile](design.md#local-output-73), not live or protected playback.

@@ -1,7 +1,7 @@
 use super::Error::{self, InvalidPlaylist, PlaylistLimit};
 use std::time::Duration;
 
-const MAX_PLAYLIST_BYTES: usize = 64 * 1024;
+pub(super) const MAX_PLAYLIST_BYTES: usize = 64 * 1024;
 const MAX_SEGMENTS: usize = 512;
 const MAX_NAME_BYTES: usize = 128;
 
@@ -28,7 +28,16 @@ impl Playlist {
             .next()
             .and_then(|line| line.strip_prefix("#EXT-X-TARGETDURATION:"))
             .ok_or(InvalidPlaylist)?;
-        let target = Duration::from_secs(integer(target)?.into());
+        let target = integer(target)?;
+        if let Some(line) = lines.next_if(|s| s.starts_with("#EXT-X-MEDIA-SEQUENCE:")) {
+            let sequence = line
+                .strip_prefix("#EXT-X-MEDIA-SEQUENCE:")
+                .ok_or(InvalidPlaylist)?;
+            if !sequence.bytes().all(|b| b.is_ascii_digit()) || sequence.parse::<u64>().is_err() {
+                return Err(InvalidPlaylist);
+            }
+        }
+        lines.next_if_eq(&"#EXT-X-PLAYLIST-TYPE:VOD");
         let mut segments = Vec::new();
         while let Some(line) = lines.next() {
             if line == "#EXT-X-ENDLIST" && !segments.is_empty() && lines.peek().is_none() {
@@ -43,7 +52,9 @@ impl Playlist {
                 .ok_or(InvalidPlaylist)?;
             let duration = duration(seconds)?;
             let uri = lines.next().ok_or(InvalidPlaylist)?;
-            if duration.is_zero() || duration > target || !fixture_name(uri) {
+            // FFmpeg emits an integer target rounded to the nearest second.
+            let rounded = (duration + Duration::from_millis(500)).as_secs();
+            if duration.is_zero() || rounded > u64::from(target) || !fixture_name(uri) {
                 return Err(InvalidPlaylist);
             }
             segments.push(Segment {
@@ -52,6 +63,18 @@ impl Playlist {
             });
         }
         Err(InvalidPlaylist)
+    }
+
+    pub(super) fn starts(&self) -> Vec<Duration> {
+        let mut next = Duration::ZERO;
+        self.0
+            .iter()
+            .map(|segment| {
+                let start = next;
+                next += segment.duration;
+                start
+            })
+            .collect()
     }
 
     pub(super) fn locate(&self, mut position: Duration) -> Result<(&str, Duration), Error> {
@@ -81,17 +104,17 @@ fn integer(s: &str) -> Result<u32, Error> {
     s.parse().map_err(|_| InvalidPlaylist)
 }
 
-// Millisecond precision without floating-point rounding at segment boundaries.
+// FFmpeg writes six decimal places. Keep segment boundaries exact.
 fn duration(s: &str) -> Result<Duration, Error> {
-    let (whole, millis) = match s.split_once('.') {
-        Some((whole, fraction)) if fraction.len() <= 3 => (
+    let (whole, micros) = match s.split_once('.') {
+        Some((whole, fraction)) if fraction.len() <= 6 => (
             whole,
-            integer(fraction)? * 10u32.pow(3 - fraction.len() as u32),
+            integer(fraction)? * 10u32.pow(6 - fraction.len() as u32),
         ),
         Some(_) => return Err(InvalidPlaylist),
         None => (s, 0),
     };
-    Ok(Duration::new(integer(whole)?.into(), millis * 1_000_000))
+    Ok(Duration::new(integer(whole)?.into(), micros * 1_000))
 }
 
 #[cfg(test)]
@@ -123,10 +146,10 @@ mod tests {
             "0",
             "0.000",
             "-1",
-            "1.0001",
+            "1.0000001",
             "NaN",
             "1.",
-            "2.1",
+            "2.501",
             "4294967296",
         ] {
             let text = manifest(&format!("#EXTINF:{value},\na.ts\n"));

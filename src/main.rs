@@ -15,6 +15,16 @@ use std::{
 };
 
 fn main() -> ExitCode {
+    let mut args = env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--hls") {
+        if let (Some(path), None) = (args.next(), args.next())
+            && openplayd::playback::write_hls(path.as_ref(), io::stdout().lock()).is_ok()
+        {
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("openplayd: local HLS failed (usage: --hls PATH)");
+        return ExitCode::FAILURE;
+    }
     if env::args_os().nth(1).is_some_and(|arg| arg == "--receive") {
         return ingress::run();
     }
