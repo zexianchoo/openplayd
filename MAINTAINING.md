@@ -22,9 +22,18 @@ Start small: one active migration slice, one regression case per bug, one place 
 
 Compare the pinned UxPlay tag with upstream release notes. Classify each relevant change as applicable, intentionally different or deferred. Add a reproduction before porting a fix. Never move the reference silently. Review dependencies, licenses and CI action updates in separate PRs. Recheck open interoperability reports against the latest supported sender versions when hardware is available.
 
-## Before tagging
+## M7 release checklist (issue #8)
 
-- Require green Linux, macOS and Windows Rust checks and strict OpenSpec validation. Follow the [test matrix](openspec/changes/migrate-uxplay-to-rust/testing.md). Separate passing, blocked and untested combinations.
-- Test the README from a fresh checkout. Confirm version, source commit, credits, license notices, corresponding source and build instructions. List user-visible changes, known limitations and rollback steps in release notes.
-- Only mark tasks complete with linked evidence. Archive completed OpenSpec changes, update links to archived artifacts and rerun validation. Do not tag a playback release on the strength of OPTIONS tests.
-- If a release regresses, document the affected versions and previous working tag. Revert the smallest change, retain the regression test and issue a new version rather than moving a published tag.
+Before promoting a feature or tagging a receiver release, attach evidence for each item to the candidate PR. Keep #8 open while required evidence is missing. Loopback OPTIONS tests alone cannot certify playback.
+
+- [ ] Confirm #1 through #7 are integrated. Link T0–T6 evidence for every claim under the [test plan](openspec/changes/migrate-uxplay-to-rust/testing.md). Require green stable Rust checks on Linux, macOS and Windows and strict OpenSpec validation.
+- [ ] Run T7: 100 connect/stop cycles and 30 minutes of clear A/V with zero panics, deadlocks, leaked session slots or unexpected disconnects. Review timing, queue bounds, teardown, memory drift and interruption results against the test plan.
+- [ ] Publish the [compatibility report](COMPATIBILITY.md) before promotion. Separate simulated, pinned-reference and physical results. For each advertised OS/backend, link sanitized per-feature evidence for iPhone and Mac senders separately. Document unsupported, blocked and untested cases without claiming support.
+- [ ] Audit each adapted file against the [source map](openspec/changes/migrate-uxplay-to-rust/design.md) and provenance ledger: source URL, revision, path, copyright, license, retained notices and dated changes. Review dependency, binding and plugin licenses separately.
+- [ ] Inspect the distribution for credits, GPL-3.0-only license, required notices, matching corresponding source and build instructions. Verify version and commit, then follow the README from a fresh checkout. Exclude private fixtures, secrets and protected playback components.
+- [ ] Rehearse rollback in a disposable local checkout of the candidate. Disable the milestone's advertised capability, revert its integration commit and rerun the previous fixture set. Start with defaults and verify loopback-only binding, no advertisement and a successful OPTIONS probe. Record both revisions, commands, OS and outcomes.
+- [ ] List changes, limitations and tested rollback steps in release notes. Mark only evidenced tasks complete. Archive completed OpenSpec changes, update links and rerun validation.
+
+**Block release** on failed checks, missing evidence for advertised combinations, unresolved distribution obligations or an unverified rollback. Remove unsupported claims and disable the corresponding capabilities before reassessment.
+
+If a release regresses, document the affected versions and previous working tag. Revert the smallest change, retain the regression test and issue a new version rather than moving a published tag.

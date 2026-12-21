@@ -37,4 +37,5 @@ Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's o
 
 - [Current RTSP contract](openspec/specs/rtsp-control/spec.md) and [proposed LAN discovery](openspec/changes/add-receiver-discovery/proposal.md)
 - [C/C++ to Rust migration map](openspec/changes/migrate-uxplay-to-rust/design.md), [milestones](openspec/changes/migrate-uxplay-to-rust/tasks.md) and [testing plan](openspec/changes/migrate-uxplay-to-rust/testing.md)
+- [Compatibility evidence and unverified combinations](COMPATIBILITY.md)
 - [Contributing](CONTRIBUTING.md) and [maintainer guide](MAINTAINING.md)
