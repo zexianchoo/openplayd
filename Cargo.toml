@@ -8,8 +8,10 @@ repository = "https://github.com/zexianchoo/openplayd"
 publish = false
 
 [features]
+gstreamer = ["dep:gstreamer-app"]
 discovery = ["dep:if-addrs", "dep:mdns-sd"]
 
 [dependencies]
 if-addrs = { version = "0.15", optional = true }
 mdns-sd = { version = "0.23.1", default-features = false, optional = true }
+gstreamer-app = { version = "0.25.2", features = ["v1_20"], optional = true }

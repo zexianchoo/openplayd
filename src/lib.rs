@@ -8,4 +8,5 @@ pub mod auth;
 #[cfg(feature = "discovery")]
 pub mod discovery;
 pub mod media;
+pub mod output;
 pub mod session;

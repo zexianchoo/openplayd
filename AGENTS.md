@@ -32,9 +32,14 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/session/` | Isolated lifecycle reducer, bounded effects, session registry and ordered shutdown |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
-| `src/media/` | Isolated media clock, RTP audio reordering, generation flush and synchronous null sink |
+| `src/media/` | Audio clock and RTP reordering, clear frame reassembly and bounded video queue |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
+| `src/output/` | Video sink contract, null counters and opt-in GStreamer adapter |
+| `tests/gstreamer.rs` | Feature-gated native headless video and shutdown tests |
+| `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
+| `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
+| `openspec/changes/implement-m5-video/` | Clear-video and renderer contracts, evidence and outstanding T5 gates |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 

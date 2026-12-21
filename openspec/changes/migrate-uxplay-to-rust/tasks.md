@@ -30,8 +30,8 @@
 [M4 task contracts and evidence](../implement-m4-audio/tasks.md) cover the isolated library under [T4](testing.md#t4-headless-audio). Session integration awaits [M3 #4](https://github.com/zexianchoo/openplayd/issues/4).
 
 ## 6. M5 Video and output
-- [ ] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling.
-- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence.
+- [x] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling. [Isolated RGBA contracts](../implement-m5-video/specs/video-reassembly/spec.md) and [results](../implement-m5-video/evidence.md).
+- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence. [Headless checks](../implement-m5-video/specs/renderer-validation/spec.md) passed, [#5 and integrated A/V evidence remain](../implement-m5-video/tasks.md).
 
 ## 7. M6 HLS
 - [ ] 7.1 Implement per-session playlist storage, language selection and request cancellation.
