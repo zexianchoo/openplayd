@@ -4,11 +4,23 @@
 
 ## Reference build record
 
-**Blocked, 2026-12-21 (macOS 27.3 arm64).** The unmodified reference must be built separately, outside this worktree. Neither `cmake` nor `gst-inspect-1.0` was on PATH and `pkg-config --modversion gstreamer-1.0` found no package. No UxPlay binary was built or run. The [T0 result](testing.md#m0-lifecycle-evidence) is specification-only.
+**Built and CLI-tested, 2026-12-21, macOS 27.3 arm64.** The external scratch build resolved the original missing-toolchain blocker. The [pinned source archive](https://codeload.github.com/FDH2/UxPlay/tar.gz/df67c212a433cf6dda3676dd40c097900d24e645) had SHA-256 `168de53ed688f87c4022d79357ce91f9608ad5c53236bff95134d19b88efeb3f`. All 89 regular files matched the archive byte-for-byte after the build. No source edits, system installs, vendoring or linking into openplayd.
 
-The [v1.73.7 release](https://github.com/FDH2/UxPlay/releases/tag/v1.73.7) supplies an RPM recipe (`uxplay.spec`), not a measured binary baseline. It lists GCC/G++, CMake, pkg-config, OpenSSL, libplist, DNS-SD compatibility, GStreamer and base plugin development packages. Use the [pinned build file](https://github.com/FDH2/UxPlay/blob/df67c212a433cf6dda3676dd40c097900d24e645/CMakeLists.txt#L1-L9) minimum of CMake 3.13 and C++11 rather than the recipe's lower CMake minimum.
+- CMake 3.31.6 (scratch-local wheel), Unix Makefiles, AppleClang C/C++ 21.0.0.21000503, macOS SDK 27.3. No build type or deployment target override.
+- CMake detected static libplist 2.8.1 and OpenSSL libcrypto 3.6.3, GLib 2.88.1 and GStreamer core, SDP, video and app 1.28.10. The read-only GStreamer SDK also reported plugins-base 1.28.10 via pkg-config. These are build inputs, not a playback or plugin test. No sender or rendering backend was exercised.
+- Effective target flags from generated `flags.make`: `-arch arm64 -isysroot <macOS 27.3 SDK>` on all three targets. Executable: `-std=gnu++11 -DGST_MACOS`. Airplay C library: `-O2 -DNOHOLD -DPLIST_210 -DPLIST_230 -DSYS_ENDIAN_H`. Renderer C target: no additional defines or optimization flags.
 
-Intended comparison profile: unmodified pin, default CMake options, no local receiver settings. Still needed from an authorized isolated reference environment: actual OS/arch, compiler and effective flags, backend and plugin versions, sender version if applicable, and reviewed normalized results. Do not launch UxPlay as part of openplayd tests.
+Reproduction in separate scratch only: unpack the pin into `src`. Build the libplist 2.8.1 release using `./configure --prefix="$PLIST" --without-cython --enable-static --disable-shared`, `make -j3` and `make install` with **only a scratch prefix**. Set `OPENSSL` to the existing OpenSSL 3 prefix and `GST` to the read-only SDK prefix. Use the scratch CMake executable:
+
+```sh
+export PKG_CONFIG_PATH="$PLIST/lib/pkgconfig:$OPENSSL/lib/pkgconfig:$GST/lib/pkgconfig"
+export GSTREAMER_ROOT_DIR="$GST/lib"
+cmake -S src -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DCMAKE_PREFIX_PATH="$PLIST;$OPENSSL;$GST" -DCMAKE_BUILD_RPATH="$GST/lib"
+cmake --build build --parallel 3
+```
+
+Only the documented informational switches were run. See the [sandboxed CLI comparison](../implement-m0-reference/tasks.md#isolated-cli-comparison) for exit codes and output. The [original T0 result](testing.md#m0-lifecycle-evidence) and integrated loopback replay remain specification-only, not UxPlay server parity.
 
 ## Startup defaults and deliberate differences
 
