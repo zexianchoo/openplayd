@@ -14,6 +14,8 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
+      - run: cargo +stable clippy --locked --features discovery --all-targets -- -D warnings
+      - run: cargo +stable test --locked --features discovery
 
   repository-map:
     runs-on: ubuntu-latest

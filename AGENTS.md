@@ -9,13 +9,15 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | Path | Responsibility |
 | --- | --- |
 | `src/main.rs` | Binary, listener and connection admission |
-| `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
+| `src/lib.rs` | Per-connection deadlines, bounded TCP framing, response loop and optional discovery export |
+| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter and offline registration tests |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Stable Rust matrix and repository map check |
+| `.github/workflows/test.yml` | Stable Rust matrix for default and discovery builds, and repository map check |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
+| `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
@@ -36,6 +38,8 @@ Run from the repository root with stable Rust. Stage new paths before checking t
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo clippy --locked --features discovery --all-targets -- -D warnings
+cargo test --locked --features discovery
 python3 scripts/check_agents.py
 openspec validate --all --strict --no-interactive
 ```

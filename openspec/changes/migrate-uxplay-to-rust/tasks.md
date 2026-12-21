@@ -9,7 +9,7 @@
 - [ ] 2.3 Propose explicit body size limits and allowed methods before accepting any payloads.
 
 ## 3. M2 Discovery
-- [ ] 3.1 Complete the linked discovery change and attach T2 second-host evidence.
+- [ ] 3.1 Complete the [discovery change](../add-receiver-discovery/tasks.md) and attach T2 second-host evidence. [Discovery acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md): isolated listener and fake-registrar tests pass locally. [Daemon integration after #2 and second-host evidence remain pending](../implement-m2-discovery/evidence.md).
 
 ## 4. M3 Session lifecycle
 - [ ] 4.1 Add typed events, state transition table, session registry and shutdown coordinator.

@@ -8,7 +8,7 @@ Credit for the original receiver goes to [antimof](https://github.com/antimof/Ux
 
 ## Try it
 
-Use stable Rust with edition 2024 support. No external crates or media libraries are required.
+Use stable Rust with edition 2024 support. The default build needs no external crates or media libraries.
 
 ```sh
 cargo test --locked
@@ -27,9 +27,15 @@ with socket.create_connection(('127.0.0.1', 7000), timeout=3) as s:
 
 Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 
+## Discovery tests (library only)
+
+Run `cargo test --locked --features discovery` for the [M2 acceptance cases](openspec/changes/implement-m2-discovery/specs/discovery-acceptance/spec.md). These use synthetic addresses, a fake registrar and loopback TCP. Building with this feature does not start multicast or add CLI options to the binary.
+
+The proposed `--advertise --bind <local-ip:port>` mode is **not wired into the daemon**. After integration, use it only on a trusted test LAN: anyone who can reach the selected address can send unauthenticated control requests. Omit both options and restart to return to loopback. DNS-SD visibility alone does not establish OPTIONS reachability, mirroring picker visibility or playback support. See [T2 evidence and outstanding checks](openspec/changes/implement-m2-discovery/evidence.md).
+
 ## Design and license
 
-The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
+The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Discovery belongs to the listener, not individual client threads.
 
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 

@@ -1,16 +1,18 @@
+Mapped to [M2 task 3.1](../migrate-uxplay-to-rust/tasks.md#3-m2-discovery). See [evidence and blockers](../implement-m2-discovery/evidence.md) for the distinction between library tests and daemon acceptance.
+
 ## 1. Configuration and transport
 
-- [ ] 1.1 Test default loopback mode and reject incomplete or unsafe LAN options.
-- [ ] 1.2 Add explicit interface selection and bind before publishing.
+- [ ] 1.1 Test default loopback mode and reject incomplete or unsafe LAN options. [Opt-in cases](../implement-m2-discovery/specs/discovery-acceptance/spec.md#requirement-offline-opt-in-and-interface-gate) pass at the library boundary. Process tests await #2.
+- [x] 1.2 Add explicit interface selection and bind before publishing. [Specific interface selected](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-specific-interface-selected) and [bound probe](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-bound-probe) cover the listener owner.
 
 ## 2. Discovery lifecycle
 
-- [ ] 2.1 Evaluate backend licensing and interface scoping on all target platforms.
-- [ ] 2.2 Add a registrar adapter and verify records with a fake backend.
-- [ ] 2.3 Test bind failure, registration failure and graceful withdrawal.
+- [ ] 2.1 Evaluate backend licensing and interface scoping on all target platforms. [Source review](../implement-m2-discovery/design.md#backend-and-provenance-review) complete. [Platform verification](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance) pending.
+- [x] 2.2 Add a registrar adapter and verify records with a fake backend. [Scoped registration](../implement-m2-discovery/specs/discovery-acceptance/spec.md#requirement-scoped-registration-evidence) uses a fake registrar and offline DNS-SD records.
+- [x] 2.3 Test [bind and registration failures](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-occupied-port-or-registration-denied) and [graceful withdrawal](../implement-m2-discovery/specs/discovery-acceptance/spec.md#requirement-lifetime-and-withdrawal-evidence) with a fake registrar.
 
 ## 3. Acceptance
 
-- [ ] 3.1 Run formatting, Clippy and tests on Linux, macOS and Windows.
-- [ ] 3.2 Resolve the service and complete an OPTIONS exchange from a second LAN host. Record OS, interface, result and shutdown behavior.
-- [ ] 3.3 Document trusted-network usage and distinguish discovery from media support.
+- [ ] 3.1 Run formatting, Clippy and tests on Linux, macOS and Windows. macOS passed locally. [Missing runs](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-missing-or-inconclusive-run) cannot certify the matrix.
+- [ ] 3.2 Resolve the service and complete an OPTIONS exchange from a second LAN host. Record OS, interface, result and shutdown behavior per [trusted LAN acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance).
+- [x] 3.3 [Document trusted-network usage](../../../README.md#discovery-tests-library-only) and distinguish discovery from media support per [bound probe](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-bound-probe) and [trusted LAN acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance).

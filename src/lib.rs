@@ -1,4 +1,6 @@
 //! Loopback RTSP control channel. No media or authentication support yet.
+#[cfg(feature = "discovery")]
+pub mod discovery;
 mod rtsp;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
