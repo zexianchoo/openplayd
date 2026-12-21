@@ -4,9 +4,11 @@
 - [ ] 1.3 Extract configuration and diagnostics, then pass T0 including restart.
 
 ## 2. M1 Transport
-- [ ] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract.
-- [ ] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences.
-- [ ] 2.3 Propose explicit body size limits and allowed methods before accepting any payloads.
+- [x] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract.
+- [x] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences.
+- [x] 2.3 Propose explicit body size limits and allowed methods before accepting any payloads.
+
+[T1 evidence, source review and proposed limits](m1-transport.md). Reference execution and combined integration remain blocked on M0. No payloads enabled.
 
 ## 3. M2 Discovery
 - [ ] 3.1 Complete the linked discovery change and attach T2 second-host evidence.

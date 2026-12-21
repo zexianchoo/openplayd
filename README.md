@@ -29,7 +29,7 @@ Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 
 ## Design and license
 
-The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
+The binary owns connection admission. The library separates TCP reads and deadlines from RTSP framing, parsing, dispatch and response encoding. Headers are limited to 16,384 bytes including the final blank line. Requests must be bodyless. Invalid framing ends the connection even if another request is buffered. Run `cargo test --locked --lib transport::replay` for [deterministic chunk replay](openspec/changes/migrate-uxplay-to-rust/m1-transport.md) without sockets.
 
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 

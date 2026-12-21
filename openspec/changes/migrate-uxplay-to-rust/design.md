@@ -2,7 +2,7 @@
 
 Reference: [FDH2/UxPlay v1.73.7](https://github.com/FDH2/UxPlay/tree/df67c212a433cf6dda3676dd40c097900d24e645), commit `df67c212a433cf6dda3676dd40c097900d24e645`. This is a frozen 1.73-series baseline, not a moving branch. Compare an unmodified build outside this repo. Record compiler, flags, OS, plugins and sender version. Rebaseline only in a reviewed change with before/after results.
 
-The current Rust code replaces openplayd's Go probe, not upstream C. Only `src/main.rs`, `src/lib.rs`, `src/rtsp.rs` and their tests exist at the start. All other Rust paths below are proposed under `src/`. A row means responsibility, **not** a promise to copy a file or its implementation bugs.
+The Rust code replaces openplayd's Go probe, not upstream C. Rust destinations below are relative to `src/`. A row means responsibility, **not** a promise to copy a file or its implementation bugs. See the [repository map](../../../AGENTS.md) for implemented modules and [M1 transport](m1-transport.md) for the bodyless boundary and proposed future limits.
 
 ## Goals / Non-Goals
 
@@ -18,7 +18,7 @@ Paths are relative to the pinned tree. C files include their companion headers. 
 |---|---|---|---|
 | M0 | `uxplay.cpp`, `lib/logger.c`, `lib/global.h` | `main.rs`, `config.rs`, `diagnostics.rs`: parse immutable config once, inject logger and capability set. Replace globals with per-process or per-session owners. Inventory CLI defaults before accepting aliases. | T0 |
 | M1 | `lib/byteutils.c`, `utils.c`, `compat.c`, `netutils.c`, `threads.h`, `sockets.h` (all under `lib/`) | `wire.rs`, `transport/`: checked slices, explicit endian conversion, `Result`, standard sockets, deadlines and join handles. Replace OS shims rather than binding them. | T1 |
-| M1 | `lib/httpd.c`, `lib/http_request.c`, `lib/http_response.c`, `lib/llhttp/*` | Split current `lib.rs` framing from `rtsp.rs` parsing into `control/{frame,request,response}.rs`. Keep a bounded incremental reader and typed method/target. Separate HTTP from RTSP dispatch. Do not translate generated llhttp. | T1 |
+| M1 | `lib/httpd.c`, `lib/http_request.c`, `lib/http_response.c`, `lib/llhttp/*` | `control/{frame,request,response}.rs` and `control/mod.rs`: bounded incremental reader, typed method/target and RTSP dispatch. Reject HTTP rather than routing it through RTSP. Do not translate generated llhttp. | T1 |
 | M2 | `lib/dnssd.c`, `lib/dnssdint.h` | `discovery/`: delegate to the [opt-in discovery change](../add-receiver-discovery/design.md). A registration guard owns records, not a client thread. | T2 |
 | M3 | `lib/raop.c`, `lib/raop.h`, `lib/raop_handlers.h`, `lib/stream.h` | `session/{state,events,registry}.rs`: turn callback table into a reducer plus bounded effect queue. Map connection IDs to session owners, not process globals. | T3 |
 | M3 | `lib/pairing.c`, `lib/srp.c`, `lib/crypto.c` | `auth/`: define provider interface, typed success/denial and expiry. Use reviewed compatible implementations and synthetic providers for tests. No custom primitive port or secrets in fixtures. | T3 |
