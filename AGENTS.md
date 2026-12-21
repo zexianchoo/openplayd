@@ -56,6 +56,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/implement-m6-hls/` | Playlist lifecycle, playback commands, local output contracts and T6 evidence |
 | `tests/soak/` | M7 loopback connection preflight and synthetic sink timing checks, not session or device evidence |
 | `openspec/changes/implement-m7-release/` | M7 compatibility matrix, soak evidence and release readiness criteria |
+| `openspec/changes/implement-m9-mirroring/` | Proposed native mirror session and separate iPhone and Mac physical T9 acceptance |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 

@@ -1,0 +1,29 @@
+## Context
+
+[Issue #21](https://github.com/zexianchoo/openplayd/issues/21) follows [M5 #6](https://github.com/zexianchoo/openplayd/issues/6) and depends on [M8 #20](https://github.com/zexianchoo/openplayd/issues/20). The [parent design](../migrate-uxplay-to-rust/design.md) places authorization before media ownership. Existing paired headless output is a useful test boundary, not native negotiation or physical output evidence.
+
+## Goals / Non-Goals
+
+Carry supported clear screen content and sound through one authorized session. Preserve format ordering, synchronization and bounded shutdown. Do not implement pairing, custom cryptography, protected playback, a fallback relay, automatic device selection or an always-on LAN service.
+
+## Decisions
+
+### 10.1 Admit the route before allocating output
+
+Require explicit operator opt-in, a selected interface, display and audio endpoint, a reviewed M8 provider and a supported media path before exposing the route. Check endpoint availability without opening a renderer. Treat an OS Screen Mirroring request as distinct from a direct media URL, local RTP publication or HLS control. Bind negotiation to the M8 grant for that connection. Validate the requested route, formats, dimensions and resource limits before starting either sink. If startup partially succeeds, stop the first sink and fail the operation. Never substitute a default device or return a success for unsupported media.
+
+Keep native transport parsing outside renderers. Use the [paired output boundary](../implement-m5-video/design.md) for clear samples only. A session owner maps both streams onto one monotonic timeline, tags work with the current generation and serializes output commands. Bound incomplete frames, queues and sink submissions by bytes and count. A format change invalidates incompatible pending work. Announce the new format and resume video at a supported sync frame. Reject late completions. A slow sink must not block cancellation.
+
+On stop, grant expiry, disconnect, timeout or sink failure, reject new work, cancel reads and pending writes, discard both queues, stop both sinks, join workers and release session resources once. A reconnect creates a fresh owner and requires its own M8 decision. Do not reuse a grant, clock anchor or queued sample from the old connection.
+
+### 10.2 Measure the output the user sees and hears
+
+Use the [manual T9 procedure](specs/mirror-device/spec.md) on a trusted LAN. An owned flash-and-tone fixture provides known marker IDs. Observe the selected display and speaker on one calibrated measurement timebase. Record physical offsets and misses separately from sink scheduling. Label the sender, route and exact backend for every result. Keep only sanitized measurements, not screen recordings, credentials or private captures.
+
+## Risks / Trade-offs
+
+Native negotiation may require a mode the receiver cannot support. Record the first blocked step instead of weakening authorization or substituting a local publisher. A sender application may switch from screen mirroring to direct media playback. End the mirror observation at that switch and classify the new route independently. Missing instruments or a missing sender leave the corresponding T9 case unverified.
+
+## Migration Plan
+
+After M8, implement [10.1](tasks.md) behind an explicit opt-in with offline clear fixtures first. Qualify 10.2 manually under the [parent T9 gate](../migrate-uxplay-to-rust/testing.md) before making a device claim. To roll back, disable the route, withdraw its capability, drain active sessions and verify the default loopback probe. No implementation or device trials are included here.
