@@ -12,7 +12,8 @@
 - [x] 6.2.3 Run complete default and optional checks, stage new paths, validate the map and all OpenSpec changes. [Local checks](evidence.md#local-checks) passed.
 - [x] 6.2.4 Integrate [#5](https://github.com/zexianchoo/openplayd/issues/5) clock and audio sink contracts in the shared `media::av::Av` owner. Verify coordinated generations, pause, flush and cleanup in `cargo test --locked --test av`.
 - [x] 6.2.4a Bind the shared owner to the authorized session lifecycle and verify session-level teardown in `cargo test --locked --test av session_requires_a_grant_and_closes_on_expiry` (denial, pause, flush, stale generation, expiry and idempotent teardown).
-- [ ] 6.2.5 Collect integrated T5 null and real A/V presentation, impairment and teardown evidence. Record device output and pinned reference comparisons separately before claiming support.
+- [x] 6.2.5 Collect [paired native headless A/V timing](evidence.md#real-time-headless-qualification), null output, impairment and teardown evidence.
+- [ ] 6.2.6 Record physical output and pinned reference comparisons separately before claiming device support.
 
 ## 6.3 Native audio output
 

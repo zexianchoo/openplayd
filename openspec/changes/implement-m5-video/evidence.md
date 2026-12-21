@@ -85,4 +85,8 @@ On the merged adapter from `19e8a3b`, `cargo test --locked --all-features --test
 
 With seed 42 and virtual 0–60 ms arrival jitter, the impairment replay omitted one slot in every hundred plus two slots at seconds 600 and 601. Of 1,800 scheduled pairs, 1,780 matched at both headless sinks. Audio reported 20 lost, 19 recoveries and no unexpected missing markers. Video reached the next sync marker on its arrival. Audio resumed after the 10 ms reorder wait, at most 70 ms after the next scheduled slot including jitter. Each enqueue occupied one audio packet / 4 bytes and one video frame / 8 bytes. Both queues ended empty and both pipelines reached NULL in 93.125 µs. Recovery is measured on the injected clock, not physical output.
 
+### Real-time headless qualification
+
+[Both wall-clock runs](../../../COMPATIBILITY.md#timed-native-headless-output) completed. The first used the earlier test-only PCM source. The second ran with the production GstAudio/GstVideo adapters, 1,800 measured pairs after warm-up, none missed and 29.041 µs p95 between headless callbacks. The impairment test was added separately without changing the paired timing loop. No physical display, speaker or reference receiver was measured.
+
 After staging, `python3 scripts/check_agents.py` covered 45 components and `openspec validate --all --strict --no-interactive` passed all 13 items.

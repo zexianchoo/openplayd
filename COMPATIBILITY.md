@@ -8,6 +8,17 @@ On macOS arm64, the [combined suite](openspec/changes/integrate-receiver-runtime
 
 The [unmodified UxPlay build](openspec/changes/implement-m0-reference/tasks.md#isolated-cli-comparison) was compared for informational switches only. No upstream network parity is established. The tests below describe the original pre-integration snapshot, not the current dependency set or a release candidate.
 
+## Timed native headless output
+
+December 21, 2026, macOS arm64, stable Rust 1.100.1, GStreamer 1.28.10. Run `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture`. The producer schedules one paired flash and tone per second on a monotonic clock. Both bounded appsinks check bytes and PTS and take separate callback timestamps. Clock sync is off in the appsinks. Discard ten warm-up pairs, then measure 1,800 pairs over 30 minutes. Times below are callback differences, **not** speaker/display synchronization or end-to-end latency.
+
+| Output | Wall time including warm-up | Pairs / missed | Absolute callback difference p95 | Close to both NULL |
+| --- | --- | --- | --- | --- |
+| Fixture PCM source plus GstVideo, f1edd3a | 1810.01 s | 1800 / 0 | 30.625 µs | 354.959 µs |
+| GstAudio and GstVideo, 19e8a3b adapters with 295d583 paired trial | 1810.02 s | 1800 / 0 | 29.041 µs | 1.159166 ms |
+
+Each enqueue checked one PCM packet / 4 bytes (limit 3 / 12) and one RGBA frame / 8 bytes (limit 2 / 16). These are sparse test markers, not sustained HD playback. Both runs passed the 80 ms and 2 s thresholds. See the separate [impaired replay](openspec/changes/implement-m5-video/evidence.md#paired-native-impairment-replay). This does not certify device output, simultaneous network A/V or a native YouTube sender.
+
 ## Sequential audio
 
 The macOS arm64 debug build (stable Rust, debug symbols disabled) passed `python3 scripts/soak_ingress.py`. One daemon accepted 100 sequential clear L16 publishers. Each reset to sequence 1 and timestamp 1 with a distinct SSRC and sample marker. Exact output: 400 bytes in order. Maximum TEARDOWN request to socket EOF was 0.172 ms. The listener handles the publishers synchronously, with no session threads. The process exited successfully after the last session. This does not exercise real devices or simultaneous publishers.

@@ -33,7 +33,7 @@
 
 ## 6. M5 Video and output
 - [x] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling. [Isolated RGBA contracts](../implement-m5-video/specs/video-reassembly/spec.md) and [results](../implement-m5-video/evidence.md).
-- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence. [Headless checks](../implement-m5-video/specs/renderer-validation/spec.md) passed, [paired callback results and outstanding real-time checks](../implement-m5-video/tasks.md).
+- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence. [Headless checks](../implement-m5-video/specs/renderer-validation/spec.md) passed, [real-time headless timing passed](../../../COMPATIBILITY.md#timed-native-headless-output), physical output and reference trials remain open.
 
 - [x] 6.3 Integrate [bounded native PCM](../implement-m5-video/specs/native-audio-output/spec.md) with paired video, authorization, pause, flush, backpressure and teardown. [Headless evidence](../implement-m5-video/evidence.md#63-native-pcm-output).
 
