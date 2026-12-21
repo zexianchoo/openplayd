@@ -1,5 +1,18 @@
 ## ADDED Requirements
 
+### Requirement: Shared clear A/V playout
+One session-owned pipeline SHALL use one monotonic clock and generation for ordered M4 audio and M5 video. It SHALL bound pending payloads per stream, suspend both presentations during pause and discard both queues on flush or shutdown.
+
+#### Scenario: Paired deadline
+- **WHEN** the owner polls with one due tone and one due flash after a pause
+- **THEN** both sinks accept the due samples without counting paused time towards playout and no future sample is submitted early
+
+#### Scenario: Reset or terminal sink error with pending media
+- **WHEN** a reset succeeds or a terminal sink failure occurs with pending media
+- **THEN** neither old stream can reach output, and only a successful reset permits fresh input at the next generation
+
+Run `cargo test --locked --test av -- --nocapture` and repeat with `--features gstreamer` before `--test`. Inspect paired marker differences, missed pairs, saturation, loss recovery and stopped sinks separately from device output.
+
 ### Requirement: Acknowledged video output
 The owner SHALL support a headless sink without native dependencies, make native rendering opt-in and distinguish successful submission, backpressure and sink failure.
 
