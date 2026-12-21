@@ -12,6 +12,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
+| `tests/soak/` | M7 loopback connection preflight and synthetic sink timing checks, not session or device evidence |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Stable Rust matrix and repository map check |
 | `openspec/specs/rtsp-control/` | Current wire contract |
@@ -39,6 +40,8 @@ cargo test --locked
 python3 scripts/check_agents.py
 openspec validate --all --strict --no-interactive
 ```
+
+For M7 evidence, run `cargo test --locked --test soak -- --nocapture --test-threads=1` to capture the stop time and test-process RSS samples. This preflight does not satisfy T7.
 
 **Update this file in the same change** if you add, remove, rename or reassign a component, change commands, or alter an invariant. Fix affected links and retain other contributors' rows when resolving conflicts. Do not add task logs or placeholder modules. The map check detects path drift, not stale descriptions. Review those manually.
 

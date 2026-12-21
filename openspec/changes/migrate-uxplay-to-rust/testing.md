@@ -1,6 +1,6 @@
 # Migration test plan
 
-Only the local RTSP tests exist today. T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+The local RTSP tests and T7 preflight run without a receiver or lab equipment. T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -11,10 +11,17 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo test --locked --test control
+cargo test --locked --test soak -- --nocapture --test-threads=1
 openspec validate --all --strict --no-interactive
 ```
 
 The Rust workflow runs formatting, lint and tests on Linux, macOS and Windows. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
+
+### T7 preflight only
+
+The [soak target](../../../tests/soak/main.rs) connects 100 times to one ephemeral loopback listener. Each connection uses the real `serve` function, checks two exact OPTIONS responses with distinct CSeq values, half-closes and requires EOF and a successful worker join within 2 s. It bypasses binary admission and has no session registry. Every tenth cycle reports test-process RSS in KiB via Unix `ps` or `unavailable`, not daemon memory. Run serially for measurements.
+
+The [timing fixtures](../../../tests/soak/sync.rs) exercise the clean-run calculation on synthetic timestamps without sleeping. For sink integration, reserve a slot for each scheduled marker ID, leave missing observations empty and supply presentation times on one clock. Skip 10 warm-up slots, then score the next 1,800. Report nearest-rank p95 of complete pairs and count every incomplete or absent slot separately. This tests the calculation, not 30 minutes of playback.
 
 ## Differential replay protocol (planned)
 
