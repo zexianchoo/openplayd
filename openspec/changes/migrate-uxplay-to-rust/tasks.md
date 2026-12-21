@@ -1,7 +1,8 @@
 ## 1. M0 Reference and configuration
 - [x] 1.1 Pin the upstream release and map source responsibilities to Rust modules.
 - [ ] 1.2 Record reference build, CLI defaults and per-file license ledger. Add sanitized fixture manifest and comparison runner.
-- [ ] 1.3 Extract configuration and diagnostics, then pass T0 including restart.
+  - [Defaults and ledger](reference.md), [fixture](../../../tests/fixtures/m0/lifecycle/manifest.json) and [runner](../../../scripts/compare_m0.py) available. Actual external reference build evidence is still blocked.
+- [x] 1.3 Extract configuration and diagnostics, then pass T0 including restart. [Local evidence](testing.md#m0-lifecycle-evidence).
 
 ## 2. M1 Transport
 - [ ] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract.

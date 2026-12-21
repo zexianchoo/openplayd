@@ -2,7 +2,7 @@
 
 Reference: [FDH2/UxPlay v1.73.7](https://github.com/FDH2/UxPlay/tree/df67c212a433cf6dda3676dd40c097900d24e645), commit `df67c212a433cf6dda3676dd40c097900d24e645`. This is a frozen 1.73-series baseline, not a moving branch. Compare an unmodified build outside this repo. Record compiler, flags, OS, plugins and sender version. Rebaseline only in a reviewed change with before/after results.
 
-The current Rust code replaces openplayd's Go probe, not upstream C. Only `src/main.rs`, `src/lib.rs`, `src/rtsp.rs` and their tests exist at the start. All other Rust paths below are proposed under `src/`. A row means responsibility, **not** a promise to copy a file or its implementation bugs.
+The Rust code replaces openplayd's Go probe, not upstream C. M0 adds `src/config.rs` and `src/diagnostics.rs` to the original `src/main.rs`, `src/lib.rs` and `src/rtsp.rs`. See the [M0 defaults, build status and license ledger](reference.md). Other Rust paths below are proposed under `src/`. A row means responsibility, **not** a promise to copy a file or its implementation bugs.
 
 ## Goals / Non-Goals
 

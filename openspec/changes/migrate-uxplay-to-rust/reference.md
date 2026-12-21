@@ -2,7 +2,13 @@
 
 [FDH2/UxPlay v1.73.7](https://github.com/FDH2/UxPlay/tree/df67c212a433cf6dda3676dd40c097900d24e645) at `df67c212a433cf6dda3676dd40c097900d24e645` is the [frozen baseline](design.md).
 
-**Specification-only, 2026-12-21 (macOS arm64).** No UxPlay build or run. An unmodified reference build must be outside this worktree, and neither `cmake` nor `gst-inspect-1.0` was on PATH. Intended profile: unmodified source, default CMake options ([CMake ≥3.13, C++11](https://github.com/FDH2/UxPlay/blob/df67c212a433cf6dda3676dd40c097900d24e645/CMakeLists.txt#L1-L9)). No compiler, effective flags, backend/plugin versions or sender were observed. Record them separately for a [reference comparison](testing.md).
+## Reference build record
+
+**Blocked, 2026-12-21 (macOS 27.3 arm64).** The unmodified reference must be built separately, outside this worktree. Neither `cmake` nor `gst-inspect-1.0` was on PATH and `pkg-config --modversion gstreamer-1.0` found no package. No UxPlay binary was built or run. The [T0 result](testing.md#m0-lifecycle-evidence) is specification-only.
+
+The [v1.73.7 release](https://github.com/FDH2/UxPlay/releases/tag/v1.73.7) supplies an RPM recipe (`uxplay.spec`), not a measured binary baseline. It lists GCC/G++, CMake, pkg-config, OpenSSL, libplist, DNS-SD compatibility, GStreamer and base plugin development packages. Use the [pinned build file](https://github.com/FDH2/UxPlay/blob/df67c212a433cf6dda3676dd40c097900d24e645/CMakeLists.txt#L1-L9) minimum of CMake 3.13 and C++11 rather than the recipe's lower CMake minimum.
+
+Intended comparison profile: unmodified pin, default CMake options, no local receiver settings. Still needed from an authorized isolated reference environment: actual OS/arch, compiler and effective flags, backend and plugin versions, sender version if applicable, and reviewed normalized results. Do not launch UxPlay as part of openplayd tests.
 
 ## Startup defaults and deliberate differences
 

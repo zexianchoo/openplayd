@@ -1,22 +1,35 @@
 # Migration test plan
 
-Only the local RTSP tests exist today. T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+Local RTSP tests and the synthetic T0 process comparison are available. The matrix defines gates, not results. No reference binary, media fixtures or lab devices are needed for these local checks.
 
 ## Run today
 
-From the repository root with stable Rust and the OpenSpec CLI:
+From the repository root with stable Rust, Python 3 and the OpenSpec CLI:
 
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo test --locked --test control
+cargo build --locked
+python3 scripts/compare_m0.py
+python3 scripts/check_agents.py
 openspec validate --all --strict --no-interactive
 ```
 
-The Rust workflow runs formatting, lint and tests on Linux, macOS and Windows. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
+The Rust workflow includes ephemeral T0 on Linux, macOS and Windows. For the full gate also run `python3 scripts/compare_m0.py --default-port`. This requires the daemon to bind `127.0.0.1:7000` without arguments. A pre-existing listener that prevents startup blocks this case. Do not stop unrelated services. Run OpenSpec locally for contract changes.
 
-## Differential replay protocol (planned)
+The [runner](../../../scripts/compare_m0.py) launches only the local debug binary. It waits for that child's loopback bind before sending the [synthetic fixture](../../../tests/fixtures/m0/lifecycle/manifest.json). One segment at tick zero needs no clock advancement. Only the OS-assigned port is substituted, then reused for the conflicting instance and restart. Process termination tests OS socket release, not graceful session draining. Failures report the first affected step and reproduction command without printing child output or updating the fixture. Neither mode runs discovery or tests UxPlay parity.
+
+## M0 lifecycle evidence
+
+- `m0/lifecycle` / T0 / 2026-12-21 / issue #1. openplayd `84ef6f8bb49ceca9e73ad1ede9757aa17c5b798f`, macOS 27.3 arm64, stable Rust 1.100.1, debug, Python 3.14.6. Synthetic TCP client, no backend or plugins. [Reference build blocked](reference.md#reference-build-record).
+- Manifest SHA-256 `58c76c93a665fd048b4b7db87992a79698a193d23ded670a410568395f5f3cab`, no random seed. Ran the commands above and the no-argument variant. Formatting, Clippy, 10 Rust tests, build, 13-component map and strict OpenSpec validation passed.
+- **Match (specification-only)** in both modes. Invalid arguments and the competing bind exited 1 with fixed diagnostics. The first child and its same-port replacement returned 200, CSeq `01`, `Public: OPTIONS` and zero content length. Both exited on SIGTERM. No unexpected stdout or stderr. No mismatch. Separate in-memory changes to the expected status, CSeq or Public each failed at the first response.
+- `lsof -nP -a -p <child-pid> -i` on the no-argument process showed one TCP listener at `127.0.0.1:7000` and no UDP sockets. No discovery code or registrar is wired into this build. This is a local socket snapshot and source check, not a LAN browse.
+- UxPlay comparison, physical senders and other OS runs **not run** here. No compatibility claim or reviewed difference. Reviewer pending.
+
+## Differential replay protocol
 
 1. Build the [pinned reference](design.md) separately. Use an isolated test network, one receiver at a time, same sender, fixture, OS and backend. Record build flags and versions. Ordinary CI reads reviewed baselines, not the live upstream branch.
 2. Give each case a stable ID under `tests/fixtures/<slice>/<case>/`. Include synthetic input, segmentation schedule, virtual clock ticks, expected semantic events, provenance and license. Keep credentials, device identifiers, PINs, signed URLs, private media and raw captures out of Git. Use owned or redistributable clear clips only.
