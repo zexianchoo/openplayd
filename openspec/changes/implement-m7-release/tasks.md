@@ -1,0 +1,23 @@
+# M7 evidence and blockers
+
+[Issue #8](https://github.com/zexianchoo/openplayd/issues/8) · [Parent tasks](../migrate-uxplay-to-rust/tasks.md#8-m7-release) · [T7 gate](../migrate-uxplay-to-rust/testing.md#acceptance-matrix)
+
+Update each item when evidence changes. A checked subtask is not acceptance of the parent. December 21, 2026 baseline: macOS 27.3 arm64, stable Rust 1.100.1.
+
+**Backfill verification, December 21, 2026:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` passed (12 tests). Strict OpenSpec initially rejected standalone verification sections and then overlong requirements. After moving commands into scenarios, `openspec validate --all --strict --no-interactive` passed all four items and `python3 scripts/check_agents.py` covered 11 components. These local checks are not T7 acceptance.
+
+## 8.1 [Compatibility matrix](specs/compatibility-matrix/spec.md)
+
+The manual headless soak is `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture` with GStreamer available. It never selects a device. Do not count the accelerated callback check as this measurement. Each scheduled second is a separate monotonic deadline, including ten warm-up seconds before the 1,800 measured pairs. The test checks both queue levels on every enqueue and samples callback times rather than comparing assigned timestamps alone.
+
+- [x] 8.1.1 Run the local preflight (`fa1f561`). `cargo test --locked --test soak -- --nocapture --test-threads=1` passed five tests, including 100 connections and synthetic sync boundary and missing-marker cases. An earlier macOS error setting a timeout after close was resolved by keeping the original read timeout. See [measurements and fixture hashes](../../../COMPATIBILITY.md#simulated-sender-and-synthetic-timing).
+- [x] 8.1.2 Record [unsupported combinations](../../../COMPATIBILITY.md#physical-senders) (`5167544`). Six receiver/sender rows, eight blocked feature cells each, no hardware runs. [Reference comparison](../../../COMPATIBILITY.md#reference-comparison) not run.
+- [ ] 8.1.3 Collect T0–T6 evidence and integrated T7 results. Blocked on #1–#7, including real session teardown counters, 30 minutes of clear sink observations and fault runs. See [integration requirements](../../../COMPATIBILITY.md#integration-needed-before-promotion).
+- [ ] 8.1.4 Attach physical results per advertised OS/backend, sender version and feature. Blocked on an integrated candidate and authorized lab runs. No device support claimed.
+
+## 8.2 [Release readiness](specs/release-readiness/spec.md)
+
+- [x] 8.2.1 Document the [release checklist](../../../MAINTAINING.md#m7-release-checklist-issue-8) and [probe-only source review](../../../COMPATIBILITY.md#source-review-and-rollback) (`5167544`). `cargo tree --locked --offline --target all` showed only openplayd. `cargo test --locked --test control` passed all six baseline tests.
+- [ ] 8.2.2 Verify the integrated per-file ledger, dependencies, notices and corresponding source. Blocked on #1 and the candidate distribution.
+- [ ] 8.2.3 Rehearse rollback and attach both revisions and restored-default results. Blocked on an integration commit. Unchanged probe sources are not rollback evidence.
+- [ ] 8.2.4 Review and publish a candidate-specific compatibility report before promotion. Blocked on 8.1, distribution and rollback evidence, review and cross-platform checks. The [working report](../../../COMPATIBILITY.md) is not release sign-off.

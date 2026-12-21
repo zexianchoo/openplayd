@@ -1,6 +1,6 @@
 # Migration test plan
 
-Only the local RTSP tests exist today. T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -56,3 +56,41 @@ fixture ID+checksum / seed / command or manual steps:
 expected / actual / first mismatch / measurements:
 result / known limitation / sanitized artifact link / reviewer:
 ```
+
+## M0 lifecycle evidence
+
+- `m0/lifecycle` / T0 / 2026-12-21 / issue #1. openplayd `84ef6f8bb49ceca9e73ad1ede9757aa17c5b798f`, macOS 27.3 arm64, stable Rust 1.100.1, debug, Python 3.14.6. Synthetic TCP client, no backend or plugins. [Later unmodified reference build](reference.md#reference-build-record).
+- Manifest SHA-256 `58c76c93a665fd048b4b7db87992a79698a193d23ded670a410568395f5f3cab`, no random seed. Ran the commands above and the no-argument variant. Formatting, Clippy, 10 Rust tests, build, 13-component map and strict OpenSpec validation passed.
+- **Match (specification-only)** in both modes. Invalid arguments and the competing bind exited 1 with fixed diagnostics. The first child and its same-port replacement returned 200, CSeq `01`, `Public: OPTIONS` and zero content length. Both exited on SIGTERM. No unexpected stdout or stderr. No mismatch. Separate in-memory changes to the expected status, CSeq or Public each failed at the first response.
+- `lsof -nP -a -p <child-pid> -i` on the no-argument process showed one TCP listener at `127.0.0.1:7000` and no UDP sockets. No discovery code or registrar is wired into this build. This is a local socket snapshot and source check, not a LAN browse.
+- UxPlay comparison, physical senders and other OS runs **not run** here. No compatibility claim or reviewed difference. Reviewer pending.
+
+### T3 synthetic sessions
+
+Run `cargo test --locked --test sessions` for lifecycle integration tests and `cargo test --locked --lib session` for the state/event unit table. Use synthetic decisions and a deterministic clock for denial, timeout and grant expiry. These tests do not exercise transport (#2), real providers, playback or devices.
+
+## T4 headless audio
+
+`src/media/` implements the [M4 source-map responsibilities](design.md#source-map-and-order) independently under GPL-3.0-only. No upstream code, external fixtures or new dependencies were imported. `Audio` accepts one stream of already separated RTP fields. It copies accepted payloads and hands owned frames to a synchronous sink. Playout times are metadata, not device scheduling.
+
+- The first packet establishes the expected sequence and clock anchor. The packet limit also bounds forward distance to less than half the sequence space. Reject out-of-window input, empty payloads and byte overflows. An in-order packet bypasses the queue so it can unblock a full window.
+- Poll the injected clock even during silence. At expiry, skip holes through the furthest due packet, then drain contiguous packets. Convert timestamps in delivery order, carrying fractional nanoseconds. Drop backward or half-range timestamp jumps without moving the last good anchor.
+- **T4 scope:** this fixture predates session integration. `cargo test --locked --test av` now verifies grant-gated allocation, generations, flush, pause, expiry and teardown. `python3 scripts/check_ingress.py` exercises real RTSP input separately. Neither proves device playback.
+
+### Simulated evidence, 2026-12-21, issue #5
+
+`cargo test --locked --test audio` passed 8/8 on macOS 27.3 arm64, stable Rust 1.100.1, commit `dba7e2f775eae9942168b7ae074eca9b284661a7`. The [self-contained fixture and assertions](../../../tests/audio.rs) use deterministic generated PCM, a virtual clock and a null sink, with no plugins, sender or random seed. Fixture source SHA-256: `234d361faf99488b2b16128882a691f1e1f60a128493105a599897742fde18ad`.
+
+| Case | Expected and observed |
+| --- | --- |
+| Wrap and duplicate | 65534, 0, 65535, 0, 1 produced 65534, 65535, 0, 1 at 0, 1, 2, 3 ms. Four packets, 64 bytes. |
+| Missing 65535 | Only 65534 had been emitted by 9 ms. Poll at 10 ms released 0 and 1. One loss and one late drop. |
+| Flush and limits | No stale delivery after reset. A full four-packet, 64-byte window could drain or flush. A separate 31-byte limit rejected a second 16-byte payload. |
+
+Specification-only: the fixture injects typed packets directly, not a sender session. UxPlay comparison and physical playback were not run. No parity or device support is claimed.
+
+### T7 preflight only
+
+The [soak target](../../../tests/soak/main.rs) connects 100 times to one ephemeral loopback listener. Each connection uses the real `serve` function, checks two exact OPTIONS responses with distinct CSeq values, half-closes and requires EOF and a successful worker join within 2 s. It bypasses binary admission and has no session registry. Every tenth cycle reports test-process RSS in KiB via Unix `ps` or `unavailable`, not daemon memory. Run serially for measurements.
+
+The [timing fixtures](../../../tests/soak/sync.rs) exercise the clean-run calculation on synthetic timestamps without sleeping. For sink integration, reserve a slot for each scheduled marker ID, leave missing observations empty and supply presentation times on one clock. Skip 10 warm-up slots, then score the next 1,800. Report nearest-rank p95 of complete pairs and count every incomplete or absent slot separately. This tests the calculation, not 30 minutes of playback.

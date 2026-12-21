@@ -1,22 +1,197 @@
-use std::{io, net::TcpListener, sync::Arc, thread};
+mod config;
+mod diagnostics;
+mod ingress;
 
-fn main() -> io::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:7000")?;
-    eprintln!("openplayd: RTSP on {}", listener.local_addr()?);
-    let slots = Arc::new(());
-    for incoming in listener.incoming() {
-        let stream = incoming?;
-        // Only this accept loop creates permits. Workers only drop them.
-        if Arc::strong_count(&slots) > 32 {
+use config::{Capabilities, Config, Endpoint, MAX_CONNECTIONS};
+use diagnostics::Event;
+use std::{
+    env,
+    io::{self, ErrorKind},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    process::ExitCode,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+fn main() -> ExitCode {
+    let mut args = env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--hls") {
+        if let (Some(path), None) = (args.next(), args.next())
+            && openplayd::playback::write_hls(path.as_ref(), io::stdout().lock()).is_ok()
+        {
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("openplayd: local HLS failed (usage: --hls PATH)");
+        return ExitCode::FAILURE;
+    }
+    if env::args_os().nth(1).is_some_and(|arg| arg == "--receive") {
+        return ingress::run();
+    }
+    let result = Config::parse(env::args_os().skip(1))
+        .map_err(|_| Event::Usage)
+        .and_then(|config| run(config, diagnostics::stderr));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(event) => {
+            diagnostics::stderr(event);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
+    // Install before binding. The callback never blocks on the accept loop or
+    // touches the registration. Repeated Ctrl+C requests coalesce.
+    let (stop, stopped) = mpsc::sync_channel(1);
+    ctrlc::set_handler(move || {
+        let _ = stop.try_send(());
+    })
+    .map_err(|_| Event::SignalFailed)?;
+    match config.endpoint {
+        Endpoint::Loopback(addr) => {
+            let listener = TcpListener::bind(addr).map_err(|err| match err.kind() {
+                ErrorKind::AddrInUse => Event::PortInUse,
+                _ => Event::BindFailed,
+            })?;
+            listener
+                .set_nonblocking(true)
+                .map_err(|_| Event::ListenerFailed)?;
+            log(Event::Listening(
+                listener.local_addr().map_err(|_| Event::ListenerFailed)?,
+            ));
+            admit(config.capabilities, log, stopped, || {
+                let accepted = poll_accept(listener.accept())?;
+                if let Some(stream) = &accepted {
+                    stream
+                        .set_nonblocking(false)
+                        .map_err(|_| Event::ListenerFailed)?;
+                }
+                Ok(accepted)
+            })
+        }
+        #[cfg(feature = "discovery")]
+        Endpoint::Advertised(addr) => {
+            use openplayd::discovery::AdvertisedListener;
+            use std::time::Instant;
+
+            let mut listener = AdvertisedListener::bind(true, Some(addr))
+                .map_err(|err| match err.kind() {
+                    ErrorKind::AddrInUse => Event::PortInUse,
+                    _ => Event::DiscoveryFailed,
+                })?
+                .ok_or(Event::DiscoveryFailed)?;
+            log(Event::Listening(
+                listener.local_addr().map_err(|_| Event::ListenerFailed)?,
+            ));
+            let mut checked = Instant::now();
+            let result = admit(config.capabilities, log, stopped, || {
+                if checked.elapsed() >= Duration::from_secs(1) {
+                    listener
+                        .check_interface()
+                        .map_err(|_| Event::InterfaceFailed)?;
+                    checked = Instant::now();
+                }
+                poll_accept(listener.accept())
+            });
+            listener.shutdown().map_err(|_| Event::WithdrawalFailed)?;
+            result
+        }
+    }
+}
+
+fn poll_accept(result: io::Result<(TcpStream, SocketAddr)>) -> Result<Option<TcpStream>, Event> {
+    match result {
+        Ok((stream, _)) => Ok(Some(stream)),
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => Ok(None),
+        Err(_) => Err(Event::ListenerFailed),
+    }
+}
+
+struct Workers(Vec<(TcpStream, thread::JoinHandle<()>)>);
+
+impl Workers {
+    fn reap(&mut self) -> Result<(), Event> {
+        for i in (0..self.0.len()).rev() {
+            if self.0[i].1.is_finished() {
+                let (_, worker) = self.0.swap_remove(i);
+                worker.join().map_err(|_| Event::WorkerFailed)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        // Wake every blocked read/write before waiting for any worker.
+        for (socket, _) in &self.0 {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+        for (_, worker) in self.0.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn admit(
+    capabilities: Capabilities,
+    log: fn(Event),
+    stopped: mpsc::Receiver<()>,
+    mut accept: impl FnMut() -> Result<Option<TcpStream>, Event>,
+) -> Result<(), Event> {
+    let serve = match capabilities {
+        Capabilities::OptionsOnly => openplayd::serve,
+    };
+    let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
+    while let Err(mpsc::TryRecvError::Empty) = stopped.try_recv() {
+        workers.reap()?;
+        let Some(stream) = accept()? else {
+            if matches!(
+                stopped.recv_timeout(Duration::from_millis(10)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                continue;
+            }
+            break;
+        };
+        if workers.0.len() >= MAX_CONNECTIONS {
             continue;
         }
-        let permit = Arc::clone(&slots);
-        thread::Builder::new().spawn(move || {
-            let _permit = permit;
-            if let Err(error) = openplayd::serve(stream) {
-                eprintln!("RTSP connection: {error}");
-            }
-        })?;
+        let cancel = stream.try_clone().map_err(|_| Event::WorkerFailed)?;
+        let worker = thread::Builder::new()
+            .spawn(move || {
+                if serve(stream).is_err() {
+                    log(Event::ConnectionFailed);
+                }
+            })
+            .map_err(|_| Event::WorkerFailed)?;
+        workers.0.push((cancel, worker));
     }
     Ok(())
+}
+
+#[test]
+fn stop_cancels_active_reads_before_returning() {
+    use std::io::Read;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut accepted = Some(listener.accept().unwrap().0);
+    assert!(
+        admit(
+            Capabilities::OptionsOnly,
+            |_| {},
+            rx,
+            || {
+                tx.send(()).unwrap();
+                Ok(accepted.take())
+            }
+        )
+        .is_ok()
+    );
+    client
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    assert_eq!(client.read(&mut [0]).unwrap(), 0);
 }

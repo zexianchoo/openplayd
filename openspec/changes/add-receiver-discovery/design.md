@@ -1,6 +1,6 @@
 ## Context
 
-The Rust binary binds a fixed loopback address. A registration owner should manage multicast records separately from client threads.
+The Rust binary defaults to loopback. The [integrated discovery build](../implement-m2-discovery/design.md#migration-plan) uses a separate listener owner for multicast records, never a client thread.
 
 ## Goals / Non-Goals
 

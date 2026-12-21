@@ -4,11 +4,11 @@
 
 Credit for the original receiver goes to [antimof](https://github.com/antimof/UxPlay), [FDH2](https://github.com/FDH2/UxPlay) and [the UxPlay contributors and predecessor projects](https://github.com/FDH2/UxPlay#uxplay-authors). We're rebuilding the C/C++ receiver in Rust, not claiming the original work as ours. This is not an official UxPlay release.
 
-**Not yet a working AirPlay receiver.** The prototype answers RTSP `OPTIONS` on `127.0.0.1:7000`. It does not advertise on the network, pair with devices, mirror screens, or play media.
+**Not yet an AirPlay replacement.** The default server answers RTSP `OPTIONS` on `127.0.0.1:7000`. A separate mode receives unencrypted audio or video from a local RTSP publisher. Apple pairing, screen mirroring and device playback are not implemented. See the [compatibility report](COMPATIBILITY.md).
 
 ## Try it
 
-Use stable Rust with edition 2024 support. No external crates or media libraries are required.
+Use current stable Rust. Cargo fetches the locked dependencies. The default build requires no native media libraries.
 
 ```sh
 cargo test --locked
@@ -27,14 +27,47 @@ with socket.create_connection(('127.0.0.1', 7000), timeout=3) as s:
 
 Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 
+If port 7000 is busy, use `cargo run --locked -- --port 0` and substitute the port printed on stderr in the probe. `--port` takes one to five decimal digits (0–65535). Zero asks the OS for a free port. This mode always uses loopback. Invalid arguments and bind failures exit nonzero without echoing input.
+
+## Receive a local stream
+
+Start one receiver per stream. Only use a trusted local publisher: there is no password. Redirect binary stdout to a file or a decoder. The receiver exits after one connection by default. For L16 only, append `--sessions N` (1 to 1000) after the port to concatenate that many sequential sessions. Each session has its own timeline and buffers. A failed session stops the run. PAUSE or FLUSH discards pending media, and RECORD resumes a paused sender.
+
+```sh
+cargo run --locked -- --receive l16 7000 > received.pcm
+```
+
+In another terminal, send two seconds of stereo audio:
+
+```sh
+ffmpeg -re -f lavfi -i 'sine=frequency=523:duration=2' -ac 2 -ar 44100 -c:a pcm_s16be -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:7000/stream
+```
+
+The output is 44.1 kHz stereo signed 16-bit big-endian PCM. For video, use `--receive h264 7000 > received.h264` and send H.264 with in-band parameter sets. Output is Annex B. Only one track over interleaved TCP is accepted. To check both modes with generated inputs, run `cargo build --locked` then `python3 scripts/check_ingress.py` with FFmpeg and libx264 installed.
+
+## Pipe a local HLS playlist to a player
+
+For a trusted, owned clear recording in a local directory, run:
+
+```sh
+cargo run --quiet --locked -- --hls ./recording/index.m3u8 | ffplay -f mpegts -i -
+```
+
+This one-shot mode opens no listener and does not fetch URLs. It copies the listed MPEG-TS segments to binary stdout without decoding. Use a finite FFmpeg-style version 3 media playlist with `ENDLIST` and simple sibling filenames. The limits are 64 KiB per playlist, 512 entries and 1 MiB per segment. Master playlists, live updates, protected content, unsupported tags, paths and symlink entries are rejected. A later error can leave an already-written prefix. See the [profile](openspec/changes/implement-m6-hls/design.md#local-output-73) and [decode check](openspec/changes/implement-m6-hls/evidence.md#local-output-73).
+
+## Optional discovery
+
+Only on a trusted LAN, use `cargo run --locked --features discovery -- --advertise --bind <local-ip>:7000` with a specific local interface address. This advertises the OPTIONS probe, **not** the media receiver. Stop with Ctrl+C to withdraw the record. Second-host discovery tests remain outstanding.
+
 ## Design and license
 
-The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
+The probe admits up to 32 clients and joins workers on shutdown. Diagnostics use stderr. The library separates transport, session policy, paired audio/video scheduling, optional GStreamer output and HLS control. The paired renderer and HLS controller are not connected to a live Apple sender.
 
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 
 ## Specifications
 
-- [Current RTSP contract](openspec/specs/rtsp-control/spec.md) and [proposed LAN discovery](openspec/changes/add-receiver-discovery/proposal.md)
+- [Current RTSP contract](openspec/specs/rtsp-control/spec.md) and [opt-in LAN discovery](openspec/changes/add-receiver-discovery/proposal.md)
 - [C/C++ to Rust migration map](openspec/changes/migrate-uxplay-to-rust/design.md), [milestones](openspec/changes/migrate-uxplay-to-rust/tasks.md) and [testing plan](openspec/changes/migrate-uxplay-to-rust/testing.md)
+- [M0 reference defaults and file license ledger](openspec/changes/migrate-uxplay-to-rust/reference.md)
 - [Contributing](CONTRIBUTING.md) and [maintainer guide](MAINTAINING.md)

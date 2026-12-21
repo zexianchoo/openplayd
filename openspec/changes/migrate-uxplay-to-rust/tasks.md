@@ -1,32 +1,46 @@
 ## 1. M0 Reference and configuration
-- [x] 1.1 Pin the upstream release and map source responsibilities to Rust modules.
-- [ ] 1.2 Record reference build, CLI defaults and per-file license ledger. Add sanitized fixture manifest and comparison runner.
-- [ ] 1.3 Extract configuration and diagnostics, then pass T0 including restart.
+
+[Issue #1](https://github.com/zexianchoo/openplayd/issues/1) · [M0 task specifications and evidence](../implement-m0-reference/tasks.md) · [T0](testing.md#acceptance-matrix)
+
+- [x] 1.1 Pin the upstream release and map source responsibilities to Rust modules. [Source map and pin checks](../implement-m0-reference/specs/source-map/spec.md).
+- [x] 1.2 Record reference build, CLI defaults and per-file license ledger. Add sanitized fixture manifest and comparison runner. [Reference comparison contract](../implement-m0-reference/specs/reference-comparison/spec.md).
+  - [Defaults and ledger](reference.md), [fixture](../../../tests/fixtures/m0/lifecycle/manifest.json) and [runner](../../../scripts/compare_m0.py) available. [Unmodified build and CLI comparison](../implement-m0-reference/tasks.md#isolated-cli-comparison) completed separately from the probe replay.
+- [x] 1.3 Extract configuration and diagnostics, then pass T0 including restart. [Startup contract](../implement-m0-reference/specs/startup-diagnostics/spec.md) and [local evidence](testing.md#m0-lifecycle-evidence).
 
 ## 2. M1 Transport
-- [ ] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract.
-- [ ] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences.
-- [ ] 2.3 Propose explicit body size limits and allowed methods before accepting any payloads.
+- [x] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract. [Spec](../implement-m1-transport/specs/bounded-reader/spec.md) · [Evidence](../implement-m1-transport/evidence.md#21-bounded-reader)
+- [x] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences. [Spec](../implement-m1-transport/specs/transport-dispatch/spec.md) · [Evidence](../implement-m1-transport/evidence.md#22-transport-dispatch)
+- [x] 2.3 Propose explicit body size limits and allowed methods before accepting any payloads. [Spec](../implement-m1-transport/specs/body-policy/spec.md) · [Evidence](../implement-m1-transport/evidence.md#23-body-policy)
+
+[T1 evidence, source review and proposed limits](m1-transport.md). Combined probe replay passes. Only the [opt-in local ingress](../integrate-receiver-runtime/tasks.md) accepts a bounded SDP body. Upstream network behavior remains unverified.
 
 ## 3. M2 Discovery
-- [ ] 3.1 Complete the linked discovery change and attach T2 second-host evidence.
+- [ ] 3.1 Complete the [discovery change](../add-receiver-discovery/tasks.md) and attach T2 second-host evidence. [Discovery acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md): isolated listener and fake-registrar tests pass locally. [Daemon wired, second-host evidence pending](../implement-m2-discovery/evidence.md).
 
 ## 4. M3 Session lifecycle
-- [ ] 4.1 Add typed events, state transition table, session registry and shutdown coordinator.
-- [ ] 4.2 Add authorization provider boundary and denial fixtures. Review provider provenance and pass T3 before enabling any real provider.
+[Issue #4](https://github.com/zexianchoo/openplayd/issues/4) · [Task specs and progress](../implement-m3-sessions/tasks.md) · [T3 evidence and blockers](../implement-m3-sessions/evidence.md). The registry now drives local publication, authorized paired output and HLS control. These use scoped policies, not Apple pairing.
+
+- [x] 4.1 Add [typed events, state transition table, session registry and shutdown coordinator](../implement-m3-sessions/specs/session-transitions/spec.md).
+- [x] 4.2 Add [authorization provider boundary and denial fixtures](../implement-m3-sessions/specs/authorization-boundary/spec.md). Review provider provenance and pass T3 before enabling any real provider.
 
 ## 5. M4 Audio
-- [ ] 5.1 Implement virtual clock, timestamp conversion, reorder window and flush logic.
-- [ ] 5.2 Deliver synthetic audio to a null sink and pass T4 loss and wrap cases.
+- [x] 5.1 Implement virtual clock, timestamp conversion, reorder window and flush logic. [Spec](../implement-m4-audio/specs/audio-clock-reordering/spec.md) · [Evidence](../implement-m4-audio/tasks.md#51-clock-and-reordering)
+- [x] 5.2 Deliver synthetic audio to a null sink and pass T4 loss and wrap cases. [Spec](../implement-m4-audio/specs/audio-null-output/spec.md) · [Evidence](../implement-m4-audio/tasks.md#52-null-output)
+
+[M4 task contracts and evidence](../implement-m4-audio/tasks.md) cover the isolated library under [T4](testing.md#t4-headless-audio). [Integrated tests](../integrate-receiver-runtime/tasks.md) also exercise the audio queue with a local publisher and the paired owner with an expiring grant.
 
 ## 6. M5 Video and output
-- [ ] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling.
-- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence.
+- [x] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling. [Isolated RGBA contracts](../implement-m5-video/specs/video-reassembly/spec.md) and [results](../implement-m5-video/evidence.md).
+- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence. [Headless checks](../implement-m5-video/specs/renderer-validation/spec.md) passed, [paired callback results and outstanding real-time checks](../implement-m5-video/tasks.md).
 
 ## 7. M6 HLS
-- [ ] 7.1 Implement per-session playlist storage, language selection and request cancellation.
-- [ ] 7.2 Add acknowledged seek, rate and stop operations. Pass T6 with local fixtures.
+- [x] 7.1 Implement [per-session playlist storage, language selection and request cancellation](../implement-m6-hls/specs/playlist-lifecycle/spec.md).
+- [x] 7.2 Add [acknowledged seek, rate and stop operations](../implement-m6-hls/specs/playback-commands/spec.md). Pass T6 with local fixtures.
+
+- [x] 7.3 Add local, operator-selected [clear MPEG-TS VOD output](../implement-m6-hls/specs/local-hls-output/spec.md). [Decode comparison](../implement-m6-hls/evidence.md#local-output-73).
+
+The initial two [M6 tasks](../implement-m6-hls/tasks.md) passed with [isolated local fixtures](../implement-m6-hls/evidence.md) at `9771e1c`. The registry now owns per-session controllers. A live playlist and playback backend is not wired to the daemon.
 
 ## 8. M7 Release
-- [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations.
-- [ ] 8.2 Review provenance and distribution notices, validate rollback, publish compatibility report before promoting features.
+- [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations. [Spec](../implement-m7-release/specs/compatibility-matrix/spec.md) · [Preflight and blockers](../implement-m7-release/tasks.md#81-compatibility-matrix)
+- [ ] 8.2 Review provenance and distribution notices, validate rollback, publish compatibility report before promoting features. [Spec](../implement-m7-release/specs/release-readiness/spec.md) · [Review and blockers](../implement-m7-release/tasks.md#82-release-readiness)

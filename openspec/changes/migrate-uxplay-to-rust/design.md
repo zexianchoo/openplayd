@@ -2,7 +2,7 @@
 
 Reference: [FDH2/UxPlay v1.73.7](https://github.com/FDH2/UxPlay/tree/df67c212a433cf6dda3676dd40c097900d24e645), commit `df67c212a433cf6dda3676dd40c097900d24e645`. This is a frozen 1.73-series baseline, not a moving branch. Compare an unmodified build outside this repo. Record compiler, flags, OS, plugins and sender version. Rebaseline only in a reviewed change with before/after results.
 
-The current Rust code replaces openplayd's Go probe, not upstream C. Only `src/main.rs`, `src/lib.rs`, `src/rtsp.rs` and their tests exist at the start. All other Rust paths below are proposed under `src/`. A row means responsibility, **not** a promise to copy a file or its implementation bugs.
+The Rust code replaces openplayd's Go probe, not upstream C. M0 adds `src/config.rs` and `src/diagnostics.rs` to the original `src/main.rs`, `src/lib.rs` and `src/rtsp.rs`. See the [M0 defaults, build status and license ledger](reference.md). Other Rust paths below are proposed under `src/`. A row means responsibility, **not** a promise to copy a file or its implementation bugs.
 
 ## Goals / Non-Goals
 
@@ -38,7 +38,9 @@ Paths are relative to the pinned tree. C files include their companion headers. 
 
 ### State, callbacks and cleanup
 
-Proposed internal state: `Connected -> Authorizing -> Ready -> Streaming <-> Paused`. Any state can enter `Closing -> Closed`. Discovery belongs to the listener. Queries such as OPTIONS do not mutate a session. A successful policy decision is required for Ready. An invalid transition produces an explicit error without allocating a renderer. This is an internal model, not a claim that every sender emits the same method sequence.
+Internal state: `Connected -> Authorizing -> Ready -> Streaming <-> Paused`. Any live state can enter `Closing -> Closed`. Discovery belongs to the listener. Queries such as OPTIONS do not mutate a session. A successful policy decision is required for Ready. An invalid transition produces an explicit error without allocating a renderer. This is an internal model, not a claim that every sender emits the same method sequence.
+
+The [M3 design](../implement-m3-sessions/design.md) describes the isolated Rust model, its synthetic authorization boundary and the transport adapter still required after #2.
 
 | C callback family in `lib/raop.h` | Rust contract | Invariant |
 |---|---|---|

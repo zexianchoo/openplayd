@@ -1,6 +1,6 @@
 # Working on openplayd
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant OpenSpec before editing. This is an independent GPL-3.0-only Rust rewrite of UxPlay. The current daemon is a loopback RTSP probe, not a working AirPlay receiver. Never present proposed features as available.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant OpenSpec before editing. This is an independent GPL-3.0-only Rust rewrite of UxPlay. The default daemon is a loopback RTSP probe. Opt-in clear RTP is not Apple screen mirroring. Never present proposed features as available.
 
 ## Repository map
 
@@ -8,16 +8,51 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 | Path | Responsibility |
 | --- | --- |
-| `src/main.rs` | Binary, listener and connection admission |
-| `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
-| `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
+| `src/ingress.rs` | Loopback publisher CLI, bounded sequential PCM sessions and binary stdout |
+| `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
+| `scripts/check_ingress.py` | Independent FFmpeg audio and video fidelity checks |
+| `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
+| `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
+| `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
+| `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Native builds, Clippy and tests on three platforms, format and map on Linux |
+| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle and feature checks |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
+| `src/config.rs` | Default loopback and opt-in discovery configuration, capability and admission limits, CLI tests |
+| `src/diagnostics.rs` | Closed set of process and worker events, safe stderr output |
+| `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
+| `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
+| `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
+| `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch and response encoding |
+| `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress and H.264 RTP depacketization |
+| `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
+| `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
+| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter and offline registration tests |
+| `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
+| `src/auth/` | Nonblocking per-session policy interface and expiring decisions, no real provider |
+| `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
+| `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
+| `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
+| `src/media/` | Audio clock and RTP reordering, clear frame reassembly and bounded video queue |
+| `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
+| `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
+| `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
+| `src/output/` | Video sink contract, null counters and opt-in GStreamer adapter |
+| `tests/gstreamer.rs` | Feature-gated native headless video and shutdown tests |
+| `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
+| `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
+| `openspec/changes/implement-m5-video/` | Clear-video and renderer contracts, evidence and outstanding T5 gates |
+| `src/playback/` | Session-scoped HLS playlists, cancellation, command acknowledgements and bounded local MPEG-TS output |
+| `tests/hls.rs` | T6 loopback fixture server and HLS controller regression tests |
+| `tests/hls_cli.rs` | Local HLS executable ordering, file confinement and rejection tests |
+| `scripts/check_hls.py` | Offline FFmpeg VOD generation and independent decoded audio/video comparison |
+| `openspec/changes/implement-m6-hls/` | Playlist lifecycle, playback commands, local output contracts and T6 evidence |
+| `tests/soak/` | M7 loopback connection preflight and synthetic sink timing checks, not session or device evidence |
+| `openspec/changes/implement-m7-release/` | M7 compatibility matrix, soak evidence and release readiness criteria |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 
@@ -55,5 +90,7 @@ openspec validate --all --strict --no-interactive
 ```
 
 **Update this file in the same change** if you add, remove, rename or reassign a component, change commands, or alter an invariant. Fix affected links and retain other contributors' rows when resolving conflicts. Do not add task logs or placeholder modules. The map check detects path drift, not stale descriptions. Review those manually.
+
+For local `--hls` output changes, also run `python3 scripts/check_hls.py` after the default build with FFmpeg and libx264 available. Keep the input operator-selected, flat, finite and clear. Do not resolve segment URLs or follow segment symlinks.
 
 Report the issue, files changed, commands run, actual outcomes and remaining blockers. Separate simulated, reference and hardware results. Mark tasks complete only with evidence. Do not close an issue when its required device checks are missing.

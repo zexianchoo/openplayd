@@ -6,3 +6,20 @@ license = "GPL-3.0-only"
 description = "Work-in-progress Rust rewrite of UxPlay, the AirPlay receiver by FDH2, antimof and contributors"
 repository = "https://github.com/zexianchoo/openplayd"
 publish = false
+
+[[test]]
+name = "discovery_process"
+path = "src/discovery/process.rs"
+
+[features]
+gstreamer = ["dep:gstreamer-app"]
+discovery = ["dep:if-addrs", "dep:mdns-sd"]
+
+[dependencies]
+ctrlc = "3.5.4"
+if-addrs = { version = "0.15", optional = true }
+mdns-sd = { version = "0.23.1", default-features = false, optional = true }
+gstreamer-app = { version = "0.25.2", features = ["v1_20"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32", features = ["fs"] }
