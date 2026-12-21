@@ -9,9 +9,12 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | Path | Responsibility |
 | --- | --- |
 | `src/main.rs` | Binary, listener and connection admission |
-| `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
+| `src/lib.rs` | Library exports, per-connection deadlines, bounded TCP framing and response loop |
+| `src/playback/` | Isolated HLS fixture playlists, per-session selection, cancellation and output acknowledgements |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
+| `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
+| `tests/hls.rs` | T6 loopback fixture server and HLS controller regression tests |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Stable Rust matrix and repository map check |
 | `openspec/specs/rtsp-control/` | Current wire contract |

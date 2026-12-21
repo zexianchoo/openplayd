@@ -1,4 +1,6 @@
-//! Loopback RTSP control channel. No media or authentication support yet.
+//! Loopback RTSP probe and isolated playback fixture controls. The probe
+//! does not authenticate sessions or play media.
+pub mod playback;
 mod rtsp;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
