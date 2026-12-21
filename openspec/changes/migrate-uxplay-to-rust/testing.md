@@ -14,7 +14,7 @@ cargo test --locked --test control
 openspec validate --all --strict --no-interactive
 ```
 
-The Rust workflow runs formatting, lint and tests on Linux, macOS and Windows. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
+The Rust workflow builds and checks the native executable, lints and tests on Linux, macOS and Windows. Linux also checks formatting and the repository map. Run OpenSpec locally for contract changes. A passing loopback test proves neither C parity nor AirPlay interoperability.
 
 ## Differential replay protocol (planned)
 
