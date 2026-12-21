@@ -37,15 +37,15 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
-| `src/media/` | Audio clock and RTP reordering, clear frame reassembly and bounded video queue |
+| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout and generation reset |
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
-| `src/output/` | Video sink contract, null counters and opt-in GStreamer adapter |
-| `tests/gstreamer.rs` | Feature-gated native headless video and shutdown tests |
+| `src/output/` | Paired audio and video contracts, null counters and optional bounded GStreamer PCM and RGBA adapters |
+| `tests/gstreamer.rs` | Headless native PCM and video timing, backpressure, session control, failure and cleanup tests |
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
-| `openspec/changes/implement-m5-video/` | Clear-video and renderer contracts, evidence and outstanding T5 gates |
+| `openspec/changes/implement-m5-video/` | Clear-video, paired renderer and native PCM contracts, evidence and outstanding T5 gates |
 | `src/playback/` | Session-scoped HLS playlists, cancellation, command acknowledgements and bounded local MPEG-TS output |
 | `tests/hls.rs` | T6 loopback fixture server and HLS controller regression tests |
 | `tests/hls_cli.rs` | Local HLS executable ordering, file confinement and rejection tests |
@@ -92,5 +92,7 @@ openspec validate --all --strict --no-interactive
 **Update this file in the same change** if you add, remove, rename or reassign a component, change commands, or alter an invariant. Fix affected links and retain other contributors' rows when resolving conflicts. Do not add task logs or placeholder modules. The map check detects path drift, not stale descriptions. Review those manually.
 
 For local `--hls` output changes, also run `python3 scripts/check_hls.py` after the default build with FFmpeg and libx264 available. Keep the input operator-selected, flat, finite and clear. Do not resolve segment URLs or follow segment symlinks.
+
+For optional native output changes, run `cargo test --locked --features gstreamer --test gstreamer` and `cargo clippy --locked --features gstreamer --all-targets -- -D warnings` with the GStreamer SDK and base plugins. Supply trusted bounded sinks explicitly and use only in-memory appsinks in tests. Never select a device automatically.
 
 Report the issue, files changed, commands run, actual outcomes and remaining blockers. Separate simulated, reference and hardware results. Mark tasks complete only with evidence. Do not close an issue when its required device checks are missing.

@@ -4,11 +4,11 @@ use super::{Command, ConnectionId, Effect, Phase, Registry, SessionId, Shutdown,
 use crate::{
     auth::Provider,
     media::{
-        AudioSink, Clock, RtpPacket,
+        Clock, RtpPacket,
         av::{Av, Error as MediaError, Step},
         video::Fragment,
     },
-    output::VideoSink,
+    output::{AudioOutput, VideoSink},
 };
 use std::{io, time::Duration};
 
@@ -26,13 +26,13 @@ impl Shutdown for ShutdownSignal {
     }
 }
 
-pub struct Receiver<'a, P: Provider, A: AudioSink, V: VideoSink> {
+pub struct Receiver<'a, P: Provider, A: AudioOutput<V::Error>, V: VideoSink> {
     clock: &'a dyn Clock,
     registry: Registry<P, ShutdownSignal>,
     id: SessionId,
     output: Option<Av<'a, A, V>>,
 }
-impl<'a, P: Provider, A: AudioSink, V: VideoSink> Receiver<'a, P, A, V> {
+impl<'a, P: Provider, A: AudioOutput<V::Error>, V: VideoSink> Receiver<'a, P, A, V> {
     pub fn connect(
         clock: &'a dyn Clock,
         provider: P,
@@ -141,7 +141,7 @@ impl<'a, P: Provider, A: AudioSink, V: VideoSink> Receiver<'a, P, A, V> {
         closed.map_err(Error::Session)
     }
 }
-impl<P: Provider, A: AudioSink, V: VideoSink> Drop for Receiver<'_, P, A, V> {
+impl<P: Provider, A: AudioOutput<V::Error>, V: VideoSink> Drop for Receiver<'_, P, A, V> {
     fn drop(&mut self) {
         let _ = self.close();
     }
