@@ -58,3 +58,27 @@ impl PlaylistStore {
         self.tracks[self.selected].1.locate(position)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_nonempty_table_requires_distinct_language_labels() {
+        let text = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST";
+        assert_eq!(PlaylistStore::parse([]).err(), Some(Error::InvalidPlaylist));
+        for label in ["", "en-", "fr CA", "EN", &"a".repeat(33)] {
+            assert_eq!(
+                PlaylistStore::parse([("en", text), (label, text)]).err(),
+                Some(Error::InvalidLanguage)
+            );
+        }
+        let labels = ["en", "fr", "de", "es", "it", "pt", "ja", "zh", "ko"];
+        let tracks = labels.map(|lang| (lang, text));
+        assert!(PlaylistStore::parse(tracks.into_iter().take(MAX_TRACKS)).is_ok());
+        assert_eq!(
+            PlaylistStore::parse(tracks).err(),
+            Some(Error::PlaylistLimit)
+        );
+    }
+}

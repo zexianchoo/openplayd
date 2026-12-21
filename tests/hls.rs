@@ -1,6 +1,6 @@
 use openplayd::playback::{
-    Command, Completion, Error, FetchError, Output, OutputError, PlaybackController, PlaylistStore,
-    Rate, RequestId, SegmentSource,
+    Command, Completion, Error, FetchError, MAX_SEGMENT_BYTES, Output, OutputError,
+    PlaybackController, PlaylistStore, Rate, RequestId, SegmentSource,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -24,12 +24,17 @@ struct Local {
     requests: Rc<Cell<usize>>,
 }
 
+fn get(address: SocketAddr, uri: &str) -> TcpStream {
+    let mut client = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    client.set_read_timeout(Some(TIMEOUT)).unwrap();
+    client.set_write_timeout(Some(TIMEOUT)).unwrap();
+    write!(client, "GET /{uri} HTTP/1.0\r\n\r\n").unwrap();
+    client
+}
+
 impl SegmentSource for Local {
     fn start(&mut self, id: RequestId, uri: &str) {
-        let mut client = TcpStream::connect_timeout(&self.address, TIMEOUT).unwrap();
-        client.set_read_timeout(Some(TIMEOUT)).unwrap();
-        client.set_write_timeout(Some(TIMEOUT)).unwrap();
-        write!(client, "GET /{uri} HTTP/1.0\r\n\r\n").unwrap();
+        let client = get(self.address, uri);
         assert!(self.pending.replace(Some((id, client))).is_none());
         self.requests.set(self.requests.get() + 1);
     }
@@ -48,6 +53,7 @@ struct Sink {
     reject: Rc<Cell<bool>>,
     seeks: Rc<RefCell<SeekLog>>,
     stops: Rc<Cell<usize>>,
+    rate: Rc<Cell<Option<Rate>>>,
 }
 
 impl Output for Sink {
@@ -61,7 +67,7 @@ impl Output for Sink {
             } => {
                 self.seeks.borrow_mut().push((offset, segment.to_vec()));
             }
-            Command::Rate(_) => (),
+            Command::Rate(rate) => self.rate.set(Some(rate)),
             Command::Stop => self.stops.set(self.stops.get() + 1),
         }
         Ok(())
@@ -83,22 +89,20 @@ fn setup() -> (Server, Player) {
         pending: Rc::default(),
         requests: Rc::default(),
     };
-    let sink = Sink::default();
-    let tracks = PlaylistStore::parse([("en", EN), ("fr", FR)]).unwrap();
-    let player = Player::new(tracks, local.clone(), sink.clone());
-    (
-        Server {
-            listener,
-            local,
-            sink,
-        },
-        player,
-    )
+    let server = Server {
+        listener,
+        local,
+        sink: Sink::default(),
+    };
+    let en = server.playlist("en.m3u8");
+    let fr = server.playlist("fr.m3u8");
+    let tracks = PlaylistStore::parse([("en", en.as_str()), ("fr", fr.as_str())]).unwrap();
+    let player = Player::new(tracks, server.local.clone(), server.sink.clone());
+    (server, player)
 }
 
 impl Server {
-    fn accept(&self, expected: &str) -> (RequestId, TcpStream) {
-        let id = self.local.pending.borrow().as_ref().unwrap().0.clone();
+    fn receive(&self, expected: &str) -> TcpStream {
         let socket = self.listener.accept().unwrap().0;
         socket.set_read_timeout(Some(TIMEOUT)).unwrap();
         socket.set_write_timeout(Some(TIMEOUT)).unwrap();
@@ -107,25 +111,66 @@ impl Server {
         input.read_line(&mut header).unwrap();
         input.read_line(&mut header).unwrap();
         assert_eq!(header, format!("GET /{expected} HTTP/1.0\r\n\r\n"));
-        (id, input.into_inner())
+        input.into_inner()
+    }
+
+    fn accept(&self, expected: &str) -> (RequestId, TcpStream) {
+        let id = self.local.pending.borrow().as_ref().unwrap().0.clone();
+        (id, self.receive(expected))
+    }
+
+    fn exchange(&self, path: &str, client: TcpStream) -> Result<String, FetchError> {
+        let mut socket = self.receive(path);
+        let body = match path {
+            "en.m3u8" => EN,
+            "fr.m3u8" => FR,
+            "fr-replaced.m3u8" => REPLACED,
+            "en-0.ts" | "en-1.ts" | "fr-0.ts" | "fr-1.ts" | "new.ts" => &format!("clear:{path}"),
+            "missing.ts" => "",
+            _ => panic!("unknown fixture"),
+        };
+        if body.is_empty() {
+            write!(socket, "HTTP/1.0 404 Not Found\r\n\r\n").unwrap();
+        } else {
+            write!(socket, "HTTP/1.0 200 OK\r\n\r\n{body}").unwrap();
+        }
+        drop(socket);
+        let mut input = BufReader::new(client);
+        let mut status = String::new();
+        input.read_line(&mut status).unwrap();
+        input.read_line(&mut status).unwrap();
+        if status == "HTTP/1.0 404 Not Found\r\n\r\n" {
+            return Err(FetchError::Missing);
+        }
+        assert_eq!(status, "HTTP/1.0 200 OK\r\n\r\n");
+        let mut data = String::new();
+        input
+            .take(MAX_SEGMENT_BYTES as u64 + 1)
+            .read_to_string(&mut data)
+            .unwrap();
+        if data.len() > MAX_SEGMENT_BYTES {
+            return Err(FetchError::TooLarge);
+        }
+        Ok(data)
+    }
+
+    fn playlist(&self, path: &str) -> String {
+        self.exchange(path, get(self.local.address, path)).unwrap()
     }
 
     fn reply(&self, player: &mut Player, path: &str) -> Result<Completion, Error> {
-        let (id, mut socket) = self.accept(path);
-        let (_, mut client) = self.local.pending.take().unwrap();
-        if path == "missing.ts" {
-            write!(socket, "HTTP/1.0 404 Not Found\r\n\r\n").unwrap();
-        } else {
-            write!(socket, "HTTP/1.0 200 OK\r\n\r\nclear:{path}").unwrap();
+        let (id, client) = self.local.pending.take().unwrap();
+        match self.exchange(path, client) {
+            Ok(data) => player.complete(&id, Ok(data.as_bytes())),
+            Err(error) => player.complete(&id, Err(error)),
         }
-        drop(socket);
-        let mut data = String::new();
-        client.read_to_string(&mut data).unwrap();
-        let response = data
-            .strip_prefix("HTTP/1.0 200 OK\r\n\r\n")
-            .map(str::as_bytes)
-            .ok_or(FetchError::Missing);
-        player.complete(&id, response)
+    }
+
+    // Retire the read before injecting an adapter result without a wire reply.
+    fn retire(&self, path: &str) -> RequestId {
+        let (id, _client) = self.local.pending.take().unwrap();
+        drop(self.receive(path));
+        id
     }
 }
 
@@ -153,7 +198,13 @@ fn latest_seek_wins_and_replacement_preserves_language() {
     player.seek(Duration::ZERO).unwrap();
     let (obsolete, mut delayed) = server.accept("fr-0.ts");
     player
-        .replace(PlaylistStore::parse([("en", EN), ("fr", REPLACED)]).unwrap())
+        .replace(
+            PlaylistStore::parse([
+                ("en", EN),
+                ("fr", server.playlist("fr-replaced.m3u8").as_str()),
+            ])
+            .unwrap(),
+        )
         .unwrap();
     assert_eq!(delayed.read(&mut [0]).unwrap(), 0);
     assert_eq!(player.language(), "fr");
@@ -171,7 +222,9 @@ fn missing_segment_exhausts_exactly_three_attempts_then_stop_cancels_a_retry() {
     let (server, mut player) = setup();
     player.select_language("fr").unwrap();
     player
-        .replace(PlaylistStore::parse([("fr", REPLACED)]).unwrap())
+        .replace(
+            PlaylistStore::parse([("fr", server.playlist("fr-replaced.m3u8").as_str())]).unwrap(),
+        )
         .unwrap();
     let target = Duration::from_secs(2);
     player.seek(target).unwrap();
@@ -216,6 +269,7 @@ fn failed_output_never_acknowledges_intent_or_reopens_after_stop() {
         Ok(Completion::Applied)
     );
     let acknowledged = player.snapshot();
+    assert_eq!(server.sink.rate.get(), Some(Rate::Normal));
     assert_eq!(acknowledged.rate, Rate::Normal);
     assert_eq!(acknowledged.position, Some(Duration::ZERO));
     server.sink.reject.set(true);
@@ -260,4 +314,60 @@ fn sessions_and_invalid_edits_cannot_displace_an_active_request() {
     assert_eq!(a.sink.stops.get(), 1);
     assert_eq!(b.reply(&mut second, "en-0.ts"), Ok(Completion::Applied));
     assert_eq!(b.local.requests.get(), 1);
+}
+
+#[test]
+fn language_change_and_explicit_cancel_invalidate_late_retries() {
+    let (server, mut player) = setup();
+    player.seek(Duration::ZERO).unwrap();
+    let (old, mut socket) = server.accept("en-0.ts");
+    player.select_language("fr").unwrap();
+    assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+    player.seek(Duration::ZERO).unwrap();
+    let timed_out = server.retire("fr-0.ts");
+    assert_eq!(
+        player.complete(&timed_out, Err(FetchError::Timeout)),
+        Ok(Completion::Retrying)
+    );
+    let (retry, mut socket) = server.accept("fr-0.ts");
+    assert_ne!(timed_out, retry);
+    assert_eq!(
+        player.complete(&timed_out, Ok(b"late")),
+        Ok(Completion::Stale)
+    );
+    player.cancel();
+    player.cancel();
+    assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+    for id in [old, retry] {
+        assert_eq!(
+            player.complete(&id, Err(FetchError::Timeout)),
+            Ok(Completion::Stale)
+        );
+    }
+    assert_eq!(server.local.requests.get(), 3);
+    assert_eq!(player.snapshot().position, None);
+    assert!(server.sink.seeks.borrow().is_empty());
+}
+
+#[test]
+fn invalid_segment_sizes_are_terminal_and_never_reach_output() {
+    let (server, mut player) = setup();
+    let data = vec![0; MAX_SEGMENT_BYTES + 1];
+    for response in [Ok(&data[..0]), Ok(&data[..]), Err(FetchError::TooLarge)] {
+        player.seek(Duration::ZERO).unwrap();
+        let id = server.retire("en-0.ts");
+        assert_eq!(player.complete(&id, response), Err(Error::InvalidSegment));
+        assert_eq!(
+            player.complete(&id, Ok(b"duplicate")),
+            Ok(Completion::Stale)
+        );
+    }
+    assert_eq!(server.local.requests.get(), 3);
+    assert!(server.sink.seeks.borrow().is_empty());
+    player.seek(Duration::ZERO).unwrap();
+    let id = server.retire("en-0.ts");
+    assert_eq!(
+        player.complete(&id, Ok(&data[..MAX_SEGMENT_BYTES])),
+        Ok(Completion::Applied)
+    );
 }

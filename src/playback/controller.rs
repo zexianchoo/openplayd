@@ -20,11 +20,13 @@ impl Eq for RequestId {}
 pub enum FetchError {
     Missing,
     Timeout,
+    TooLarge,
 }
 
 /// One outstanding local read. Start must return promptly and report the
 /// result (including startup failure or timeout) via the owner's `complete`.
-/// Bound reads to MAX_SEGMENT_BYTES. Only the controller may initiate retries.
+/// Report `TooLarge` instead of truncating at `MAX_SEGMENT_BYTES`. Only the
+/// controller may initiate retries.
 pub trait SegmentSource {
     fn start(&mut self, id: RequestId, uri: &str);
     /// Synchronous barrier: release the read and prevent further work for id.
@@ -178,7 +180,7 @@ impl<S: SegmentSource, O: Output> PlaybackController<S, O> {
         };
         let segment = match result {
             Ok(bytes) if (1..=MAX_SEGMENT_BYTES).contains(&bytes.len()) => bytes,
-            Ok(_) => return Err(Error::InvalidSegment),
+            Ok(_) | Err(FetchError::TooLarge) => return Err(Error::InvalidSegment),
             Err(error) if pending.attempt == MAX_ATTEMPTS => return Err(Error::Exhausted(error)),
             Err(_) => {
                 pending.id = RequestId(Arc::new(()));

@@ -93,3 +93,81 @@ fn duration(s: &str) -> Result<Duration, Error> {
     };
     Ok(Duration::new(integer(whole)?.into(), millis * 1_000_000))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(entries: &str) -> String {
+        format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n{entries}#EXT-X-ENDLIST\n")
+    }
+
+    #[test]
+    fn subsecond_boundary_selects_next_segment_exactly() {
+        let text = manifest("#EXTINF:0.1,\na.ts\n#EXTINF:0.001,\nb.ts\n");
+        let list = Playlist::parse(&text.replace('\n', "\r\n")).unwrap();
+        assert_eq!(
+            list.locate(Duration::from_millis(100)),
+            Ok(("b.ts", Duration::ZERO))
+        );
+        assert_eq!(
+            list.locate(Duration::from_millis(101)),
+            Err(Error::OutOfRange)
+        );
+        assert_eq!(list.locate(Duration::MAX), Err(Error::OutOfRange));
+    }
+
+    #[test]
+    fn rejects_malformed_durations_nonlocal_names_and_unsupported_tags() {
+        for value in [
+            "0",
+            "0.000",
+            "-1",
+            "1.0001",
+            "NaN",
+            "1.",
+            "2.1",
+            "4294967296",
+        ] {
+            let text = manifest(&format!("#EXTINF:{value},\na.ts\n"));
+            assert_eq!(Playlist::parse(&text).err(), Some(InvalidPlaylist));
+        }
+        for uri in [
+            "",
+            "..",
+            "../a.ts",
+            "a\\b",
+            "/a.ts",
+            "https://invalid.test/a",
+            "a?b",
+            "a%20b",
+            "a\rX",
+            &"a".repeat(MAX_NAME_BYTES + 1),
+        ] {
+            let text = manifest(&format!("#EXTINF:1,\n{uri}\n"));
+            assert_eq!(Playlist::parse(&text).err(), Some(InvalidPlaylist));
+        }
+        let valid = manifest("#EXTINF:1,\na.ts\n");
+        for text in [
+            manifest(""),
+            valid.replace("#EXTM3U", ""),
+            valid.replace("#EXT-X-ENDLIST", ""),
+            valid.replace("#EXTINF", "#EXT-X-KEY:METHOD=NONE\n#EXTINF"),
+            valid + "junk",
+        ] {
+            assert_eq!(Playlist::parse(&text).err(), Some(InvalidPlaylist));
+        }
+    }
+
+    #[test]
+    fn limits_bytes_and_segment_count_independently() {
+        let entry = "#EXTINF:1,\na.ts\n";
+        let mut full = manifest(&entry.repeat(MAX_SEGMENTS));
+        full.push_str(&"\n".repeat(MAX_PLAYLIST_BYTES - full.len()));
+        assert!(Playlist::parse(&full).is_ok());
+        full.push('\n');
+        assert_eq!(Playlist::parse(&full).err(), Some(PlaylistLimit));
+        let extra = manifest(&entry.repeat(MAX_SEGMENTS + 1));
+        assert_eq!(Playlist::parse(&extra).err(), Some(PlaylistLimit));
+    }
+}
