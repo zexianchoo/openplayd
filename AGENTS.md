@@ -9,8 +9,10 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | Path | Responsibility |
 | --- | --- |
 | `src/main.rs` | Binary, listener and connection admission |
-| `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
+| `src/lib.rs` | Per-connection deadlines, bounded TCP framing, response loop and media module export |
+| `src/media/` | Isolated media clock, RTP audio reordering, generation flush and synchronous null sink |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
+| `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Stable Rust matrix and repository map check |
@@ -30,7 +32,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 ## Before handoff
 
-Run from the repository root with stable Rust. Stage new paths before checking the map.
+Run from the repository root with stable Rust. Stage new paths before checking the map. For T4 alone use `cargo test --locked --test audio`. Keep the synthetic audio path separate from the listener.
 
 ```sh
 cargo fmt --check

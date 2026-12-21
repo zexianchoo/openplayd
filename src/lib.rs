@@ -1,4 +1,5 @@
-//! Loopback RTSP control channel. No media or authentication support yet.
+//! Loopback RTSP control channel and isolated, headless media primitives.
+pub mod media;
 mod rtsp;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
