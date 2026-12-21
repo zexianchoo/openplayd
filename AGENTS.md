@@ -9,9 +9,13 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | Path | Responsibility |
 | --- | --- |
 | `src/main.rs` | Binary, listener and connection admission |
-| `src/lib.rs` | Per-connection deadlines, bounded TCP framing and response loop |
+| `src/lib.rs` | Per-connection deadlines, bounded TCP framing, response loop and library exports |
+| `src/media/` | Clear RGBA fixture reassembly, video queue limits, generations and delivery |
+| `src/output/` | Video sink contract and headless counter sink |
 | `src/rtsp.rs` | Bodyless request validation, OPTIONS responses and parser unit tests |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports |
+| `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
+| `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Stable Rust matrix and repository map check |
 | `openspec/specs/rtsp-control/` | Current wire contract |
@@ -25,6 +29,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 - Read your issue, integration prerequisites, [source map](openspec/changes/migrate-uxplay-to-rust/design.md) and [test gate](openspec/changes/migrate-uxplay-to-rust/testing.md). Use one branch/worktree per issue. Never edit a sibling worktree or publish to main from a worker.
 - If a prerequisite has not landed, work on separable fixtures and interfaces first. Do not duplicate the prerequisite. Record integration blockers in the handoff.
 - Keep the default listener local. No implicit multicast or external network in tests. Use owned clear fixtures and deterministic clocks. Do not import protected playback components, credentials or private captures.
+- The video library accepts ordered clear RGBA fixtures only, never listener traffic. Charge incomplete frames against both queue limits and require sync after loss or reset.
 - Check existing tests first. Add a failing regression case before fixing a bug. Keep parsing independent of sockets and rendering. Bound inputs and queues. Return errors instead of panicking on sender data.
 - Credit upstream adaptations with path, revision, notices and change date. Review new dependency licenses. Avoid unrelated lockfile changes.
 

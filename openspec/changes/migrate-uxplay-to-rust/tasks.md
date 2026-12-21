@@ -20,7 +20,7 @@
 - [ ] 5.2 Deliver synthetic audio to a null sink and pass T4 loss and wrap cases.
 
 ## 6. M5 Video and output
-- [ ] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling.
+- [x] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling. (Isolated RGBA fixtures: `cargo test --locked --test video`.)
 - [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence.
 
 ## 7. M6 HLS
