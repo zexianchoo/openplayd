@@ -1,4 +1,4 @@
-# [wip] openplayer
+# [wip] openplayd
 
 An experimental AirPlay receiver written in Rust for macOS, Linux, and Windows.
 
@@ -29,4 +29,4 @@ Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 
 The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
 
-Licensed under [GPL-3.0-only](LICENSE). Inspired by [UxPlay](https://github.com/FDH2/UxPlay). This prototype replaces OpenPlayer's own Go implementation and does not include UxPlay source or its third-party media components.
+Licensed under [GPL-3.0-only](LICENSE). Inspired by [UxPlay](https://github.com/FDH2/UxPlay). This prototype replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.

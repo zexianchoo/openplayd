@@ -10,7 +10,7 @@ fn exchange(bytes: &[u8]) -> String {
     client
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    let server = thread::spawn(move || openplayer::serve(listener.accept().unwrap().0));
+    let server = thread::spawn(move || openplayd::serve(listener.accept().unwrap().0));
     client.write_all(bytes).unwrap();
     client.shutdown(Shutdown::Write).unwrap();
     let mut reply = String::new();

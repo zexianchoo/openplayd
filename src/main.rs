@@ -2,7 +2,7 @@ use std::{io, net::TcpListener, sync::Arc, thread};
 
 fn main() -> io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:7000")?;
-    eprintln!("openplayer: RTSP on {}", listener.local_addr()?);
+    eprintln!("openplayd: RTSP on {}", listener.local_addr()?);
     let slots = Arc::new(());
     for incoming in listener.incoming() {
         let stream = incoming?;
@@ -13,7 +13,7 @@ fn main() -> io::Result<()> {
         let permit = Arc::clone(&slots);
         thread::Builder::new().spawn(move || {
             let _permit = permit;
-            if let Err(error) = openplayer::serve(stream) {
+            if let Err(error) = openplayd::serve(stream) {
                 eprintln!("RTSP connection: {error}");
             }
         })?;
