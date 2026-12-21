@@ -1,0 +1,5 @@
+schema: spec-driven
+context: |
+  openplayd is a GPL-3.0-only Rust receiver prototype for Linux, macOS and Windows.
+  Separate discovery, control sessions, media buffering and rendering.
+  Test local protocol behavior separately from physical sender interoperability.
