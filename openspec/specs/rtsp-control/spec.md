@@ -13,6 +13,22 @@ By default openplayd SHALL listen only on 127.0.0.1:7000 without advertising on 
 - **WHEN** the receiver starts without arguments on a free port
 - **THEN** a local TCP client can connect and no discovery record is published
 
+#### Scenario: Occupied port and restart
+- **WHEN** another instance attempts to start on the same occupied loopback port
+- **THEN** it exits nonzero without falling back to another endpoint and the original probe still answers
+- **AND** after the original process stops a new instance can answer on that same port
+
+### Requirement: Local probe configuration and diagnostics
+The probe SHALL accept only an optional `--port N` with one to five ASCII decimal digits in the range 0 to 65535. It SHALL keep the listener on IPv4 loopback without discovery. Diagnostics SHALL contain only fixed event descriptions and the local listening address, never supplied argument text or request fields.
+
+#### Scenario: OS-assigned port
+- **WHEN** the probe starts with `--port 0`
+- **THEN** it reports the actual bound loopback address on stderr and accepts local probes there
+
+#### Scenario: Invalid configuration
+- **WHEN** the port is missing, malformed, out of range or specified twice, or an unsupported argument is supplied
+- **THEN** the process exits nonzero before binding and emits fixed usage text on stderr
+
 ### Requirement: Ordered responses
 The server SHALL reply to bodyless RTSP/1.0 requests in order, preserve decimal CSeq text, and advertise only OPTIONS.
 

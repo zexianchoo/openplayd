@@ -27,9 +27,11 @@ with socket.create_connection(('127.0.0.1', 7000), timeout=3) as s:
 
 Expect `200 OK`, `CSeq: 1` and `Public: OPTIONS`. Stop the server with Ctrl+C.
 
+If port 7000 is busy, use `cargo run --locked -- --port 0` and substitute the port printed on stderr in the probe. `--port` takes one to five decimal digits (0–65535). Zero asks the OS for a free port. Only the port can change, not the loopback address. Invalid arguments and bind failures exit nonzero without echoing input.
+
 ## Design and license
 
-The binary owns connection admission. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
+The binary parses configuration once, selects the OPTIONS probe and admits at most 32 concurrent connections. Diagnostics report the listener address or fixed event descriptions, not request data. The library separates bounded TCP framing from RTSP parsing and responses. Future discovery, session management and media playback should remain independent of the parser.
 
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 
@@ -37,4 +39,5 @@ Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's o
 
 - [Current RTSP contract](openspec/specs/rtsp-control/spec.md) and [proposed LAN discovery](openspec/changes/add-receiver-discovery/proposal.md)
 - [C/C++ to Rust migration map](openspec/changes/migrate-uxplay-to-rust/design.md), [milestones](openspec/changes/migrate-uxplay-to-rust/tasks.md) and [testing plan](openspec/changes/migrate-uxplay-to-rust/testing.md)
+- [M0 reference defaults and file license ledger](openspec/changes/migrate-uxplay-to-rust/reference.md)
 - [Contributing](CONTRIBUTING.md) and [maintainer guide](MAINTAINING.md)
