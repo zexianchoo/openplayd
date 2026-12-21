@@ -21,3 +21,18 @@ None in this planning change. The existing `rtsp-control` contract stays in forc
 ## Impact
 
 Future work affects Rust modules, CI, optional native media dependencies and physical-device testing. No runtime C dependency or LAN exposure is introduced by this plan.
+
+## Tracking issues
+
+These issues track implementation and verification. A proposed scenario does not imply the feature is available on `main`.
+
+| Milestone | Integration prerequisites | Acceptance gate |
+|---|---|---|
+| [M0: Reference and configuration](https://github.com/zexianchoo/openplayd/issues/1) | None | [T0](testing.md#acceptance-matrix) |
+| [M1: Transport](https://github.com/zexianchoo/openplayd/issues/2) | M0 | [T1](testing.md#acceptance-matrix) |
+| [M2: Discovery](https://github.com/zexianchoo/openplayd/issues/3) | M1 | [T2](testing.md#acceptance-matrix) |
+| [M3: Session lifecycle](https://github.com/zexianchoo/openplayd/issues/4) | M1 | [T3](testing.md#acceptance-matrix) |
+| [M4: Audio](https://github.com/zexianchoo/openplayd/issues/5) | M3 | [T4](testing.md#acceptance-matrix) |
+| [M5: Video and output](https://github.com/zexianchoo/openplayd/issues/6) | M4 | [T5](testing.md#acceptance-matrix) |
+| [M6: HLS](https://github.com/zexianchoo/openplayd/issues/7) | M3, M5 | [T6](testing.md#acceptance-matrix) |
+| [M7: Release readiness](https://github.com/zexianchoo/openplayd/issues/8) | M0 through M6 | [T7](testing.md#acceptance-matrix) |
