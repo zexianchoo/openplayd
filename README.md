@@ -31,7 +31,7 @@ If port 7000 is busy, use `cargo run --locked -- --port 0` and substitute the po
 
 ## Receive a local stream
 
-Start one receiver per stream. Only use a trusted local publisher: there is no password. Redirect binary stdout to a file or a decoder. The receiver exits after one connection.
+Start one receiver per stream. Only use a trusted local publisher: there is no password. Redirect binary stdout to a file or a decoder. The receiver exits after one connection by default. For L16 only, append `--sessions N` (1 to 1000) after the port to concatenate that many sequential sessions. Each session has its own timeline and buffers. A failed session stops the run. PAUSE or FLUSH discards pending media, and RECORD resumes a paused sender.
 
 ```sh
 cargo run --locked -- --receive l16 7000 > received.pcm

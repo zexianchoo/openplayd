@@ -8,7 +8,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 | Path | Responsibility |
 | --- | --- |
-| `src/ingress.rs` | Explicit one-shot loopback publisher CLI and binary stdout |
+| `src/ingress.rs` | Loopback publisher CLI, bounded sequential PCM sessions and binary stdout |
+| `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
 | `scripts/check_ingress.py` | Independent FFmpeg audio and video fidelity checks |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |

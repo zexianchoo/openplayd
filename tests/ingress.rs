@@ -82,6 +82,19 @@ fn exchange_with<W: Write + Send + 'static>(
     worker.join().unwrap()
 }
 #[test]
+fn invalid_session_counts_fail_before_binding() {
+    for (kind, count) in [("l16", "0"), ("l16", "1001"), ("l16", "-2"), ("h264", "2")] {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_openplayd"))
+            .args(["--receive", kind, "0", "--sessions", count])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("RTSP on"));
+    }
+}
+
+#[test]
 fn repeated_records_deliver_only_their_own_samples() {
     for marker in 0..100u8 {
         let (result, out) = exchange(|sender| {

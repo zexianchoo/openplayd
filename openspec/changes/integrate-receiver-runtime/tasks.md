@@ -7,6 +7,11 @@
 ## 3. [Publisher control](specs/publisher-control/spec.md)
 - [x] 3.1 Drive pause, resume and flush through the session owner. Reject conflicting transport parameters. Verify repeated transitions and fresh timelines.
 
+## 4. [Sequential PCM](specs/sequential-pcm/spec.md)
+- [x] 4.1 Accept a bounded number of consecutive L16 publishers and measure the standalone daemon under T7.
+
+Run `cargo build --locked` then `python3 scripts/soak_ingress.py`. Before the option existed the script failed at startup. Afterward the standalone macOS daemon delivered all 100 ordered markers, with no missed close, in a single process. See [measurements](../../../COMPATIBILITY.md#sequential-audio).
+
 ## Progress
 
 Initial integration `f3f08dd`: all original branches combined, default T0 process comparison and discovery-feature test suite passed on macOS. Original milestone evidence reflects the individual branch at the time of measurement.

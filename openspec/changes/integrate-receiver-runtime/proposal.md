@@ -15,4 +15,4 @@ The eight migration branches build separately but cannot demonstrate an end-to-e
 
 ## Impact
 
-The ordinary OPTIONS listener stays bodyless. The separate receive mode handles one ANNOUNCE body and interleaved RTP. Neither mode accepts protected playback. No release is implied by merging the integration.
+The ordinary OPTIONS listener stays bodyless. The separate receive mode handles one ANNOUNCE body and interleaved RTP per client. An explicit bounded L16 session count allows consecutive publishers without concurrent access or a persistent global timeline. Neither mode accepts protected playback. No release is implied by merging the integration.
