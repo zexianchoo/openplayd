@@ -1,5 +1,21 @@
 ## ADDED Requirements
 
+### Requirement: Daemon opt-in and stop
+The daemon SHALL use one admission loop for the loopback probe and explicitly advertised listener, limit both to 32 concurrent connections and poll the advertised interface even without clients. Run `cargo test --locked --test discovery_process` and repeat with `--features discovery`. These tests SHALL use only invalid LAN options or loopback TCP.
+
+#### Scenario: Explicit daemon mode
+- **WHEN** the discovery build receives exactly `--advertise --bind <local-ip:port>` on a suitable interface, in either option order
+- **THEN** it reports the actual endpoint only after registration succeeds and dispatches admitted TCP streams to the existing RTSP worker
+
+#### Scenario: Unsafe or unavailable daemon mode
+- **WHEN** discovery support is absent, the pair is invalid, mixed with `--port`, or registration fails
+- **THEN** the daemon exits nonzero without advertising a fallback endpoint or echoing raw arguments
+
+#### Scenario: Ctrl+C and interface polling
+- **WHEN** Ctrl+C arrives while idle or at the admission limit
+- **THEN** the daemon stops accepting, requests any withdrawal before closing the listener and exits successfully on clean shutdown
+- **AND** a failed interface check or withdrawal instead causes a nonzero exit
+
 ### Requirement: Offline opt-in and interface gate
 The [task 3.1](../../../migrate-uxplay-to-rust/tasks.md#3-m2-discovery) suite SHALL test discovery selection without consulting live interfaces, publishing multicast or binding outside loopback.
 
