@@ -3,6 +3,8 @@
 - [x] 1.1 Implement and locally exercise [native builds](specs/native-builds/spec.md).
 - [x] 1.2 Verify [CI budget](specs/ci-budget/spec.md) against the parsed workflow.
 
+The native-build contract now includes the short 100-session PCM process test within each existing job. It requires only the Python standard library and the built executable. It does not enable discovery, use a codec or trigger the manual 30-minute test.
+
 ## Evidence
 
 Baseline `3ab0156`: Ruby YAML assertions for a single job definition and explicit daemon build failed (three matrix entries plus a separate map job, no daemon build).

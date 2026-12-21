@@ -13,6 +13,6 @@ Mapped to [M2 task 3.1](../migrate-uxplay-to-rust/tasks.md#3-m2-discovery). See 
 
 ## 3. Acceptance
 
-- [ ] 3.1 Run formatting, Clippy and tests on Linux, macOS and Windows. macOS passed locally. [Missing runs](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-missing-or-inconclusive-run) cannot certify the matrix.
+- [ ] 3.1 Run formatting, Clippy and tests on Linux, macOS and Windows. Native compilation, Clippy and tests passed all three in [run 50873598194](https://github.com/zexianchoo/openplayd/actions/runs/50873598194). Formatting ran locally on macOS and on the Linux runner, not separately on Windows. [Missing runs](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-missing-or-inconclusive-run) cannot certify the matrix.
 - [ ] 3.2 Resolve the service and complete an OPTIONS exchange from a second LAN host. Record OS, interface, result and shutdown behavior per [trusted LAN acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance).
 - [x] 3.3 [Document trusted-network usage](../implement-m2-discovery/design.md#migration-plan) and distinguish discovery from media support per [bound probe](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-bound-probe) and [trusted LAN acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md#scenario-trusted-lan-acceptance).

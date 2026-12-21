@@ -8,6 +8,17 @@ On macOS arm64, the [combined suite](openspec/changes/integrate-receiver-runtime
 
 The [unmodified UxPlay build](openspec/changes/implement-m0-reference/tasks.md#isolated-cli-comparison) was compared for informational switches only. No upstream network parity is established. The tests below describe the original pre-integration snapshot, not the current dependency set or a release candidate.
 
+## Timed native headless output
+
+December 21, 2026, macOS arm64, stable Rust 1.100.1, GStreamer 1.28.10. Run `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture`. The producer schedules one paired flash and tone per second on a monotonic clock. Both bounded appsinks check bytes and PTS and take separate callback timestamps. Clock sync is off in the appsinks. Discard ten warm-up pairs, then measure 1,800 pairs over 30 minutes. Times below are callback differences, **not** speaker/display synchronization or end-to-end latency.
+
+| Output | Wall time including warm-up | Pairs / missed | Absolute callback difference p95 | Close to both NULL |
+| --- | --- | --- | --- | --- |
+| Fixture PCM source plus GstVideo, f1edd3a | 1810.01 s | 1800 / 0 | 30.625 µs | 354.959 µs |
+| GstAudio and GstVideo, 19e8a3b adapters with 295d583 paired trial | 1810.02 s | 1800 / 0 | 29.041 µs | 1.159166 ms |
+
+Each enqueue checked one PCM packet / 4 bytes (limit 3 / 12) and one RGBA frame / 8 bytes (limit 2 / 16). These are sparse test markers, not sustained HD playback. Both runs passed the 80 ms and 2 s thresholds. See the separate [impaired replay](openspec/changes/implement-m5-video/evidence.md#paired-native-impairment-replay). This does not certify device output, simultaneous network A/V or a native YouTube sender.
+
 ## Sequential audio
 
 The macOS arm64 debug build (stable Rust, debug symbols disabled) passed `python3 scripts/soak_ingress.py`. One daemon accepted 100 sequential clear L16 publishers. Each reset to sequence 1 and timestamp 1 with a distinct SSRC and sample marker. Exact output: 400 bytes in order. Maximum TEARDOWN request to socket EOF was 0.172 ms. The listener handles the publishers synchronously, with no session threads. The process exited successfully after the last session. This does not exercise real devices or simultaneous publishers.
@@ -40,6 +51,10 @@ At the historical preflight revision only:
 
 **Not run.** No unmodified build or reviewed comparison fixtures from #1 were available here for [UxPlay v1.73.7](openspec/changes/migrate-uxplay-to-rust/design.md) (`df67c212a433cf6dda3676dd40c097900d24e645`). No parity or approved difference is recorded.
 
+## YouTube browser relay
+
+[Two real player runs](openspec/changes/qualify-youtube-playback/tasks.md) on macOS arm64 passed pause, seek and resume in anonymous headless Chrome. After conversion, each separate loopback RTSP audio stream matched the sent samples and each video stream matched all 20 decoded frames. This is an opt-in interoperability check. It is **not** a YouTube AirPlay target, native screen mirroring, an audio/video sync test or a physical sender result.
+
 ## Physical senders
 
 All rows are unverified. **Blocked** means no complete sender-to-output path is available, not that a device failed. Discovery is opt-in and has not been tested from a second host. No sender model or OS version was tested. The OS names are targets, not support claims.
@@ -62,10 +77,20 @@ Protected playback is excluded for every combination. Recording and X-specific w
 - **#5–#6:** Run 30 minutes of clear flash/tone after warm-up on each claimed output path. Capture actual sink presentation pairs, missed markers, and byte and packet counts versus limits at every enqueue. Separate device output from scheduling. Report fixed-seed jitter, 1% loss and 2 s interruption runs separately with recovery time, drops and final state.
 - **#7:** Supply T6 local playlist, cancellation and acknowledged control evidence before testing supported HLS cells. Require T0–T6 evidence for every advertised feature and physical results per combination.
 
+## Integration rollback
+
+December 21, 2026, macOS arm64, stable Rust. The merged integration `a14d95e47d91e347cc248d236e23ca58f1c4d1e1` matched the QA-passed tree `3e7a82f`. [PR checks](https://github.com/zexianchoo/openplayd/actions/runs/50873598194) and [post-merge checks](https://github.com/zexianchoo/openplayd/actions/runs/50874113431) both passed Linux, Windows and macOS. These jobs exercise default and discovery profiles, not GStreamer or hardware.
+
+From an isolated, disposable clone only, check out the integration detached, omit all optional modes, run `cargo build --locked --offline` then `python3 scripts/compare_m0.py --default-port`. The default probe passed occupied-port rejection, OPTIONS and same-port restart. Revert the merge with `git revert --no-edit -m 1 HEAD`. In this trial the local-only revert was `805e7b7`. Its tree `5d29b23dd46f52fbf6163932e94234b3acd46ec3` matched parent `a0965b2e6981fc95ca7e452a0818afdd33331e88` exactly (`git diff --exit-code a0965b2 HEAD`). No public branch was reverted.
+
+The restored `cargo test --locked --offline` passed the prior seven tests. Rebuild the old daemon with the same offline flags, run it without arguments, and inspect only the child using `lsof -nP -a -p CHILD_PID -i`. Observed one TCP listener at 127.0.0.1:7000 and no UDP sockets. The local OPTIONS exchange returned exactly 200, CSeq 5, Public OPTIONS and zero body. The restored tree has no registrar. This is a rollback test, not LAN visibility evidence.
+
+See the [integration source inventory](openspec/changes/implement-m7-release/provenance.md) for unresolved packaging checks.
+
 ## Source review and rollback
 
 At the historical preflight revision only:
 
 The [manifest](Cargo.toml) declares GPL-3.0-only and disables publication. The [license](LICENSE) and [upstream credits](README.md) are present. `cargo tree --locked --offline --target all` listed only openplayd 0.1.0. These M7 tests are original Rust using the standard library. No UxPlay source, plugins or media are added. Review the #1 per-file ledger, integrated dependencies, distribution notices and corresponding source against the actual candidate before sign-off.
 
-**Rollback not validated.** `git diff --exit-code 0d8e7d1 -- src/ Cargo.toml Cargo.lock LICENSE tests/control.rs` was clean and `cargo test --locked --test control` passed all six baseline cases. There is no integrated receiver capability or integration commit here to disable and revert. Perform the [rollback rehearsal](MAINTAINING.md#m7-release-checklist-issue-8) on the candidate and record the restored default listener and absence of advertising. Keep tasks 8.1 and 8.2 open.
+**Historical probe only, before integration rollback was possible.** `git diff --exit-code 0d8e7d1 -- src/ Cargo.toml Cargo.lock LICENSE tests/control.rs` was clean and `cargo test --locked --test control` passed all six baseline cases. There is no integrated receiver capability or integration commit here to disable and revert. Perform the [rollback rehearsal](MAINTAINING.md#m7-release-checklist-issue-8) on the candidate and record the restored default listener and absence of advertising. Keep tasks 8.1 and 8.2 open.

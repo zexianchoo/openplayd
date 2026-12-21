@@ -10,20 +10,22 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | --- | --- |
 | `src/ingress.rs` | Loopback publisher CLI, bounded sequential PCM sessions and binary stdout |
 | `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
-| `scripts/check_ingress.py` | Independent FFmpeg audio and video fidelity checks |
+| `scripts/check_youtube.py` | Manual anonymous YouTube player to local audio/video relay check |
+| `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
+| `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
 | `src/lib.rs` | Library exports and per-connection entry point |
-| `tests/control.rs` | Loopback integration tests using ephemeral ports |
+| `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle and feature checks |
+| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak and feature checks |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
 | `src/config.rs` | Default loopback and opt-in discovery configuration, capability and admission limits, CLI tests |
-| `src/diagnostics.rs` | Closed set of process and worker events, safe stderr output |
+| `src/diagnostics.rs` | Help and version on stdout, closed set of process and worker diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
@@ -37,15 +39,15 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
-| `src/media/` | Audio clock and RTP reordering, clear frame reassembly and bounded video queue |
+| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout and generation reset |
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
-| `src/output/` | Video sink contract, null counters and opt-in GStreamer adapter |
-| `tests/gstreamer.rs` | Feature-gated native headless video and shutdown tests |
+| `src/output/` | Paired audio and video contracts, null counters and optional bounded GStreamer PCM and RGBA adapters |
+| `tests/gstreamer.rs` | Headless native PCM and video timing, backpressure, session control, failure and cleanup tests |
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
-| `openspec/changes/implement-m5-video/` | Clear-video and renderer contracts, evidence and outstanding T5 gates |
+| `openspec/changes/implement-m5-video/` | Clear-video, paired renderer and native PCM contracts, evidence and outstanding T5 gates |
 | `src/playback/` | Session-scoped HLS playlists, cancellation, command acknowledgements and bounded local MPEG-TS output |
 | `tests/hls.rs` | T6 loopback fixture server and HLS controller regression tests |
 | `tests/hls_cli.rs` | Local HLS executable ordering, file confinement and rejection tests |
@@ -60,7 +62,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 - Read your issue, integration prerequisites, [source map](openspec/changes/migrate-uxplay-to-rust/design.md) and [test gate](openspec/changes/migrate-uxplay-to-rust/testing.md). Use one branch/worktree per issue. Never edit a sibling worktree or publish to main from a worker.
 - If a prerequisite has not landed, work on separable fixtures and interfaces first. Do not duplicate the prerequisite. Record integration blockers in the handoff.
-- Keep the default listener local. No implicit multicast or external network in tests. Use owned clear fixtures and deterministic clocks. Do not import protected playback components, credentials or private captures.
+- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube check may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. Do not import protected playback components, credentials or private captures.
 - Check existing tests first. Add a failing regression case before fixing a bug. Keep parsing independent of sockets and rendering. Bound inputs and queues. Return errors instead of panicking on sender data.
 - Credit upstream adaptations with path, revision, notices and change date. Review new dependency licenses. Avoid unrelated lockfile changes.
 
@@ -92,5 +94,7 @@ openspec validate --all --strict --no-interactive
 **Update this file in the same change** if you add, remove, rename or reassign a component, change commands, or alter an invariant. Fix affected links and retain other contributors' rows when resolving conflicts. Do not add task logs or placeholder modules. The map check detects path drift, not stale descriptions. Review those manually.
 
 For local `--hls` output changes, also run `python3 scripts/check_hls.py` after the default build with FFmpeg and libx264 available. Keep the input operator-selected, flat, finite and clear. Do not resolve segment URLs or follow segment symlinks.
+
+For optional native output changes, run `cargo test --locked --features gstreamer --test gstreamer` and `cargo clippy --locked --features gstreamer --all-targets -- -D warnings` with the GStreamer SDK and base plugins. Supply trusted bounded sinks explicitly and use only in-memory appsinks in tests. Never select a device automatically.
 
 Report the issue, files changed, commands run, actual outcomes and remaining blockers. Separate simulated, reference and hardware results. Mark tasks complete only with evidence. Do not close an issue when its required device checks are missing.

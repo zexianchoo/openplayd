@@ -7,6 +7,8 @@
   - [Defaults and ledger](reference.md), [fixture](../../../tests/fixtures/m0/lifecycle/manifest.json) and [runner](../../../scripts/compare_m0.py) available. [Unmodified build and CLI comparison](../implement-m0-reference/tasks.md#isolated-cli-comparison) completed separately from the probe replay.
 - [x] 1.3 Extract configuration and diagnostics, then pass T0 including restart. [Startup contract](../implement-m0-reference/specs/startup-diagnostics/spec.md) and [local evidence](testing.md#m0-lifecycle-evidence).
 
+- [x] 1.4 Add [help and version switches](../implement-m0-reference/specs/cli-information/spec.md) with original project identity and explicit capability boundaries.
+
 ## 2. M1 Transport
 - [x] 2.1 Introduce checked byte readers, injectable chunk reader and bounded framing. Preserve the current bodyless contract. [Spec](../implement-m1-transport/specs/bounded-reader/spec.md) · [Evidence](../implement-m1-transport/evidence.md#21-bounded-reader)
 - [x] 2.2 Split request, response and dispatch. Add T1 segmentation replay and review upstream differences. [Spec](../implement-m1-transport/specs/transport-dispatch/spec.md) · [Evidence](../implement-m1-transport/evidence.md#22-transport-dispatch)
@@ -31,7 +33,9 @@
 
 ## 6. M5 Video and output
 - [x] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling. [Isolated RGBA contracts](../implement-m5-video/specs/video-reassembly/spec.md) and [results](../implement-m5-video/evidence.md).
-- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence. [Headless checks](../implement-m5-video/specs/renderer-validation/spec.md) passed, [paired callback results and outstanding real-time checks](../implement-m5-video/tasks.md).
+- [ ] 6.2 Integrate optional renderer and collect T5 timing, stall and teardown evidence. [Headless checks](../implement-m5-video/specs/renderer-validation/spec.md) passed, [real-time headless timing passed](../../../COMPATIBILITY.md#timed-native-headless-output), physical output and reference trials remain open.
+
+- [x] 6.3 Integrate [bounded native PCM](../implement-m5-video/specs/native-audio-output/spec.md) with paired video, authorization, pause, flush, backpressure and teardown. [Headless evidence](../implement-m5-video/evidence.md#63-native-pcm-output).
 
 ## 7. M6 HLS
 - [x] 7.1 Implement [per-session playlist storage, language selection and request cancellation](../implement-m6-hls/specs/playlist-lifecycle/spec.md).

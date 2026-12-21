@@ -67,3 +67,26 @@ On macOS 27.3 arm64 with stable Rust 1.100.1, `tests/av.rs` SHA-256 `dd4c770c237
 ### Integration handoff
 
 Construct `media::av::Av` after authorization with one injected clock, both sinks and their limits. Capture `generation()` at ingress for `push_audio` and `push_video`. Supply generation-relative video PTS with zero corresponding to the first ordered audio timestamp. Serialize `poll` (including idle ticks), `set_paused`, `flush` and `close`. `flush` returns the new unpaused generation. Poll submits at most one due sample per stream. Audio writes must finish synchronously without retaining pending output. No worker, socket or device is created by this owner. Wiring it to session events, session resource counts, real-time paired scheduling, physical output and reference comparison remain unverified.
+
+## 6.3 Native PCM output
+
+2026-12-21, [#6](https://github.com/zexianchoo/openplayd/issues/6), base `3e7a82f`, macOS 27.3 arm64, stable Rust 1.100.1. GStreamer 1.28.10 from the local SDK environment above. Original synthetic fixtures in `tests/gstreamer.rs` (SHA-256 `a7afc9b1e2ed812b61509200ff1cb2051577044ec594b43d5f96d7d8ba0a04d9`). Identify the implementation with `git log -1 --format=%H -- src/output/gstreamer.rs` at this checkpoint.
+
+- `cargo test --locked --features gstreamer --test gstreamer -- --nocapture`: five baseline video tests passed. The new receiver tests first failed to compile without `GstAudio`. The first integrated run exposed a flow error at immediate resume after paused flush. Local appsrc tracing showed a live source still flushing. Owner-paced non-live appsrc fixed the replay. All 11 tests passed, including 20 additional runs of the complete target.
+- Through `Receiver` and `Av`, stereo S16LE at 8 kHz delivered exact bytes, two sample frames per 8-byte buffer, duration 250 µs, paired PTS 0 and 20 ms. After paused flush, both sinks were paused, stale audio was rejected and fresh media restarted at PTS zero. A retained stalled head was retried once in order. A separate mono case exhausted an 8-byte budget before the buffer-count limit, allowed video progress and closed both pipelines to NULL within two seconds.
+- Invalid channel counts, rate mismatch, invalid limits and partial PCM samples were rejected. Audio bus failure during pause and simultaneous bus failures during a control command surfaced as typed errors and closed both streams. Explicit repeated stop and Drop reached NULL.
+- `cargo fmt --check`, `cargo build --locked --bin openplayd` and `cargo clippy --locked --all-targets -- -D warnings` passed, including Clippy with `--features gstreamer`. `cargo test --locked`: 93 passed. `cargo test --locked --features gstreamer`: 105 passed, one ignored wall-clock soak. `tests/av.rs` unchanged.
+
+These checks use caller-supplied headless appsinks only. PTS and duration are media timestamps, not measured physical synchronization. No external sender, device, reference comparison or new soak result. Task 6.2.5 remains separate.
+
+### Paired native impairment replay
+
+On the merged adapter from `19e8a3b`, `cargo test --locked --all-features --test av -- --nocapture` uses production `GstAudio` and `GstVideo`, not the earlier PCM fixture. The accelerated clean replay observed 1,800 pairs after warm-up with zero misses, callback p95 14.875 µs and close 67.583 µs on macOS arm64. The separate null-sink test measured 12 ms with an injected stall.
+
+With seed 42 and virtual 0–60 ms arrival jitter, the impairment replay omitted one slot in every hundred plus two slots at seconds 600 and 601. Of 1,800 scheduled pairs, 1,780 matched at both headless sinks. Audio reported 20 lost, 19 recoveries and no unexpected missing markers. Video reached the next sync marker on its arrival. Audio resumed after the 10 ms reorder wait, at most 70 ms after the next scheduled slot including jitter. Each enqueue occupied one audio packet / 4 bytes and one video frame / 8 bytes. Both queues ended empty and both pipelines reached NULL in 93.125 µs. Recovery is measured on the injected clock, not physical output.
+
+### Real-time headless qualification
+
+[Both wall-clock runs](../../../COMPATIBILITY.md#timed-native-headless-output) completed. The first used the earlier test-only PCM source. The second ran with the production GstAudio/GstVideo adapters, 1,800 measured pairs after warm-up, none missed and 29.041 µs p95 between headless callbacks. The impairment test was added separately without changing the paired timing loop. No physical display, speaker or reference receiver was measured.
+
+After staging, `python3 scripts/check_agents.py` covered 45 components and `openspec validate --all --strict --no-interactive` passed all 13 items.

@@ -12,6 +12,7 @@ Use current stable Rust. Cargo fetches the locked dependencies. The default buil
 
 ```sh
 cargo test --locked
+cargo run --locked -- --help
 cargo run --locked
 ```
 
@@ -45,6 +46,19 @@ ffmpeg -re -f lavfi -i 'sine=frequency=523:duration=2' -ac 2 -ar 44100 -c:a pcm_
 
 The output is 44.1 kHz stereo signed 16-bit big-endian PCM. For video, use `--receive h264 7000 > received.h264` and send H.264 with in-band parameter sets. Output is Annex B. Only one track over interleaved TCP is accepted. To check both modes with generated inputs, run `cargo build --locked` then `python3 scripts/check_ingress.py` with FFmpeg and libx264 installed.
 
+## Run the YouTube end-to-end relay check
+
+This optional check needs Google Chrome, Python 3 with Playwright, and FFmpeg with WebM, Opus and libx264 support. It contacts YouTube only when invoked. Run in a disposable Python environment:
+
+```sh
+cargo build --locked --bin openplayd
+python3 -m venv .venv
+.venv/bin/python -m pip install playwright==1.66.1
+.venv/bin/python -B scripts/check_youtube.py
+```
+
+On Windows use `.venv\Scripts\python.exe`. The test plays [Big Buck Bunny](https://www.youtube.com/watch?v=aqz-KE-bpKQ) in a fresh headless browser, pauses, seeks, resumes and checks a few seconds in memory. It compares audio samples and decoded moving video frames after **separate** local RTSP sends. No login, user profile, camera, microphone or desktop capture is needed. Do not sign in or disable restrictions if playback is unavailable. It is excluded from CI. A passing relay is **not** a passing [native YouTube AirPlay test](openspec/changes/qualify-youtube-playback/specs/youtube-device/spec.md).
+
 ## Pipe a local HLS playlist to a player
 
 For a trusted, owned clear recording in a local directory, run:
@@ -62,6 +76,10 @@ Only on a trusted LAN, use `cargo run --locked --features discovery -- --adverti
 ## Design and license
 
 The probe admits up to 32 clients and joins workers on shutdown. Diagnostics use stderr. The library separates transport, session policy, paired audio/video scheduling, optional GStreamer output and HLS control. The paired renderer and HLS controller are not connected to a live Apple sender.
+
+### Check the native adapters
+
+With GStreamer development libraries and the app and video conversion plugins installed, run `cargo test --locked --all-features --test gstreamer --test av`. The library accepts caller-provided sinks for signed 16-bit **little-endian** PCM and RGBA. This is separate from the **big-endian** L16 wire stream. There is no automatic output-device selection. Use `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture` for the 30-minute headless timing test plus 10 seconds of warm-up. It is excluded from normal tests and hosted CI.
 
 Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
 

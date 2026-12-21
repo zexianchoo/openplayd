@@ -47,6 +47,10 @@ The test report SHALL distinguish simulated markers, native headless video, pair
 - **WHEN** a contributor runs `cargo test --locked --test video --test t5 -- --nocapture`
 - **THEN** the suite verifies ordered pause/resume, surfaced failures, zero clean misses and separate jitter, loss and two-second interruption results.
 
+#### Scenario: Paired native loss and interruption
+- **WHEN** both native sinks receive 1,800 virtual slots with seed 42, up to 60 ms jitter, 18 isolated losses and a separate two-slot gap
+- **THEN** 1,780 matching pairs reach the two sinks, the first surviving audio marker after each gap is released within the 10 ms reorder wait from arrival and both pipelines stop with empty queues
+
 #### Scenario: Optional native verification
 - **WHEN** a contributor runs `cargo test --locked --features gstreamer --test gstreamer -- --nocapture`
 - **THEN** the suite verifies correct headless samples and NULL after close, including stalled shutdown within two seconds.

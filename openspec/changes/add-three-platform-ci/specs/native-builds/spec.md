@@ -7,6 +7,11 @@ The Rust workflow SHALL run `cargo build --locked --bin openplayd` on stable Rus
 - **WHEN** the locked build succeeds
 - **THEN** the job checks `target/debug/openplayd.exe` on Windows or `target/debug/openplayd` elsewhere before lint and tests.
 
+#### Scenario: Short repeated publication
+- **WHEN** the native executable passes the probe check
+- **THEN** the same job runs `python scripts/soak_ingress.py` and fails on a missing sample, invalid session response, late closure or failed daemon exit
+- **AND** the wall-clock GStreamer test remains manual, with no extra hosted job or external media dependency
+
 #### Scenario: Missing output
 - **WHEN** the expected file is absent or compilation fails
 - **THEN** that job fails without cancelling sibling jobs.
