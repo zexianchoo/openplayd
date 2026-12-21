@@ -24,8 +24,10 @@
 - [x] 4.2 Add [authorization provider boundary and denial fixtures](../implement-m3-sessions/specs/authorization-boundary/spec.md). Review provider provenance and pass T3 before enabling any real provider.
 
 ## 5. M4 Audio
-- [ ] 5.1 Implement virtual clock, timestamp conversion, reorder window and flush logic.
-- [ ] 5.2 Deliver synthetic audio to a null sink and pass T4 loss and wrap cases.
+- [x] 5.1 Implement virtual clock, timestamp conversion, reorder window and flush logic. [Spec](../implement-m4-audio/specs/audio-clock-reordering/spec.md) · [Evidence](../implement-m4-audio/tasks.md#51-clock-and-reordering)
+- [x] 5.2 Deliver synthetic audio to a null sink and pass T4 loss and wrap cases. [Spec](../implement-m4-audio/specs/audio-null-output/spec.md) · [Evidence](../implement-m4-audio/tasks.md#52-null-output)
+
+[M4 task contracts and evidence](../implement-m4-audio/tasks.md) cover the isolated library under [T4](testing.md#t4-headless-audio). Session integration awaits [M3 #4](https://github.com/zexianchoo/openplayd/issues/4).
 
 ## 6. M5 Video and output
 - [ ] 6.1 Add format events, clear-frame reassembly, queue limits and reset handling.

@@ -7,4 +7,5 @@ pub use transport::serve;
 pub mod auth;
 #[cfg(feature = "discovery")]
 pub mod discovery;
+pub mod media;
 pub mod session;

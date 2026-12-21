@@ -32,6 +32,9 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/session/` | Isolated lifecycle reducer, bounded effects, session registry and ordered shutdown |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
+| `src/media/` | Isolated media clock, RTP audio reordering, generation flush and synchronous null sink |
+| `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
+| `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 
