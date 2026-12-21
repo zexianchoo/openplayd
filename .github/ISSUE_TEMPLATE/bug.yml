@@ -1,0 +1,25 @@
+name: Receiver bug
+description: Report a reproducible problem with an implemented feature
+body:
+  - type: markdown
+    attributes:
+      value: Please remove secrets, device identifiers, private URLs and personal media. Do not upload raw network captures.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Build and environment
+      description: Commit or version, OS and CPU, sender OS and output backend if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal steps and expected versus actual behavior
+      description: Include repeatability and the last working version if known.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Short redacted diagnostic excerpt
+      render: text

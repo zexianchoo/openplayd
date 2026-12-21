@@ -1,0 +1,16 @@
+## What changes and why?
+
+Issue or OpenSpec task, affected behavior and intentional differences from UxPlay:
+
+## Verification
+
+- Reproduction before and after:
+- Commands, platforms, test gate and results:
+- Not tested or blocked:
+
+## Review
+
+- [ ] Scope and documentation match the implementation.
+- [ ] Tests cover the changed behavior or I explained why not.
+- [ ] Upstream adaptations are credited with source, revision and applicable notices.
+- [ ] No private media, secrets or identifying logs are included.
