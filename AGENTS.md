@@ -17,6 +17,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info` only, no media |
 | `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing` |
+| `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |

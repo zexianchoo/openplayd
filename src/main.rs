@@ -92,6 +92,7 @@ fn run_native(addr: SocketAddr, log: fn(Event)) -> Result<(), Event> {
     let listener =
         AdvertisedListener::bind_native(addr, Some(identity)).map_err(|err| match err.kind() {
             ErrorKind::AddrInUse => Event::PortInUse,
+            ErrorKind::HostUnreachable => Event::LanBlocked,
             _ => Event::DiscoveryFailed,
         })?;
     run_advertised(listener, log, stopped, move |stream| receiver.serve(stream))
@@ -155,6 +156,7 @@ fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
             let listener = AdvertisedListener::bind(true, Some(addr))
                 .map_err(|err| match err.kind() {
                     ErrorKind::AddrInUse => Event::PortInUse,
+                    ErrorKind::HostUnreachable => Event::LanBlocked,
                     _ => Event::DiscoveryFailed,
                 })?
                 .ok_or(Event::DiscoveryFailed)?;

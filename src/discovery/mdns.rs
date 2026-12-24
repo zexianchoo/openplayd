@@ -1,6 +1,6 @@
 use std::{
     io,
-    net::IpAddr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
     time::{Duration, Instant},
 };
 
@@ -8,6 +8,8 @@ use mdns_sd::{
     DaemonEvent, DaemonStatus, IfKind, IfPredicate, Receiver, RecvTimeoutError, ServiceDaemon,
     ServiceInfo, UnregisterStatus,
 };
+
+use socket2::{Domain, Socket, Type};
 
 use super::{Registrar, SERVICE_TYPE, Service, Txt, Withdrawal};
 
@@ -46,6 +48,28 @@ fn record(service: Service, txt: &Txt) -> io::Result<ServiceInfo> {
     Ok(info)
 }
 
+/// mdns-sd only traces failed sends, then still reports an announcement. macOS
+/// fails them when Local Network access is denied, so send once ourselves.
+fn check_multicast(service: Service) -> io::Result<()> {
+    let group: SocketAddr = match service.endpoint.ip() {
+        IpAddr::V4(_) => (Ipv4Addr::new(224, 0, 0, 251), 5353).into(),
+        IpAddr::V6(_) => {
+            let group = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb);
+            SocketAddrV6::new(group, 5353, 0, service.interface_index).into()
+        }
+    };
+    let socket = Socket::new(Domain::for_address(group), Type::DGRAM, None)?;
+    let mut source = service.endpoint;
+    source.set_port(0);
+    socket.bind(&source.into())?;
+    match service.endpoint.ip() {
+        IpAddr::V4(ip) => socket.set_multicast_if_v4(&ip)?,
+        IpAddr::V6(_) => socket.set_multicast_if_v6(service.interface_index)?,
+    }
+    // A DNS header with no questions, which responders ignore.
+    socket.send_to(&[0; 12], &group.into()).map(drop)
+}
+
 fn confirmed(name: &str, event: DaemonEvent) -> io::Result<bool> {
     match event {
         DaemonEvent::Announce(actual, _) => Ok(actual.eq_ignore_ascii_case(name)),
@@ -75,6 +99,7 @@ impl Registrar for Mdns {
     type Registration = Registration;
 
     fn register(&self, service: Service, txt: &Txt) -> io::Result<Registration> {
+        check_multicast(service)?;
         let info = record(service, txt)?;
         let registration = Registration {
             name: info.get_fullname().to_owned(),
@@ -211,6 +236,17 @@ mod tests {
         assert_eq!(info.get_properties().len(), txt.len());
         for (key, value) in &txt {
             assert_eq!(info.get_property_val_str(key), Some(value.as_str()));
+        }
+    }
+
+    #[test]
+    fn an_interface_that_cannot_send_is_an_error() {
+        for addr in ["192.0.2.1:7000", "[2001:db8::1]:7000"] {
+            let service = Service {
+                endpoint: addr.parse().unwrap(),
+                interface_index: 7,
+            };
+            assert!(check_multicast(service).is_err());
         }
     }
 

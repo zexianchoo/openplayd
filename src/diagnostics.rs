@@ -61,6 +61,8 @@ pub enum Event {
     #[cfg(feature = "discovery")]
     DiscoveryFailed,
     #[cfg(feature = "discovery")]
+    LanBlocked,
+    #[cfg(feature = "discovery")]
     InterfaceFailed,
     #[cfg(feature = "discovery")]
     WithdrawalFailed,
@@ -84,6 +86,10 @@ pub fn stderr(event: Event) {
         Event::NativeUnavailable => "native pairing unavailable",
         #[cfg(feature = "discovery")]
         Event::DiscoveryFailed => "cannot start advertised listener",
+        #[cfg(feature = "discovery")]
+        Event::LanBlocked => {
+            "cannot announce on the LAN (macOS: allow Local Network access for the app running this)"
+        }
         #[cfg(feature = "discovery")]
         Event::InterfaceFailed => "advertised interface unavailable",
         #[cfg(feature = "discovery")]
