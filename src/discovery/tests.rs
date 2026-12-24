@@ -57,6 +57,7 @@ fn only_one_matching_local_interface_is_eligible() {
 #[derive(Default)]
 struct Fake {
     registrations: RefCell<Vec<Service>>,
+    txt: RefCell<Vec<(&'static str, String)>>,
     withdrawals: Cell<usize>,
     deny: bool,
     fail_withdrawal: bool,
@@ -76,8 +77,9 @@ fn assert_bound(endpoint: SocketAddr) {
 impl<'a> Registrar for &'a Fake {
     type Registration = Ticket<'a>;
 
-    fn register(&self, service: Service) -> io::Result<Ticket<'a>> {
+    fn register(&self, service: Service, txt: &Txt) -> io::Result<Ticket<'a>> {
         assert_bound(service.endpoint);
+        *self.txt.borrow_mut() = txt.to_vec();
         self.registrations.borrow_mut().push(service);
         if self.deny {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -102,9 +104,14 @@ fn occupied_port_and_missing_interface_never_reach_registrar() {
     let fake = Fake::default();
     let occupied = TcpListener::bind(loopback()).unwrap();
     let addr = occupied.local_addr().unwrap();
-    let result = Bound::start(addr, |_| Ok(7), &fake);
+    let result = Bound::start(addr, &[], |_| Ok(7), &fake);
     assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::AddrInUse));
-    let result = Bound::start(addr, |_| Err(io::ErrorKind::AddrNotAvailable.into()), &fake);
+    let result = Bound::start(
+        addr,
+        &[],
+        |_| Err(io::ErrorKind::AddrNotAvailable.into()),
+        &fake,
+    );
     assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::AddrNotAvailable));
     assert!(fake.registrations.borrow().is_empty());
 }
@@ -116,6 +123,7 @@ fn changes_during_startup_abort_without_switching_interfaces() {
         let lookups = Cell::new(0);
         let result = Bound::start(
             loopback(),
+            &[],
             |_| {
                 lookups.set(lookups.get() + 1);
                 Ok(if lookups.get() < change_at { 7 } else { 9 })
@@ -134,7 +142,7 @@ fn registration_denial_closes_bound_port() {
         deny: true,
         ..Fake::default()
     };
-    let result = Bound::start(loopback(), |_| Ok(7), &fake);
+    let result = Bound::start(loopback(), &[], |_| Ok(7), &fake);
     assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
     assert_eq!(fake.registrations.borrow().len(), 1);
     TcpListener::bind(fake.registrations.borrow()[0].endpoint).unwrap();
@@ -144,7 +152,7 @@ fn registration_denial_closes_bound_port() {
 #[test]
 fn actual_port_answers_options_and_withdraws_once_before_close() {
     let fake = Fake::default();
-    let mut bound = Bound::start(loopback(), |_| Ok(7), &fake).unwrap();
+    let mut bound = Bound::start(loopback(), &[], |_| Ok(7), &fake).unwrap();
     let endpoint = bound.listener().unwrap().local_addr().unwrap();
     assert_eq!(
         *fake.registrations.borrow(),
@@ -196,7 +204,7 @@ fn actual_port_answers_options_and_withdraws_once_before_close() {
 fn interface_change_or_enumeration_failure_stops_without_republishing() {
     for fresh in [Ok(9), Err(io::ErrorKind::AddrNotAvailable.into())] {
         let fake = Fake::default();
-        let mut bound = Bound::start(loopback(), |_| Ok(7), &fake).unwrap();
+        let mut bound = Bound::start(loopback(), &[], |_| Ok(7), &fake).unwrap();
         assert!(bound.check_interface(|_| fresh).is_err());
         assert!(bound.listener().is_err());
         assert_eq!(fake.registrations.borrow().len(), 1);
@@ -212,7 +220,7 @@ fn drop_and_fallible_shutdown_both_release_the_listener() {
             fail_withdrawal: fail,
             ..Fake::default()
         };
-        let mut bound = Bound::start(loopback(), |_| Ok(7), &fake).unwrap();
+        let mut bound = Bound::start(loopback(), &[], |_| Ok(7), &fake).unwrap();
         if fail {
             assert!(bound.shutdown().is_err());
             assert!(bound.listener().is_err());
@@ -221,4 +229,116 @@ fn drop_and_fallible_shutdown_both_release_the_listener() {
         assert_eq!(fake.withdrawals.get(), 1);
         TcpListener::bind(fake.registrations.borrow()[0].endpoint).unwrap();
     }
+}
+
+const DEVICE_ID: &str = "02:00:5E:00:53:01";
+const PAIRING_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+fn identity() -> NativeIdentity {
+    NativeIdentity::new(DEVICE_ID, PAIRING_ID, [0xab; 32]).unwrap()
+}
+
+#[test]
+fn native_record_claims_pairing_and_nothing_else() {
+    let fake = Fake::default();
+    let txt = identity().txt();
+    let mut bound = Bound::start(loopback(), &txt, |_| Ok(7), &fake).unwrap();
+    // One _airplay._tcp registration. _raop._tcp only describes audio.
+    assert_eq!(fake.registrations.borrow().len(), 1);
+    assert_eq!(
+        *fake.txt.borrow(),
+        [
+            ("deviceid", DEVICE_ID.to_owned()),
+            ("features", "0x0,0x14000".to_owned()),
+            ("flags", "0x208".to_owned()),
+            ("model", "openplayd".to_owned()),
+            ("pi", PAIRING_ID.to_owned()),
+            ("pk", "ab".repeat(32)),
+            ("protovers", "1.1".to_owned()),
+            ("srcvers", "366.0".to_owned()),
+        ]
+    );
+    // Video, photo, screen, audio, formats, FairPlay/RSA/MFi authentication,
+    // unified RAOP info, media control, buffered audio and PTP.
+    for bit in [
+        0, 1, 7, 9, 11, 12, 14, 18, 19, 20, 21, 23, 26, 30, 38, 40, 41,
+    ] {
+        assert_eq!(native::FEATURES >> bit & 1, 0, "feature bit {bit}");
+    }
+    bound.shutdown().unwrap();
+    assert_eq!(fake.withdrawals.get(), 1);
+}
+
+#[test]
+fn plain_discovery_publishes_no_native_identity() {
+    let fake = Fake::default();
+    let _bound = Bound::start(loopback(), &[], |_| Ok(7), &fake).unwrap();
+    assert!(fake.txt.borrow().is_empty());
+}
+
+#[test]
+fn native_mode_without_a_provider_fails_before_binding() {
+    // The occupied port would report AddrInUse if startup got as far as bind.
+    let occupied = TcpListener::bind(loopback()).unwrap();
+    for addr in [
+        occupied.local_addr().unwrap(),
+        "192.0.2.8:0".parse().unwrap(),
+    ] {
+        let result = AdvertisedListener::bind_native(addr, None);
+        assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::Unsupported));
+    }
+}
+
+#[test]
+fn native_mode_needs_a_specific_lan_address() {
+    for addr in ["0.0.0.0:0", "127.0.0.1:0", "[::1]:0", "[fe80::8]:0"] {
+        let result = AdvertisedListener::bind_native(addr.parse().unwrap(), Some(identity()));
+        assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+    }
+}
+
+#[test]
+fn provider_loss_withdraws_once_and_closes_the_listener() {
+    for fail in [false, true] {
+        let fake = Fake {
+            fail_withdrawal: fail,
+            ..Fake::default()
+        };
+        let mut bound = Bound::start(loopback(), &identity().txt(), |_| Ok(7), &fake).unwrap();
+        bound.require_provider(true).unwrap();
+        assert_eq!(fake.withdrawals.get(), 0);
+        let error = bound.require_provider(false).unwrap_err();
+        assert_eq!(error.kind() == io::ErrorKind::Unsupported, !fail);
+        assert!(bound.accept().is_err());
+        // A provider that comes back cannot revive the withdrawn service.
+        assert!(bound.require_provider(true).is_err());
+        drop(bound);
+        assert_eq!(fake.withdrawals.get(), 1);
+        assert_eq!(fake.registrations.borrow().len(), 1);
+        TcpListener::bind(fake.registrations.borrow()[0].endpoint).unwrap();
+    }
+}
+
+#[test]
+fn malformed_identities_are_rejected() {
+    let key = [0xab; 32];
+    for device in [
+        "",
+        "02:00:5E:00:53",
+        "02:00:5e:00:53:01",
+        "02-00-5E-00-53-01",
+        "02:00:5E:00:53:01:",
+        "02:00:5E:00:53:0G",
+    ] {
+        assert!(NativeIdentity::new(device, PAIRING_ID, key).is_err());
+    }
+    for pairing in [
+        "",
+        "marker",
+        &PAIRING_ID[1..],
+        &PAIRING_ID.replace('-', "0"),
+    ] {
+        assert!(NativeIdentity::new(DEVICE_ID, pairing, key).is_err());
+    }
+    assert!(NativeIdentity::new(DEVICE_ID, PAIRING_ID, [0; 32]).is_err());
 }

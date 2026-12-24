@@ -95,6 +95,22 @@ fn rejects_incomplete_and_unsafe_options_without_revealing_input() {
     }
 }
 
+#[test]
+fn native_mode_without_a_usable_provider_exits_before_listening() {
+    for args in [
+        &["--native"][..],
+        &["--native", "--bind", "synthetic-marker"],
+        &["--native", "--bind", "127.0.0.1:0"],
+    ] {
+        let (mut child, line) = Probe::start(args);
+        assert_eq!(child.exit().code(), Some(1));
+        assert!(line.starts_with("openplayd: "));
+        for leak in ["RTSP on", "synthetic-marker", "127.0.0.1"] {
+            assert!(!line.contains(leak));
+        }
+    }
+}
+
 fn connect(addr: SocketAddr) -> TcpStream {
     let socket = TcpStream::connect_timeout(&addr, TIMEOUT).unwrap();
     socket.set_read_timeout(Some(TIMEOUT)).unwrap();

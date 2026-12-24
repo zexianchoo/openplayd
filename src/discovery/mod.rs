@@ -1,5 +1,8 @@
 //! Opt-in DNS-SD for the control listener, independent of the RTSP protocol.
 mod mdns;
+pub mod native;
+
+use native::NativeIdentity;
 
 use std::{
     io,
@@ -14,9 +17,11 @@ struct Service {
     interface_index: u32,
 }
 
+type Txt = [(&'static str, String)];
+
 trait Registrar {
     type Registration: Withdrawal;
-    fn register(&self, service: Service) -> io::Result<Self::Registration>;
+    fn register(&self, service: Service, txt: &Txt) -> io::Result<Self::Registration>;
 }
 
 trait Withdrawal {
@@ -34,7 +39,24 @@ impl AdvertisedListener {
         let Some(addr) = requested(advertise, bind)? else {
             return Ok(None);
         };
-        Bound::start(addr, local_index, mdns::Mdns).map(|bound| Some(Self(bound)))
+        Bound::start(addr, &[], local_index, mdns::Mdns).map(|bound| Some(Self(bound)))
+    }
+
+    /// Advertise native pairing on one explicit interface. Pass `None` when the
+    /// build, provider or wire contract is missing: that fails with
+    /// `Unsupported` before any socket or record exists. Enables real multicast.
+    pub fn bind_native(addr: SocketAddr, provider: Option<NativeIdentity>) -> io::Result<Self> {
+        let identity = provider.ok_or_else(unavailable)?;
+        if let Some(addr) = requested(true, Some(addr))? {
+            return Bound::start(addr, &identity.txt(), local_index, mdns::Mdns).map(Self);
+        }
+        Err(io::ErrorKind::InvalidInput.into())
+    }
+
+    /// Call before each accept in native mode. Losing the provider withdraws the
+    /// record, closes the listener and returns `Unsupported`. It never resumes.
+    pub fn require_provider(&mut self, available: bool) -> io::Result<()> {
+        self.0.require_provider(available)
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -55,6 +77,13 @@ impl AdvertisedListener {
     pub fn shutdown(&mut self) -> io::Result<()> {
         self.0.shutdown()
     }
+}
+
+fn unavailable() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "native pairing provider unavailable",
+    )
 }
 
 fn requested(advertise: bool, bind: Option<SocketAddr>) -> io::Result<Option<SocketAddr>> {
@@ -123,6 +152,7 @@ struct Bound<R: Withdrawal> {
 impl<R: Withdrawal> Bound<R> {
     fn start(
         addr: SocketAddr,
+        txt: &Txt,
         lookup: impl Fn(SocketAddr) -> io::Result<u32>,
         registrar: impl Registrar<Registration = R>,
     ) -> io::Result<Self> {
@@ -137,7 +167,7 @@ impl<R: Withdrawal> Bound<R> {
             endpoint,
             interface_index,
         };
-        let registration = registrar.register(service)?;
+        let registration = registrar.register(service, txt)?;
         let mut bound = Self {
             service,
             active: Some((listener, registration)),
@@ -172,6 +202,15 @@ impl<R: Withdrawal> Bound<R> {
         };
         self.shutdown()?;
         Err(failure)
+    }
+
+    fn require_provider(&mut self, available: bool) -> io::Result<()> {
+        self.listener()?;
+        if available {
+            return Ok(());
+        }
+        self.shutdown()?;
+        Err(unavailable())
     }
 
     fn shutdown(&mut self) -> io::Result<()> {

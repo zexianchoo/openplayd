@@ -51,6 +51,10 @@ pub enum Event {
     WorkerFailed,
     ConnectionFailed,
     SignalFailed,
+    #[expect(dead_code, reason = "remove when main.rs reports it")]
+    NativeUsage,
+    #[expect(dead_code, reason = "remove when main.rs reports it")]
+    NativeUnavailable,
     #[cfg(feature = "discovery")]
     DiscoveryFailed,
     #[cfg(feature = "discovery")]
@@ -73,6 +77,8 @@ pub fn stderr(event: Event) {
         Event::WorkerFailed => "cannot start connection worker",
         Event::ConnectionFailed => "RTSP connection failed",
         Event::SignalFailed => "cannot install Ctrl+C handler",
+        Event::NativeUsage => "usage: openplayd --native --bind IP:PORT",
+        Event::NativeUnavailable => "native pairing unavailable",
         #[cfg(feature = "discovery")]
         Event::DiscoveryFailed => "cannot start advertised listener",
         #[cfg(feature = "discovery")]

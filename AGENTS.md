@@ -24,8 +24,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
-| `src/config.rs` | Default loopback and opt-in discovery configuration, capability and admission limits, CLI tests |
-| `src/diagnostics.rs` | Help and version on stdout, closed set of process and worker diagnostics on stderr |
+| `src/config.rs` | Default loopback, opt-in discovery and separate native argument parsing, capability and admission limits, CLI tests |
+| `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker and native availability diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
@@ -33,7 +33,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and unwired native plaintext control with an encryption handover |
 | `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
 | `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
-| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter and offline registration tests |
+| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter, pairing-only native TXT record, provider-loss withdrawal and offline registration tests |
 | `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
 | `src/auth/` | Nonblocking per-session policy interface, expiring decisions and the optional `pairing` provider adapter, not wired to the daemon |
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |

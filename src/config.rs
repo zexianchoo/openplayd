@@ -1,6 +1,6 @@
 use std::{
     ffi::OsString,
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
 };
 
 pub const MAX_CONNECTIONS: usize = 32;
@@ -17,7 +17,7 @@ pub struct Config {
 pub enum Endpoint {
     Loopback(SocketAddrV4),
     #[cfg(feature = "discovery")]
-    Advertised(std::net::SocketAddr),
+    Advertised(SocketAddr),
 }
 
 impl Config {
@@ -55,6 +55,18 @@ impl Config {
             endpoint,
             capabilities: Capabilities::OptionsOnly,
         })
+    }
+}
+
+/// Arguments after a leading `--native`: exactly `--bind IP:PORT`. Kept out of
+/// `Config` so no probe or plain discovery invocation can select native mode.
+#[cfg_attr(not(test), expect(dead_code, reason = "remove when main.rs calls it"))]
+pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<SocketAddr, ()> {
+    match (args.next(), args.next(), args.next()) {
+        (Some(flag), Some(value), None) if flag == "--bind" => {
+            value.to_str().ok_or(())?.parse().map_err(|_| ())
+        }
+        _ => Err(()),
     }
 }
 
@@ -99,6 +111,39 @@ mod tests {
             &["--advertise", "--bind", addr, "--bind", addr],
             &["--advertise", "--bind", addr, "--port", "0"],
             &["--port", "0", "--advertise", "--bind", addr],
+        ] {
+            assert!(parse(args).is_err());
+        }
+    }
+
+    #[test]
+    fn native_mode_needs_exactly_one_numeric_address() {
+        let native = |args: &[&str]| native_address(args.iter().map(OsString::from));
+        for addr in ["192.0.2.5:0", "[2001:db8::1]:7000"] {
+            assert_eq!(native(&["--bind", addr]), Ok(addr.parse().unwrap()));
+        }
+        for args in [
+            &[][..],
+            &["--bind"],
+            &["192.0.2.5:0"],
+            &["--bind", "192.0.2.5"],
+            &["--bind", "example.invalid:0"],
+            &["--port", "7000"],
+            &["--bind", "192.0.2.5:0", "--advertise"],
+            &["--bind", "192.0.2.5:0", "--bind", "192.0.2.5:0"],
+        ] {
+            assert!(native(args).is_err());
+        }
+    }
+
+    #[test]
+    fn probe_and_plain_discovery_never_imply_native_mode() {
+        for args in [
+            &["--native"][..],
+            &["--native", "--bind", "192.0.2.5:0"],
+            &["--bind", "192.0.2.5:0", "--native"],
+            &["--advertise", "--bind", "192.0.2.5:0", "--native"],
+            &["--port", "0", "--native"],
         ] {
             assert!(parse(args).is_err());
         }
