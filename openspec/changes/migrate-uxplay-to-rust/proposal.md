@@ -36,3 +36,7 @@ These issues track implementation and verification. A proposed scenario does not
 | [M5: Video and output](https://github.com/zexianchoo/openplayd/issues/6) | M4 | [T5](testing.md#acceptance-matrix) |
 | [M6: HLS](https://github.com/zexianchoo/openplayd/issues/7) | M3, M5 | [T6](testing.md#acceptance-matrix) |
 | [M7: Release readiness](https://github.com/zexianchoo/openplayd/issues/8) | M0 through M6 | [T7](testing.md#acceptance-matrix) |
+| [M8: Native AirPlay pairing](https://github.com/zexianchoo/openplayd/issues/20) | M1, M2, M3 and reviewed provider | [T8](testing.md#acceptance-matrix) |
+| [M9: Native screen mirroring](https://github.com/zexianchoo/openplayd/issues/21) | M4, M5, M8 and operator-selected outputs | [T9](testing.md#acceptance-matrix) |
+
+M8 and M9 extend the original plan. Their numbers preserve existing issue references, not release order. M7 must collect T8 for native pairing claims and both T8 and T9 for native mirroring claims. Neither qualifies direct YouTube AirPlay.

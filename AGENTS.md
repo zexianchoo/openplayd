@@ -39,6 +39,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
+| `openspec/changes/implement-m8-pairing/` | Proposed native provider integration and independent AirPlay pairing evidence |
 | `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout and generation reset |
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
@@ -55,6 +56,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/implement-m6-hls/` | Playlist lifecycle, playback commands, local output contracts and T6 evidence |
 | `tests/soak/` | M7 loopback connection preflight and synthetic sink timing checks, not session or device evidence |
 | `openspec/changes/implement-m7-release/` | M7 compatibility matrix, soak evidence and release readiness criteria |
+| `openspec/changes/implement-m9-mirroring/` | Proposed native mirror session and separate iPhone and Mac physical T9 acceptance |
 
 `Cargo.toml` and `Cargo.lock` define the crate and dependency set. See [MAINTAINING.md](MAINTAINING.md) for release and review guidance. Issue and PR templates live under `.github/`.
 

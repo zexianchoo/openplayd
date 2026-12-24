@@ -48,3 +48,19 @@ The initial two [M6 tasks](../implement-m6-hls/tasks.md) passed with [isolated l
 ## 8. M7 Release
 - [ ] 8.1 Run T7 soak and per-platform sender matrix. Document unsupported combinations. [Spec](../implement-m7-release/specs/compatibility-matrix/spec.md) · [Preflight and blockers](../implement-m7-release/tasks.md#81-compatibility-matrix)
 - [ ] 8.2 Review provenance and distribution notices, validate rollback, publish compatibility report before promoting features. [Spec](../implement-m7-release/specs/release-readiness/spec.md) · [Review and blockers](../implement-m7-release/tasks.md#82-release-readiness)
+
+For M7, require T8 before claiming native pairing and T8 plus T9 before claiming native screen mirroring. Neither a loopback publisher nor a successful browser relay meets these gates.
+
+## 9. M8 Native AirPlay pairing
+
+[Issue #20](https://github.com/zexianchoo/openplayd/issues/20) · [M8 tasks](../implement-m8-pairing/tasks.md) · [T8](testing.md#acceptance-matrix)
+
+- [ ] 9.1 Integrate a [reviewed native pairing provider](../implement-m8-pairing/specs/pairing-provider/spec.md) with bounded admission, cancellation, expiry and per-session authorization. Keep the default probe unchanged.
+- [ ] 9.2 Verify [first pair, rejection and reconnect](../implement-m8-pairing/specs/pairing-device/spec.md) on independent iPhone and Mac senders after T2. Record failures and reference differences.
+
+## 10. M9 Native iPhone and Mac screen mirroring
+
+[Issue #21](https://github.com/zexianchoo/openplayd/issues/21) · [M9 tasks](../implement-m9-mirroring/tasks.md) · [T9](testing.md#acceptance-matrix)
+
+- [ ] 10.1 Integrate [native mirror negotiation and synchronized output](../implement-m9-mirroring/specs/mirror-session/spec.md) after M8. Reject unsupported routes, recover from format changes and release both outputs on failure.
+- [ ] 10.2 Qualify [physical mirroring](../implement-m9-mirroring/specs/mirror-device/spec.md) on both sender families. Measure speaker and display timing, interruption, stop and reconnect. Track [direct YouTube AirPlay](../qualify-youtube-playback/tasks.md#2-direct-sender) separately.

@@ -27,6 +27,8 @@ Paths are relative to the pinned tree. C files include their companion headers. 
 | M5 | `lib/raop_rtp_mirror.c`, `lib/mirror_buffer.c` | `media/{mirror,video}.rs`: frame supported clear test streams, model codec/config changes and discontinuities. Keep unavailable input modes disabled. | T5 |
 | M5 | `renderers/audio_renderer.c`, `renderers/video_renderer.c` | `output/{mod,null,gstreamer}.rs`: test a null sink first, then use an optional Rust GStreamer binding. Route bus errors back as events. Native media libraries stay behind this boundary. | T5 |
 | M6 | `lib/http_handlers.h`, `lib/airplay_video.c`, `lib/fcup_request.h` | `playback/{controller,playlist,store}.rs`: scope request IDs, URI tables and playback state to a session. Separate HLS control from mirroring. Start with owned local media fixtures. | T6 |
+| [M8](../implement-m8-pairing/design.md) | `lib/raop_handlers.h`, `lib/pairing.c` | `control/`, `auth/`, `session/`: map native requests to an established provider, bind the result to the current owner and attempt, and cancel on disconnect. M3 supplies policy, not pairing. | T8 |
+| [M9](../implement-m9-mirroring/design.md) | `lib/raop_rtp_mirror.c`, `lib/mirror_buffer.c`, `renderers/{audio,video}_renderer.c` | `transport/`, `media/`, `session/`, `output/`: validate the selected route and supported clear formats, schedule both tracks on one clock, and reset both on teardown. | T9 |
 | Deferred | `renderers/mux_renderer.c`, `renderers/x_display_fix.h` | Recording and X-specific display workarounds require separate proposals and platform tests. Do not advertise or silently accept unsupported options. | T7 |
 
 ### One slice per pull request
