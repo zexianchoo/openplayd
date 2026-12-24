@@ -1,6 +1,9 @@
 //! Per-session policy boundary. No provider is installed by the daemon.
 use std::{task::Poll, time::Duration};
 
+#[cfg(feature = "pairing")]
+pub mod native;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     Granted { expires_at: Duration },
