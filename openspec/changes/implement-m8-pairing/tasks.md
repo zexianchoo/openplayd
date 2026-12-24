@@ -29,6 +29,12 @@ This is stronger than the same-crate tests but still not an Apple sender. A shar
 
 It also found that mdns-sd hides failed sends. With macOS Local Network access denied, the receiver reported that it was running but no other device could see it. Startup now sends one multicast packet first and exits with an explanation if that fails.
 
+### macOS AirPlay discovery, December 23, 2026
+
+macOS 27.3's own AirPlay service found the receiver and discarded it, logging "Ignoring device found without pairing ID". Six test records on a private bridge isolated the cause. The three with `psi` passed that check and the three without it did not. `pi` case and `gid` made no difference. The receiver now publishes `psi`.
+
+This covers discovery only. Whether an Apple picker lists a receiver that offers no media is still unknown.
+
 [Provider conditions](provider-review.md#conditions-for-m8):
 
 | Condition | State |

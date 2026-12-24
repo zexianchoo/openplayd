@@ -65,6 +65,8 @@ impl NativeIdentity {
             ("pi", self.pairing_id.clone()),
             ("pk", key),
             ("protovers", PROTOCOL_VERSION.to_owned()),
+            // macOS ignores a receiver without `psi`. It accepts the `pi` value.
+            ("psi", self.pairing_id.clone()),
             ("srcvers", SOURCE_VERSION.to_owned()),
         ];
         txt.to_vec()
