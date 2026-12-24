@@ -55,7 +55,7 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 [Issue #20](https://github.com/zexianchoo/openplayd/issues/20) · [M8 tasks](../implement-m8-pairing/tasks.md) · [T8](testing.md#acceptance-matrix)
 
-- [ ] 9.1 Integrate a [reviewed native pairing provider](../implement-m8-pairing/specs/pairing-provider/spec.md) with bounded admission, cancellation, expiry and per-session authorization. Keep the default probe unchanged.
+- [x] 9.1 Integrate a [reviewed native pairing provider](../implement-m8-pairing/specs/pairing-provider/spec.md) with bounded admission, cancellation, expiry and per-session authorization. Keep the default probe unchanged.
 - [ ] 9.2 Verify [first pair, rejection and reconnect](../implement-m8-pairing/specs/pairing-device/spec.md) on independent iPhone and Mac senders after T2. Record failures and reference differences.
 
 ## 10. M9 Native iPhone and Mac screen mirroring

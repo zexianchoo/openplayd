@@ -2,12 +2,14 @@
 
 [Issue #20](https://github.com/zexianchoo/openplayd/issues/20) · [Parent tasks 9.1–9.2](../migrate-uxplay-to-rust/tasks.md#9-m8-native-airplay-pairing) · [T8](../migrate-uxplay-to-rust/testing.md#acceptance-matrix)
 
-- [ ] 9.1 Implement the [pairing provider](specs/pairing-provider/spec.md). Record provider review and approved wire limits, integrate opt-in session admission and pass bounded failure, isolation, timeout and shutdown regressions.
+- [x] 9.1 Implement the [pairing provider](specs/pairing-provider/spec.md). Record provider review and approved wire limits, integrate opt-in session admission and pass bounded failure, isolation, timeout and shutdown regressions.
 - [ ] 9.2 Verify [native sender pairing](specs/pairing-device/spec.md) on an authorized network after T2 and 9.1. Attach separate iPhone and Mac results and compare observable outcomes with the pinned reference.
 
 ## Evidence
 
 ### Task 9.1, simulated only
+
+Merged in [PR #23](https://github.com/zexianchoo/openplayd/pull/23) after independent review of `d5b2ccc` and passing CI on Linux, macOS and Windows.
 
 The [provider review](provider-review.md) accepts `cidermill-airplay` 0.10.0 for pairing with conditions. The [wire contract](specs/rtsp-control/spec.md) lists the allowed routes and limits. `openplayd --native --bind IP:PORT` joins both to the session registry when built with `--features discovery,pairing`.
 

@@ -48,12 +48,15 @@ impl Receiver {
         Self::with_limits(AUTH_TIMEOUT, GRANT_LIFETIME, show_pin)
     }
 
-    /// As [`Receiver::new`], with other limits on pairing and on a grant.
+    /// As [`Receiver::new`], with shorter limits. Longer ones are capped at its
+    /// defaults.
     pub fn with_limits(
         auth_timeout: Duration,
         grant_lifetime: Duration,
         show_pin: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
+        let auth_timeout = auth_timeout.min(AUTH_TIMEOUT);
+        let grant_lifetime = grant_lifetime.min(GRANT_LIFETIME);
         Self {
             pairing: Pairing::new(grant_lifetime).describe(FEATURES, MODEL),
             origin: Instant::now(),
