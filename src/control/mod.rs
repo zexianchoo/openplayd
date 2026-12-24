@@ -1,4 +1,9 @@
 mod frame;
+#[allow(
+    dead_code,
+    reason = "used by native admission, which lands separately in M8"
+)]
+pub(crate) mod native;
 mod request;
 mod response;
 

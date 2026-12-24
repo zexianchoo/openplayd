@@ -29,8 +29,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
-| `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch and response encoding |
-| `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress and H.264 RTP depacketization |
+| `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch, response encoding and a separate, unwired native pairing request parser |
+| `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and unwired native plaintext control with an encryption handover |
 | `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
 | `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
 | `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter and offline registration tests |

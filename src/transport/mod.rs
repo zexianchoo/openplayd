@@ -1,5 +1,10 @@
 mod h264;
 mod ingress;
+#[allow(
+    dead_code,
+    reason = "used by native admission, which lands separately in M8"
+)]
+pub(crate) mod native;
 use crate::control::{Frame, Response, dispatch};
 pub use ingress::{Profile, receive};
 use std::{
