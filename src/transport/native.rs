@@ -279,7 +279,8 @@ mod tests {
         let deadline = start + Duration::from_millis(300);
         let error = write_by(&mut socket, &vec![0; 64 << 20], deadline).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert!(start.elapsed() < Duration::from_secs(2));
+        // Without the 4096-byte cap this took 0.96 s.
+        assert!(start.elapsed() < Duration::from_millis(800));
         drop(socket);
         reader.join().unwrap();
     }
