@@ -7,4 +7,27 @@
 
 ## Evidence
 
-Proposed only. No native provider selected, wire change approved or physical sender tested. Existing [synthetic T3 results](../implement-m3-sessions/evidence.md) are a regression baseline, not T8 acceptance. Record the first blocked step for each unsupported combination in [COMPATIBILITY.md](../../../COMPATIBILITY.md).
+### Task 9.1, simulated only
+
+The [provider review](provider-review.md) accepts `cidermill-airplay` 0.10.0 for pairing with conditions. The [wire contract](specs/rtsp-control/spec.md) lists the allowed routes and limits. `openplayd --native --bind IP:PORT` joins both to the session registry when built with `--features discovery,pairing`.
+
+| Check | Shows |
+| --- | --- |
+| `cargo test --locked --features pairing --test pairing` | Deadline edges, two owners, cancellation, reconnect, PIN limits and no secrets in logs, on a virtual clock |
+| `cargo test --locked --features discovery,pairing --test native` | Pairing, encrypted `/info`, 501 for session routes, fresh PIN on reconnect, plaintext after pairing and predictable keys refused, over loopback TCP |
+| `cargo test --locked` | The default probe and `--receive` are unchanged |
+
+The peer in both pairing suites is the same crate's sender, so they show self-consistency, not Apple interoperability. Trust lasts for one connection. A sender that pairs on one connection and verifies on another will be asked for a PIN again, which T8 must check. The encrypted channel serves `/info` only. Every other request gets 501 and closes until M9 adds a session contract.
+
+[Provider conditions](provider-review.md#conditions-for-m8):
+
+| Condition | State |
+| --- | --- |
+| 1–6, 9 | Met |
+| 7. Own limits and deadlines | Met. Review of `541d60e` found that pipelined `/info` requests could outlive the pairing deadline. Fixed, with regressions for pairing deadline, grant expiry and slow readers. At most 32 connections |
+| 8. Predictable keys, upstream reports | Keys refused. Upstream reports not sent |
+| 10. Real iPhone and Mac | Open, task 9.2 |
+
+### Task 9.2
+
+No physical sender tested. T2 second-host discovery is still outstanding. Existing [synthetic T3 results](../implement-m3-sessions/evidence.md) are a regression baseline, not T8 acceptance. Record the first blocked step for each unsupported combination in [COMPATIBILITY.md](../../../COMPATIBILITY.md).

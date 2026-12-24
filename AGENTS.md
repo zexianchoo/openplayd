@@ -15,6 +15,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
+| `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info` only, no media |
+| `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing` |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |
@@ -24,22 +26,23 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
-| `src/config.rs` | Default loopback and opt-in discovery configuration, capability and admission limits, CLI tests |
-| `src/diagnostics.rs` | Help and version on stdout, closed set of process and worker diagnostics on stderr |
+| `src/config.rs` | Default loopback, opt-in discovery and separate native argument parsing, capability and admission limits, CLI tests |
+| `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker and native availability diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
-| `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch and response encoding |
-| `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress and H.264 RTP depacketization |
+| `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch, response encoding and a separate native pairing request parser |
+| `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and native plaintext control with an encryption handover |
 | `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
 | `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
-| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter and offline registration tests |
+| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter, pairing-only native TXT record, provider-loss withdrawal and offline registration tests |
 | `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
-| `src/auth/` | Nonblocking per-session policy interface and expiring decisions, no real provider |
+| `src/auth/` | Nonblocking per-session policy interface, expiring decisions and the optional `pairing` provider adapter |
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
+| `tests/pairing.rs` | Simulated T8 pairing against the provider crate's sender, needs `--features pairing` |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
-| `openspec/changes/implement-m8-pairing/` | Proposed native provider integration and independent AirPlay pairing evidence |
+| `openspec/changes/implement-m8-pairing/` | Native provider review, wire contract, integration and outstanding physical pairing evidence |
 | `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout and generation reset |
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
@@ -96,6 +99,8 @@ openspec validate --all --strict --no-interactive
 **Update this file in the same change** if you add, remove, rename or reassign a component, change commands, or alter an invariant. Fix affected links and retain other contributors' rows when resolving conflicts. Do not add task logs or placeholder modules. The map check detects path drift, not stale descriptions. Review those manually.
 
 For local `--hls` output changes, also run `python3 scripts/check_hls.py` after the default build with FFmpeg and libx264 available. Keep the input operator-selected, flat, finite and clear. Do not resolve segment URLs or follow segment symlinks.
+
+For native pairing changes, run `cargo test --locked --features discovery,pairing` and `cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings`. Never print a PIN anywhere but the operator's terminal, and never format provider errors or outcomes.
 
 For optional native output changes, run `cargo test --locked --features gstreamer --test gstreamer` and `cargo clippy --locked --features gstreamer --all-targets -- -D warnings` with the GStreamer SDK and base plugins. Supply trusted bounded sinks explicitly and use only in-memory appsinks in tests. Never select a device automatically.
 

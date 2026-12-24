@@ -47,3 +47,5 @@ jobs:
       - run: python scripts/soak_ingress.py
       - run: cargo clippy --locked --features discovery --all-targets -- -D warnings
       - run: cargo test --locked --features discovery
+      - run: cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings
+      - run: cargo test --locked --features discovery,pairing

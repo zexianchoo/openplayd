@@ -1,4 +1,9 @@
 mod frame;
+#[cfg_attr(
+    not(all(feature = "discovery", feature = "pairing")),
+    allow(dead_code, reason = "only native admission uses it")
+)]
+pub(crate) mod native;
 mod request;
 mod response;
 

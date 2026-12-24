@@ -4,7 +4,7 @@
 
 Credit for the original receiver goes to [antimof](https://github.com/antimof/UxPlay), [FDH2](https://github.com/FDH2/UxPlay) and [the UxPlay contributors and predecessor projects](https://github.com/FDH2/UxPlay#uxplay-authors). We're rebuilding the C/C++ receiver in Rust, not claiming the original work as ours. This is not an official UxPlay release.
 
-**Not yet an AirPlay replacement.** The default server answers RTSP `OPTIONS` on `127.0.0.1:7000`. A separate mode receives unencrypted audio or video from a local RTSP publisher. Apple pairing, screen mirroring and device playback are not implemented. See the [compatibility report](COMPATIBILITY.md).
+**Not yet an AirPlay replacement.** The default server answers RTSP `OPTIONS` on `127.0.0.1:7000`. A separate mode receives unencrypted audio or video from a local RTSP publisher. Experimental PIN pairing is opt-in and has not been tested with an Apple device. Screen mirroring and device playback are not implemented. See the [compatibility report](COMPATIBILITY.md).
 
 ## Try it
 
@@ -76,6 +76,10 @@ Only on a trusted LAN, use `cargo run --locked --features discovery -- --adverti
 ## Design and license
 
 The probe admits up to 32 clients and joins workers on shutdown. Diagnostics use stderr. The library separates transport, session policy, paired audio/video scheduling, optional GStreamer output and HLS control. The paired renderer and HLS controller are not connected to a live Apple sender.
+
+### Try native pairing
+
+Experimental and untested with a real iPhone or Mac. On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. After pairing there is nothing to play: every media request is refused. Pairings are never saved, so each connection needs a new PIN. A sender may not list a receiver that offers no media.
 
 ### Check the native adapters
 

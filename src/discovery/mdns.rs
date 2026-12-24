@@ -9,7 +9,7 @@ use mdns_sd::{
     ServiceInfo, UnregisterStatus,
 };
 
-use super::{Registrar, SERVICE_TYPE, Service, Withdrawal};
+use super::{Registrar, SERVICE_TYPE, Service, Txt, Withdrawal};
 
 pub(super) struct Mdns;
 
@@ -32,14 +32,14 @@ impl Service {
     }
 }
 
-fn record(service: Service) -> io::Result<ServiceInfo> {
+fn record(service: Service, txt: &Txt) -> io::Result<ServiceInfo> {
     let mut info = ServiceInfo::new(
         SERVICE_TYPE,
         "openplayd",
         "openplayd.local.",
         service.endpoint.ip(),
         service.endpoint.port(),
-        None,
+        txt,
     )
     .map_err(io::Error::other)?;
     info.set_interfaces(vec![service.scope()]);
@@ -74,8 +74,8 @@ fn receive<T>(channel: &Receiver<T>, deadline: Instant) -> io::Result<T> {
 impl Registrar for Mdns {
     type Registration = Registration;
 
-    fn register(&self, service: Service) -> io::Result<Registration> {
-        let info = record(service)?;
+    fn register(&self, service: Service, txt: &Txt) -> io::Result<Registration> {
+        let info = record(service, txt)?;
         let registration = Registration {
             name: info.get_fullname().to_owned(),
             daemon: ServiceDaemon::new().map_err(io::Error::other)?,
@@ -183,7 +183,7 @@ mod tests {
                 endpoint,
                 interface_index: 7,
             };
-            let info = record(service).unwrap();
+            let info = record(service, &[]).unwrap();
             assert!(matches!(
                 (endpoint.is_ipv4(), service.scope()),
                 (true, IfKind::IndexV4(7)) | (false, IfKind::IndexV6(7))
@@ -193,6 +193,24 @@ mod tests {
             assert_eq!(info.get_addresses(), &[endpoint.ip()].into());
             assert!(!info.is_addr_auto());
             assert!(info.get_properties().is_empty());
+        }
+    }
+
+    #[test]
+    fn native_txt_reaches_the_wire_record_unchanged() {
+        let service = Service {
+            endpoint: "192.0.2.1:7000".parse().unwrap(),
+            interface_index: 7,
+        };
+        let txt = [
+            ("features", "0x0,0x14000".to_owned()),
+            ("pk", "ab".repeat(32)),
+        ];
+        let info = record(service, &txt).unwrap();
+        assert_eq!(info.get_type(), "_airplay._tcp.local.");
+        assert_eq!(info.get_properties().len(), txt.len());
+        for (key, value) in &txt {
+            assert_eq!(info.get_property_val_str(key), Some(value.as_str()));
         }
     }
 
