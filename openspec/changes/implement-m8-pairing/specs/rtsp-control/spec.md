@@ -78,6 +78,17 @@ The receiver SHALL answer each yielded request once, before reading another, ech
 - **WHEN** bytes following the final pairing request are already buffered, or that request is still unanswered
 - **THEN** the switch fails and the connection closes
 
+### Requirement: Encrypted control after pairing
+After authorization the receiver SHALL accept only authenticated encrypted frames on that connection, applying the same request framing, limits and 15-second deadline to their contents. It SHALL answer `/info` and refuse every other request with 501 and close. It SHALL close when the grant expires.
+
+#### Scenario: Session request before a media contract exists
+- **WHEN** an authorized sender issues `SETUP` or any route other than `/info`
+- **THEN** the receiver replies 501 over the encrypted channel, closes and allocates no output
+
+#### Scenario: Unauthenticated bytes after pairing
+- **WHEN** plaintext or a frame that fails authentication arrives after the switch
+- **THEN** the connection closes without a reply
+
 #### Verification
 
 [Task 9.1](../../tasks.md) · [Issue #20](https://github.com/zexianchoo/openplayd/issues/20)
@@ -86,6 +97,7 @@ The receiver SHALL answer each yielded request once, before reading another, ech
 cargo test --locked --lib native
 cargo test --locked --test control
 cargo test --locked --test ingress
+cargo test --locked --features discovery,pairing --test native
 ```
 
-The first command uses synthetic bodies on loopback and performs no cryptography. The other two are regressions for the unchanged modes. None is evidence that a device can pair. Encrypted framing, the routes used after pairing and admission are outside this contract.
+The first command uses synthetic bodies on loopback and performs no cryptography. The next two are regressions for the unchanged modes. The last pairs over loopback with the provider crate's own sender. None is evidence that a device can pair. Media routes are outside this contract.

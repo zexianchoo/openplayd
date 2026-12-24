@@ -1,6 +1,5 @@
 //! Deadlines and ordering for native plaintext control. The caller decides
 //! admission. Nothing here listens, authorizes or performs cryptography.
-use super::TIMEOUT;
 use crate::control::native::{CSeq, Decoder, Request, Response};
 use std::{
     io::{self, Read, Write},
@@ -8,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Time for one whole request, header and body, from its first byte.
+pub const REQUEST_LIMIT: Duration = super::TIMEOUT;
 /// Longest pause between requests, long enough for a person to enter a PIN.
 pub const MAX_IDLE: Duration = Duration::from_secs(300);
 
@@ -20,12 +21,12 @@ pub struct NativeControl {
 
 impl NativeControl {
     pub fn new(socket: TcpStream) -> io::Result<Self> {
-        socket.set_write_timeout(Some(TIMEOUT))?;
+        socket.set_write_timeout(Some(REQUEST_LIMIT))?;
         Ok(Self {
             socket,
             decoder: Decoder::default(),
             unanswered: None,
-            request_limit: TIMEOUT,
+            request_limit: REQUEST_LIMIT,
         })
     }
 

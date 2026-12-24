@@ -54,7 +54,7 @@ impl NativeIdentity {
         })
     }
 
-    pub(super) fn txt(&self) -> Vec<(&'static str, String)> {
+    pub(crate) fn txt(&self) -> Vec<(&'static str, String)> {
         let (low, high) = (FEATURES & 0xffff_ffff, FEATURES >> 32);
         let key = self.public_key.iter().map(|b| format!("{b:02x}")).collect();
         let txt: &Txt = &[

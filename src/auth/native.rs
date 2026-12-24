@@ -5,7 +5,7 @@
 //! attempt, so a request still in flight can no longer grant or open a channel.
 //! Pairings live only as long as their attempt. Nothing is written to disk.
 use std::{
-    fmt,
+    fmt, io,
     net::IpAddr,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -18,11 +18,13 @@ use std::{
 use cidermill_airplay::{
     OsRng, Tlv8,
     cipher::EncryptedTransport,
+    features::Features,
     receiver::{
-        PinAfterFailure, PinGate, PinStart, ReceiverIdentity,
+        PinAfterFailure, PinGate, PinStart, ReceiverConfig, ReceiverIdentity,
         pairing::{PairSetupServer, PairVerifyServer, PairingOutcome, refusal_reply},
         resume,
     },
+    tlv8::tag,
 };
 
 use super::{Decision, Provider};
@@ -116,6 +118,43 @@ impl Pairing {
             clock,
             lifetime,
         }
+    }
+
+    /// Sets the feature word and model reported by [`Pairing::info`].
+    pub fn describe(mut self, features: u64, model: &str) -> Self {
+        self.identity.features = Features(features);
+        self.identity.model = model.to_owned();
+        // The provider adds the PIN and pairing-required bits itself.
+        self.identity.status_flags = 0;
+        self
+    }
+
+    /// The `GET /info` body as a binary plist. `txt` is the advertised record,
+    /// so a sender sees the same claims on the network and on the connection.
+    pub fn info(&self, txt: &[(&'static str, String)]) -> io::Result<Vec<u8>> {
+        let config = ReceiverConfig::builder(self.identity.clone(), 0)
+            .resume(false)
+            .build();
+        let mut info = config.info_dictionary(&[], 0.0);
+        // These describe a speaker, which this receiver is not.
+        info.remove("initialVolume");
+        info.remove("volumeControlType");
+        let mut wire = Vec::new();
+        for (key, value) in txt {
+            let entry = format!("{key}={value}");
+            wire.push(u8::try_from(entry.len()).map_err(io::Error::other)?);
+            wire.extend_from_slice(entry.as_bytes());
+        }
+        info.insert("txtAirPlay".to_owned(), plist::Value::Data(wire));
+        let mut body = Vec::new();
+        plist::to_writer_binary(&mut body, &plist::Value::Dictionary(info))
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        Ok(body)
+    }
+
+    /// The MAC-shaped identifier to advertise (`deviceid`). Random per process.
+    pub fn device_id(&self) -> &str {
+        &self.identity.device_id
     }
 
     /// The identifier senders file this receiver under (`pi`).
@@ -291,6 +330,9 @@ impl Exchange {
             Route::Setup => self.setup.handle(&decode(body)?, &mut OsRng),
             Route::Verify => {
                 let message = decode(body)?;
+                if message.get(tag::PUBLIC_KEY).is_some_and(low_order) {
+                    return Err(Error::Malformed);
+                }
                 if resume::is_resume_request(&message) {
                     // A resumed session would skip this attempt's decision.
                     Ok(resume::refusal())
@@ -363,6 +405,12 @@ impl Exchange {
             _ => return Err(Error::Malformed),
         })
     }
+}
+
+/// Whether an X25519 key forces a predictable shared secret. Every clamped
+/// scalar maps such a key to zero, so any fixed scalar detects it.
+fn low_order(key: &[u8]) -> bool {
+    <[u8; 32]>::try_from(key).is_ok_and(|key| x25519_dalek::x25519([1; 32], key) == [0; 32])
 }
 
 fn decode(body: &[u8]) -> Result<Tlv8, Error> {

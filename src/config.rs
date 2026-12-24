@@ -60,7 +60,6 @@ impl Config {
 
 /// Arguments after a leading `--native`: exactly `--bind IP:PORT`. Kept out of
 /// `Config` so no probe or plain discovery invocation can select native mode.
-#[cfg_attr(not(test), expect(dead_code, reason = "remove when main.rs calls it"))]
 pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<SocketAddr, ()> {
     match (args.next(), args.next(), args.next()) {
         (Some(flag), Some(value), None) if flag == "--bind" => {

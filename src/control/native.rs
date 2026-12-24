@@ -50,6 +50,7 @@ pub enum Status {
     UnsupportedMediaType,
     AuthorizationRequired,
     InternalError,
+    NotImplemented,
     Unavailable,
 }
 
@@ -128,6 +129,7 @@ impl Status {
             Self::UnsupportedMediaType => "415 Unsupported Media Type",
             Self::AuthorizationRequired => "470 Connection Authorization Required",
             Self::InternalError => "500 Internal Server Error",
+            Self::NotImplemented => "501 Not Implemented",
             Self::Unavailable => "503 Service Unavailable",
         }
     }

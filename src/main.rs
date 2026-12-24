@@ -2,7 +2,7 @@ mod config;
 mod diagnostics;
 mod ingress;
 
-use config::{Capabilities, Config, Endpoint, MAX_CONNECTIONS};
+use config::{Capabilities, Config, Endpoint, MAX_CONNECTIONS, native_address};
 use diagnostics::Event;
 use std::{
     env,
@@ -41,9 +41,15 @@ fn main() -> ExitCode {
     if mode == Some("--receive") {
         return ingress::run(args.skip(1));
     }
-    let result = Config::parse(args)
-        .map_err(|_| Event::Usage)
-        .and_then(|config| run(config, diagnostics::stderr));
+    let result = if mode == Some("--native") {
+        native_address(args.skip(1))
+            .map_err(|()| Event::NativeUsage)
+            .and_then(|addr| run_native(addr, diagnostics::stderr))
+    } else {
+        Config::parse(args)
+            .map_err(|_| Event::Usage)
+            .and_then(|config| run(config, diagnostics::stderr))
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(event) => {
@@ -53,14 +59,73 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
-    // Install before binding. The callback never blocks on the accept loop or
-    // touches the registration. Repeated Ctrl+C requests coalesce.
+/// Install before binding. The callback never blocks on the accept loop or
+/// touches the registration. Repeated Ctrl+C requests coalesce.
+fn stop_signal() -> Result<mpsc::Receiver<()>, Event> {
     let (stop, stopped) = mpsc::sync_channel(1);
     ctrlc::set_handler(move || {
         let _ = stop.try_send(());
     })
     .map_err(|_| Event::SignalFailed)?;
+    Ok(stopped)
+}
+
+#[cfg(not(all(feature = "discovery", feature = "pairing")))]
+fn run_native(_: SocketAddr, _: fn(Event)) -> Result<(), Event> {
+    Err(Event::NativeUnavailable)
+}
+
+#[cfg(all(feature = "discovery", feature = "pairing"))]
+fn run_native(addr: SocketAddr, log: fn(Event)) -> Result<(), Event> {
+    use openplayd::{discovery::AdvertisedListener, native::Receiver};
+    use std::io::{IsTerminal, Write};
+
+    // The PIN is for a person at this terminal. Never let it reach a log file.
+    if !io::stdout().is_terminal() {
+        return Err(Event::NativeUnavailable);
+    }
+    let stopped = stop_signal()?;
+    let receiver = std::sync::Arc::new(Receiver::new(|pin| {
+        let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
+    }));
+    let identity = receiver.identity().map_err(|_| Event::NativeUnavailable)?;
+    let listener =
+        AdvertisedListener::bind_native(addr, Some(identity)).map_err(|err| match err.kind() {
+            ErrorKind::AddrInUse => Event::PortInUse,
+            _ => Event::DiscoveryFailed,
+        })?;
+    run_advertised(listener, log, stopped, move |stream| receiver.serve(stream))
+}
+
+#[cfg(feature = "discovery")]
+fn run_advertised(
+    mut listener: openplayd::discovery::AdvertisedListener,
+    log: fn(Event),
+    stopped: mpsc::Receiver<()>,
+    serve: impl Fn(TcpStream) -> io::Result<()> + Clone + Send + 'static,
+) -> Result<(), Event> {
+    log(Event::Listening(
+        listener.local_addr().map_err(|_| Event::ListenerFailed)?,
+    ));
+    let mut checked = std::time::Instant::now();
+    let result = admit(serve, log, stopped, || {
+        if checked.elapsed() >= Duration::from_secs(1) {
+            listener
+                .check_interface()
+                .map_err(|_| Event::InterfaceFailed)?;
+            checked = std::time::Instant::now();
+        }
+        poll_accept(listener.accept())
+    });
+    listener.shutdown().map_err(|_| Event::WithdrawalFailed)?;
+    result
+}
+
+fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
+    let stopped = stop_signal()?;
+    let serve = match config.capabilities {
+        Capabilities::OptionsOnly => openplayd::serve,
+    };
     match config.endpoint {
         Endpoint::Loopback(addr) => {
             let listener = TcpListener::bind(addr).map_err(|err| match err.kind() {
@@ -73,7 +138,7 @@ fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
             log(Event::Listening(
                 listener.local_addr().map_err(|_| Event::ListenerFailed)?,
             ));
-            admit(config.capabilities, log, stopped, || {
+            admit(serve, log, stopped, || {
                 let accepted = poll_accept(listener.accept())?;
                 if let Some(stream) = &accepted {
                     stream
@@ -86,29 +151,14 @@ fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
         #[cfg(feature = "discovery")]
         Endpoint::Advertised(addr) => {
             use openplayd::discovery::AdvertisedListener;
-            use std::time::Instant;
 
-            let mut listener = AdvertisedListener::bind(true, Some(addr))
+            let listener = AdvertisedListener::bind(true, Some(addr))
                 .map_err(|err| match err.kind() {
                     ErrorKind::AddrInUse => Event::PortInUse,
                     _ => Event::DiscoveryFailed,
                 })?
                 .ok_or(Event::DiscoveryFailed)?;
-            log(Event::Listening(
-                listener.local_addr().map_err(|_| Event::ListenerFailed)?,
-            ));
-            let mut checked = Instant::now();
-            let result = admit(config.capabilities, log, stopped, || {
-                if checked.elapsed() >= Duration::from_secs(1) {
-                    listener
-                        .check_interface()
-                        .map_err(|_| Event::InterfaceFailed)?;
-                    checked = Instant::now();
-                }
-                poll_accept(listener.accept())
-            });
-            listener.shutdown().map_err(|_| Event::WithdrawalFailed)?;
-            result
+            run_advertised(listener, log, stopped, serve)
         }
     }
 }
@@ -148,14 +198,11 @@ impl Drop for Workers {
 }
 
 fn admit(
-    capabilities: Capabilities,
+    serve: impl Fn(TcpStream) -> io::Result<()> + Clone + Send + 'static,
     log: fn(Event),
     stopped: mpsc::Receiver<()>,
     mut accept: impl FnMut() -> Result<Option<TcpStream>, Event>,
 ) -> Result<(), Event> {
-    let serve = match capabilities {
-        Capabilities::OptionsOnly => openplayd::serve,
-    };
     let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
     while let Err(mpsc::TryRecvError::Empty) = stopped.try_recv() {
         workers.reap()?;
@@ -172,6 +219,7 @@ fn admit(
             continue;
         }
         let cancel = stream.try_clone().map_err(|_| Event::WorkerFailed)?;
+        let serve = serve.clone();
         let worker = thread::Builder::new()
             .spawn(move || {
                 if serve(stream).is_err() {
@@ -193,7 +241,7 @@ fn stop_cancels_active_reads_before_returning() {
     let mut accepted = Some(listener.accept().unwrap().0);
     assert!(
         admit(
-            Capabilities::OptionsOnly,
+            openplayd::serve,
             |_| {},
             rx,
             || {

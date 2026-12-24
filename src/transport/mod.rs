@@ -1,8 +1,8 @@
 mod h264;
 mod ingress;
-#[allow(
-    dead_code,
-    reason = "used by native admission, which lands separately in M8"
+#[cfg_attr(
+    not(all(feature = "discovery", feature = "pairing")),
+    allow(dead_code, reason = "only native admission uses it")
 )]
 pub(crate) mod native;
 use crate::control::{Frame, Response, dispatch};

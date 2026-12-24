@@ -773,6 +773,8 @@ dependencies = [
  "log",
  "mdns-sd",
  "nix",
+ "plist",
+ "x25519-dalek",
 ]
 
 [[package]]

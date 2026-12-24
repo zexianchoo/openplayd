@@ -8,6 +8,8 @@ pub mod auth;
 #[cfg(feature = "discovery")]
 pub mod discovery;
 pub mod media;
+#[cfg(all(feature = "discovery", feature = "pairing"))]
+pub mod native;
 pub mod output;
 pub mod playback;
 pub mod session;
