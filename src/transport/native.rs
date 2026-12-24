@@ -12,22 +12,50 @@ pub const REQUEST_LIMIT: Duration = super::TIMEOUT;
 /// Longest pause between requests, long enough for a person to enter a PIN.
 pub const MAX_IDLE: Duration = Duration::from_secs(300);
 
+/// Writes everything or fails by the deadline, however slowly the peer reads.
+pub fn write_by(socket: &mut TcpStream, mut bytes: &[u8], deadline: Instant) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        socket.set_write_timeout(Some(remaining))?;
+        // The OS timeout restarts whenever the peer frees space, so one large
+        // write could outlast the deadline. Small ones let us recheck it.
+        match socket.write(&bytes[..bytes.len().min(4096)]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(count) => bytes = &bytes[count..],
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 pub struct NativeControl {
     socket: TcpStream,
     decoder: Decoder,
     unanswered: Option<CSeq>,
     request_limit: Duration,
+    closes_at: Instant,
 }
 
 impl NativeControl {
-    pub fn new(socket: TcpStream) -> io::Result<Self> {
-        socket.set_write_timeout(Some(REQUEST_LIMIT))?;
-        Ok(Self {
+    /// Nothing is read or written after `closes_at`, even mid-request.
+    pub fn new(socket: TcpStream, closes_at: Instant) -> Self {
+        Self {
             socket,
             decoder: Decoder::default(),
             unanswered: None,
             request_limit: REQUEST_LIMIT,
-        })
+            closes_at,
+        }
     }
 
     /// Wait for one request. `None` is a clean EOF between requests. A refused
@@ -43,6 +71,10 @@ impl NativeControl {
         let mut started = (!self.decoder.is_empty()).then_some(waiting);
         let mut chunk = [0; 4096];
         loop {
+            let open = self.closes_at.saturating_duration_since(Instant::now());
+            if open.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
             match self.decoder.next_request() {
                 Ok(Some(request)) => {
                     self.unanswered = Some(request.cseq.clone());
@@ -51,7 +83,7 @@ impl NativeControl {
                 Ok(None) => {}
                 Err(reject) => {
                     let reply = Response::empty(reject.status).encode(reject.cseq.as_ref());
-                    self.socket.write_all(&reply)?;
+                    self.write(&reply)?;
                     let _ = self.socket.shutdown(Shutdown::Both);
                     return Err(io::ErrorKind::InvalidData.into());
                 }
@@ -60,7 +92,7 @@ impl NativeControl {
                 Some(first_byte) => (first_byte, self.request_limit),
                 None => (waiting, idle.min(MAX_IDLE)),
             };
-            let remaining = limit.saturating_sub(since.elapsed());
+            let remaining = limit.saturating_sub(since.elapsed()).min(open);
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
@@ -88,7 +120,12 @@ impl NativeControl {
     /// Answer the request last returned by `receive`.
     pub fn reply(&mut self, response: &Response) -> io::Result<()> {
         let cseq = self.unanswered.take().ok_or(io::ErrorKind::InvalidInput)?;
-        self.socket.write_all(&response.encode(Some(&cseq)))
+        self.write(&response.encode(Some(&cseq)))
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let deadline = self.closes_at.min(Instant::now() + REQUEST_LIMIT);
+        write_by(&mut self.socket, bytes, deadline)
     }
 
     /// Give up the socket once the final plaintext reply is out. Fails, closing
@@ -115,7 +152,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client.set_read_timeout(Some(IDLE)).unwrap();
-        let server = NativeControl::new(listener.accept().unwrap().0).unwrap();
+        let server = NativeControl::new(listener.accept().unwrap().0, Instant::now() + MAX_IDLE);
         (client, server)
     }
 
@@ -225,6 +262,26 @@ mod tests {
         let error = server.receive(Duration::from_millis(50)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         drop(client);
+    }
+
+    #[test]
+    fn a_slow_reader_does_not_extend_the_write_deadline() {
+        let (mut client, server) = pair();
+        let mut socket = server.into_encrypted().unwrap();
+        // Each read frees some space, so no single write ever stalls for long.
+        let reader = thread::spawn(move || {
+            let mut chunk = [0; 65536];
+            while matches!(client.read(&mut chunk), Ok(1..)) {
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(300);
+        let error = write_by(&mut socket, &vec![0; 64 << 20], deadline).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(socket);
+        reader.join().unwrap();
     }
 
     #[test]

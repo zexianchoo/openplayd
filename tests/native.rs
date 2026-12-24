@@ -13,7 +13,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{Arc, mpsc},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -232,4 +232,46 @@ fn session_routes_and_predictable_keys_are_refused_before_pairing() {
         assert_eq!(peer.request("POST /pair-verify", &m1.encode()).0, 400);
         assert!(peer.finish().is_err());
     }
+}
+
+#[test]
+fn pipelined_requests_cannot_outlive_the_pairing_deadline() {
+    let limit = Duration::from_secs(1);
+    let receiver = Arc::new(Receiver::with_limits(limit, WAIT, |_| {}));
+    let peer = connect(&receiver);
+    let start = Instant::now();
+    let mut socket = peer.socket.try_clone().unwrap();
+    // Every write finishes one request and starts the next, so none is idle.
+    let request = encode("GET /info", 1, &[]);
+    let _ = socket.write_all(&request[..1]);
+    let next = [&request[1..], &request[..1]].concat();
+    while !peer.server.is_finished() && start.elapsed() < limit * 4 {
+        let _ = socket.write_all(&next);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(peer.server.is_finished(), "still open after the deadline");
+    assert!(peer.finish().is_err());
+}
+
+#[test]
+fn grant_expiry_closes_a_connection_with_requests_queued() {
+    let limit = Duration::from_secs(1);
+    let (show, pins) = mpsc::channel();
+    let receiver = Arc::new(Receiver::with_limits(WAIT * 4, limit, move |pin| {
+        show.send(pin.to_owned()).unwrap();
+    }));
+    let mut peer = connect(&receiver);
+    let credentials = peer.pair(&pins);
+    let mut channel = peer.verify(&credentials);
+    let start = Instant::now();
+    // Far more work than fits in the grant.
+    let requests = encode("GET /info", 1, &[]).repeat(8000);
+    let mut socket = peer.socket.try_clone().unwrap();
+    socket.set_write_timeout(Some(limit * 4)).unwrap();
+    let _ = socket.write_all(&channel.seal(&requests).unwrap());
+    while !peer.server.is_finished() && start.elapsed() < limit * 4 {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(peer.server.is_finished(), "still open after expiry");
+    assert!(peer.finish().is_err());
 }

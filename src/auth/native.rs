@@ -33,6 +33,10 @@ use super::{Decision, Provider};
 /// carries a 384-byte key and a 64-byte proof.
 pub const MAX_BODY: usize = 4096;
 
+/// Time from pair-setup M1 to M5, after the PIN is typed. The provider's 5
+/// seconds include our own SRP work, which a busy debug build can exceed.
+const SETUP_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// Not a pairing request. The attempt is unaffected.
@@ -112,9 +116,12 @@ impl Pairing {
         let gate_clock = clock.clone();
         Self {
             identity: ReceiverIdentity::generate("openplayd", &mut OsRng),
-            gate: Arc::new(PinGate::with_clock(Arc::new(move || {
-                Duration::from_nanos(gate_clock.load(Ordering::Relaxed))
-            }))),
+            gate: Arc::new(
+                PinGate::with_clock(Arc::new(move || {
+                    Duration::from_nanos(gate_clock.load(Ordering::Relaxed))
+                }))
+                .with_setup_timeout(SETUP_TIMEOUT),
+            ),
             clock,
             lifetime,
         }

@@ -63,6 +63,10 @@ One 15-second deadline SHALL cover a whole request, header and body, from its fi
 - **WHEN** a sender keeps sending single bytes but does not finish the request before the deadline
 - **THEN** reading fails with a timeout and nothing is yielded
 
+#### Scenario: Requests kept permanently in flight
+- **WHEN** a sender always has a partial request pending, or stops reading replies
+- **THEN** the connection still closes at the pairing deadline before authorization, or at grant expiry after it
+
 #### Scenario: Waiting for a PIN
 - **WHEN** a sender completes `/pair-pin-start` and pauses for longer than the request deadline but less than the idle limit
 - **THEN** its next request is still accepted with a fresh request deadline

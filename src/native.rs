@@ -5,11 +5,11 @@ use crate::{
     control::native::{Decoder, MediaType, Reject, Request, Response, Route, Status},
     discovery::native::{FEATURES, MODEL, NativeIdentity},
     session::{Command, ConnectionId, Phase, Registry, SessionId, Shutdown, State},
-    transport::native::{NativeControl, REQUEST_LIMIT},
+    transport::native::{MAX_IDLE, NativeControl, REQUEST_LIMIT, write_by},
 };
 use cidermill_airplay::cipher::EncryptedTransport;
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read},
     net::TcpStream,
     time::{Duration, Instant},
 };
@@ -23,6 +23,8 @@ const GRANT_LIFETIME: Duration = Duration::from_secs(4 * 3600);
 pub struct Receiver {
     pairing: Pairing,
     origin: Instant,
+    auth_timeout: Duration,
+    grant_lifetime: Duration,
     show_pin: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -43,9 +45,20 @@ impl Shutdown for Close {
 impl Receiver {
     /// `show_pin` must reach only the person operating this receiver.
     pub fn new(show_pin: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self::with_limits(AUTH_TIMEOUT, GRANT_LIFETIME, show_pin)
+    }
+
+    /// As [`Receiver::new`], with other limits on pairing and on a grant.
+    pub fn with_limits(
+        auth_timeout: Duration,
+        grant_lifetime: Duration,
+        show_pin: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            pairing: Pairing::new(GRANT_LIFETIME).describe(FEATURES, MODEL),
+            pairing: Pairing::new(grant_lifetime).describe(FEATURES, MODEL),
             origin: Instant::now(),
+            auth_timeout,
+            grant_lifetime,
             show_pin: Box::new(show_pin),
         }
     }
@@ -67,7 +80,7 @@ impl Receiver {
     /// Every return path drops the registry, which cancels the attempt.
     pub fn serve(&self, socket: TcpStream) -> io::Result<()> {
         let (provider, requests) = self.pairing.attempt(socket.peer_addr()?.ip());
-        let mut sessions = Sessions::new(1, AUTH_TIMEOUT);
+        let mut sessions = Sessions::new(1, self.auth_timeout);
         let started = self.now();
         sessions.advance_to(started).map_err(|_| denied())?;
         let id = sessions
@@ -77,9 +90,9 @@ impl Receiver {
             .step(&id, Command::Authorize)
             .map_err(|_| denied())?;
 
-        let deadline = started + AUTH_TIMEOUT;
-        let control = NativeControl::new(socket)?;
-        match self.authorize(control, requests, &mut sessions, &id, deadline)? {
+        let deadline = started + self.auth_timeout;
+        let control = NativeControl::new(socket, self.origin + deadline);
+        match self.authorize(control, requests, &mut sessions, &id)? {
             Some((socket, channel)) => self.authorized(socket, channel, &mut sessions, &id),
             None => Ok(()),
         }
@@ -91,10 +104,9 @@ impl Receiver {
         mut requests: Requests,
         sessions: &mut Sessions,
         id: &SessionId,
-        deadline: Duration,
     ) -> io::Result<Option<(TcpStream, EncryptedTransport)>> {
         loop {
-            let Some(request) = control.receive(deadline.saturating_sub(self.now()))? else {
+            let Some(request) = control.receive(MAX_IDLE)? else {
                 return Ok(None);
             };
             if request.route == Route::Info {
@@ -145,16 +157,13 @@ impl Receiver {
         sessions: &mut Sessions,
         id: &SessionId,
     ) -> io::Result<()> {
-        let expiry = self.now() + GRANT_LIFETIME;
+        let expiry = self.now() + self.grant_lifetime;
         let mut decoder = Decoder::default();
         let mut chunk = [0; 4096];
         let mut started: Option<Duration> = None;
         loop {
             // The registry owns the grant, so expiry is its decision.
-            sessions.advance_to(self.now()).map_err(|_| denied())?;
-            if sessions.state(id) != Some(State::Ready) {
-                return Err(denied());
-            }
+            self.check_grant(sessions, id)?;
             // Never format provider errors: open the frame or drop the peer.
             while let Some(plain) = channel.open_next().map_err(|_| denied())? {
                 decoder.push(&plain);
@@ -177,10 +186,13 @@ impl Receiver {
                             (Response::empty(status), cseq, true)
                         }
                     };
+                    // One frame can hold many requests, so check before each reply.
+                    self.check_grant(sessions, id)?;
                     let sealed = channel
                         .seal(&response.encode(cseq.as_ref()))
                         .map_err(|_| denied())?;
-                    socket.write_all(&sealed)?;
+                    let deadline = expiry.min(self.now() + REQUEST_LIMIT);
+                    write_by(&mut socket, &sealed, self.origin + deadline)?;
                     // Any bytes left over belong to the next request.
                     started = Some(self.now());
                     if close {
@@ -215,6 +227,14 @@ impl Receiver {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    fn check_grant(&self, sessions: &mut Sessions, id: &SessionId) -> io::Result<()> {
+        sessions.advance_to(self.now()).map_err(|_| denied())?;
+        if sessions.state(id) != Some(State::Ready) {
+            return Err(denied());
+        }
+        Ok(())
     }
 
     fn info(&self) -> io::Result<Response> {
