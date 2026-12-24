@@ -21,6 +21,20 @@ The [provider review](provider-review.md) accepts `cidermill-airplay` 0.10.0 for
 
 The peer in both pairing suites is the same crate's sender, so they show self-consistency, not Apple interoperability. Trust lasts for one connection. A sender that pairs on one connection and verifies on another will be asked for a PIN again, which T8 must check. The encrypted channel serves `/info` only. Every other request gets 501 and closes until M9 adds a session contract.
 
+### Independent client, December 23, 2026
+
+`scripts/check_pairing.py` pairs using pyatv 0.18.0's client cryptography, which shares no code with the Rust provider. On macOS 27.3 arm64, bound to a private VM bridge, it paired with the displayed PIN, verified, exchanged encrypted `/info`, and was refused media, a wrong PIN and a reconnect without a new PIN. An equivalent client also paired from a Linux guest over that bridge. Raw mDNS queries from the guest and macOS `dns-sd` both found the receiver.
+
+This is stronger than the same-crate tests but still not an Apple sender. A shared bridge on one Mac is not the T2 second-host LAN test.
+
+It also found that mdns-sd hides failed sends. With macOS Local Network access denied, the receiver reported that it was running but no other device could see it. Startup now sends one multicast packet first and exits with an explanation if that fails.
+
+### macOS AirPlay discovery, December 23, 2026
+
+macOS 27.3's own AirPlay service found the receiver and discarded it, logging "Ignoring device found without pairing ID". Six test records on a private bridge isolated the cause. The three with `psi` passed that check and the three without it did not. `pi` case and `gid` made no difference. The receiver now publishes `psi`.
+
+This covers discovery only. Whether an Apple picker lists a receiver that offers no media is still unknown.
+
 [Provider conditions](provider-review.md#conditions-for-m8):
 
 | Condition | State |

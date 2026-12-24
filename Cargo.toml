@@ -21,7 +21,7 @@ required-features = ["discovery", "pairing"]
 
 [features]
 gstreamer = ["dep:gstreamer-app"]
-discovery = ["dep:if-addrs", "dep:mdns-sd"]
+discovery = ["dep:if-addrs", "dep:mdns-sd", "dep:socket2"]
 pairing = ["dep:cidermill-airplay", "dep:plist", "dep:x25519-dalek"]
 
 [dependencies]
@@ -30,6 +30,7 @@ ctrlc = "3.5.4"
 plist = { version = "1", optional = true }
 x25519-dalek = { version = "3", optional = true }
 if-addrs = { version = "0.15", optional = true }
+socket2 = { version = "0.6", optional = true }
 mdns-sd = { version = "0.23.1", default-features = false, optional = true }
 gstreamer-app = { version = "0.25.2", features = ["v1_20"], optional = true }
 

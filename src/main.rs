@@ -90,11 +90,18 @@ fn run_native(addr: SocketAddr, log: fn(Event)) -> Result<(), Event> {
     }));
     let identity = receiver.identity().map_err(|_| Event::NativeUnavailable)?;
     let listener =
-        AdvertisedListener::bind_native(addr, Some(identity)).map_err(|err| match err.kind() {
-            ErrorKind::AddrInUse => Event::PortInUse,
-            _ => Event::DiscoveryFailed,
-        })?;
+        AdvertisedListener::bind_native(addr, Some(identity)).map_err(advertise_error)?;
     run_advertised(listener, log, stopped, move |stream| receiver.serve(stream))
+}
+
+#[cfg(feature = "discovery")]
+fn advertise_error(err: io::Error) -> Event {
+    match err.kind() {
+        ErrorKind::AddrInUse => Event::PortInUse,
+        // What macOS returns when Local Network access is denied.
+        ErrorKind::HostUnreachable => Event::LanBlocked,
+        _ => Event::DiscoveryFailed,
+    }
 }
 
 #[cfg(feature = "discovery")]
@@ -153,10 +160,7 @@ fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
             use openplayd::discovery::AdvertisedListener;
 
             let listener = AdvertisedListener::bind(true, Some(addr))
-                .map_err(|err| match err.kind() {
-                    ErrorKind::AddrInUse => Event::PortInUse,
-                    _ => Event::DiscoveryFailed,
-                })?
+                .map_err(advertise_error)?
                 .ok_or(Event::DiscoveryFailed)?;
             run_advertised(listener, log, stopped, serve)
         }
@@ -230,6 +234,14 @@ fn admit(
         workers.0.push((cancel, worker));
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "discovery", target_os = "macos"))]
+#[test]
+fn denied_local_network_access_is_explained() {
+    const EHOSTUNREACH: i32 = 65;
+    let err = io::Error::from_raw_os_error(EHOSTUNREACH);
+    assert!(matches!(advertise_error(err), Event::LanBlocked));
 }
 
 #[test]

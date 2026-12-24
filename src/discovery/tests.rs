@@ -255,6 +255,7 @@ fn native_record_claims_pairing_and_nothing_else() {
             ("pi", PAIRING_ID.to_owned()),
             ("pk", "ab".repeat(32)),
             ("protovers", "1.1".to_owned()),
+            ("psi", PAIRING_ID.to_owned()),
             ("srcvers", "366.0".to_owned()),
         ]
     );

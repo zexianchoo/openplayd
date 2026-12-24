@@ -11,6 +11,15 @@ The receiver SHALL keep native admission disabled unless explicitly configured o
 - **WHEN** native mode is requested without a supported provider or approved request contract
 - **THEN** fail native startup before advertising, without falling back to the local publisher or synthetic policy
 
+#### Scenario: Selected interface cannot announce
+- **WHEN** discovery is requested and a multicast send on the selected interface fails, for example because macOS denies Local Network access
+- **THEN** startup fails, closes the listener and does not claim to be advertising
+- **AND** a denied macOS permission is named in the message
+
+#### Scenario: Advertised identity
+- **WHEN** native mode advertises
+- **THEN** TXT carries `pi` and `psi`, because macOS discards a receiver without `psi`, and claims no media feature
+
 #### Scenario: Request exceeds the agreed limit
 - **WHEN** the declaration is ambiguous or larger than the approved bound
 - **THEN** reject and close before allocating the body or calling the provider, without dispatching trailing bytes

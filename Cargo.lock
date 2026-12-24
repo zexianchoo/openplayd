@@ -774,6 +774,7 @@ dependencies = [
  "mdns-sd",
  "nix",
  "plist",
+ "socket2",
  "x25519-dalek",
 ]
 

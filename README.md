@@ -79,7 +79,7 @@ The probe admits up to 32 clients and joins workers on shutdown. Diagnostics use
 
 ### Try native pairing
 
-Experimental and untested with a real iPhone or Mac. On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. After pairing there is nothing to play: every media request is refused. Pairings are never saved, so each connection needs a new PIN. A sender may not list a receiver that offers no media.
+Experimental and untested with a real iPhone or Mac. On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. On macOS the app running it needs Local Network access, otherwise startup reports that it cannot announce. After pairing there is nothing to play: every media request is refused. Pairings are never saved, so each connection needs a new PIN. A sender may not list a receiver that offers no media.
 
 ### Check the native adapters
 
