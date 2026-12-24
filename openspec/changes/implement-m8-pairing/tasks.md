@@ -33,7 +33,23 @@ It also found that mdns-sd hides failed sends. With macOS Local Network access d
 
 macOS 27.3's own AirPlay service found the receiver and discarded it, logging "Ignoring device found without pairing ID". Six test records on a private bridge isolated the cause. The three with `psi` passed that check and the three without it did not. `pi` case and `gid` made no difference. The receiver now publishes `psi`.
 
-This covers discovery only. Whether an Apple picker lists a receiver that offers no media is still unknown.
+With `psi`, the cache still logs the receiver as "non-cacheable" and creates no endpoint for it. Publishing `psi` alone does not get the receiver listed.
+
+Throwaway records with different `features` words, published from a Linux guest on the private bridge, show why. macOS logged `Created APEndpoint-AP` in these cases:
+
+| Added to pairing bits 46 and 48 | Endpoint |
+| --- | --- |
+| Nothing | No |
+| Bit 30 alone, 49 alone or 51 alone | No |
+| Bit 30 with one of 0 (video), 7 (screen), 9 (audio) or 49 (video v2) | Yes |
+| Bits 49 and 51 | Yes |
+| Bit 30 with one of 1, 5, 11 or 27 | No |
+
+In every accepted word we tried, macOS had a media bit and either bit 30 (unified advertiser info) or bit 51 (unified pairing with MFi). Bit 14, which the provider review links to `/fp-setup`, was not needed.
+
+The receiver still advertises only bits 46 and 48. Bit 51 claims MFi authentication, which we do not have. Media bits need a working media route, which is M9. So this macOS version is not expected to offer the M8 receiver, and task 9.2 needs either M9's screen route or the separately approved [experiment](provider-review.md#m9-mirroring-without-fairplay).
+
+An endpoint in the log is not proof that a picker lists the receiver or that a sender will pair. iOS was not tested.
 
 [Provider conditions](provider-review.md#conditions-for-m8):
 
