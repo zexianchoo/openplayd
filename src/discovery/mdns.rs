@@ -240,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn an_interface_that_cannot_send_is_an_error() {
+    fn an_address_this_host_lacks_fails_the_check() {
         for addr in ["192.0.2.1:7000", "[2001:db8::1]:7000"] {
             let service = Service {
                 endpoint: addr.parse().unwrap(),

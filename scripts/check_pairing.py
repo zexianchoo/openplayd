@@ -125,8 +125,12 @@ class Sender:
         srp.step1(read_pin())
         key, proof = srp.step2(bytes(reply[T.PublicKey]), bytes(reply[T.Salt]))
         fields = {T.SeqNo: b"\3", T.PublicKey: key, T.Proof: proof}
-        if T.Error in self.tlv("POST /pair-setup", fields):
+        reply = self.tlv("POST /pair-setup", fields)
+        if T.Error in reply:
             return None
+        # pyatv skips this check. srptools takes the proof as hex.
+        if not srp._session.verify_proof(bytes(reply[T.Proof]).hex().encode()):
+            raise ConnectionError("the receiver did not prove it knows the PIN")
         fields = {T.SeqNo: b"\5", T.EncryptedData: srp.step3(name="check")}
         reply = self.tlv("POST /pair-setup", fields)
         return srp.step4(bytes(reply[T.EncryptedData]))
