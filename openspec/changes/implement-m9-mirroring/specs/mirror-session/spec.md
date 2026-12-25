@@ -15,6 +15,29 @@ The receiver SHALL negotiate only an explicitly enabled native Screen Mirroring 
 - **WHEN** a request lacks a grant, uses another session's grant, exceeds negotiation limits or requests unsupported or protected media
 - **THEN** the request fails without media allocation, output or fallback and leaves unrelated sessions unaffected
 
+### Requirement: Confined FairPlay setup and mirror keys
+The receiver SHALL use FairPlay only to answer `/fp-setup` and unwrap the session key of an authorized screen-mirroring session. It SHALL NOT expose that route or its feature bit outside opt-in mirroring mode, or write handshake or key material to diagnostics.
+
+#### Scenario: Authorized mirroring session
+- **WHEN** a sender holding a current M8 grant completes `/fp-setup` and starts a screen stream without a wrapped key
+- **THEN** the stream key is derived from that connection's pairing secret and stream ID, and is discarded when the session ends
+
+#### Scenario: Frame fails authentication
+- **WHEN** a video frame does not authenticate with its header and expected frame count
+- **THEN** the stream stops and none of that frame reaches a decoder
+
+#### Scenario: Wrapped key
+- **WHEN** the session `SETUP` carries a wrapped key
+- **THEN** it is unwrapped for that connection only if the unwrap is built in, and otherwise the request fails without allocating media
+
+#### Scenario: Missing grant, wrong order or malformed message
+- **WHEN** `/fp-setup` arrives without a grant, a wrapped key arrives before the handshake, or a message has the wrong length, version or mode
+- **THEN** the request fails without allocating media and no key material appears in logs or replies
+
+#### Scenario: Mirroring not enabled
+- **WHEN** the receiver runs the default probe or pairing-only native mode
+- **THEN** it does not advertise FairPlay authentication and refuses `/fp-setup`
+
 ### Requirement: Bounded synchronized delivery and shutdown
 Each mirror session SHALL use one monotonic A/V clock, generation-tagged samples and byte and count limits for incomplete and queued media. It SHALL keep cancellation independent of capacity and release both outputs on terminal failure.
 

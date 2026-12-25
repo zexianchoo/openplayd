@@ -4,7 +4,7 @@
 
 ## Goals / Non-Goals
 
-Carry supported clear screen content and sound through one authorized session. Preserve format ordering, synchronization and bounded shutdown. Do not implement pairing, custom cryptography, protected playback, a fallback relay, automatic device selection or an always-on LAN service.
+Carry supported clear screen content and sound through one authorized session. Preserve format ordering, synchronization and bounded shutdown. Do not implement pairing, new cryptography of our own, protected playback, a fallback relay, automatic device selection or an always-on LAN service.
 
 ## Decisions
 
@@ -15,6 +15,27 @@ Require explicit operator opt-in, a selected interface, display and audio endpoi
 Keep native transport parsing outside renderers. Use the [paired output boundary](../implement-m5-video/design.md) for clear samples only. A session owner maps both streams onto one monotonic timeline, tags work with the current generation and serializes output commands. Bound incomplete frames, queues and sink submissions by bytes and count. A format change invalidates incompatible pending work. Announce the new format and resume video at a supported sync frame. Reject late completions. A slow sink must not block cancellation.
 
 On stop, grant expiry, disconnect, timeout or sink failure, reject new work, cancel reads and pending writes, discard both queues, stop both sinks, join workers and release session resources once. A reconnect creates a fresh owner and requires its own M8 decision. Do not reuse a grant, clock anchor or queued sample from the old connection.
+
+### FairPlay setup and mirror keys
+
+The owner approved FairPlay code for M9 on 2026-12-25. It was excluded before. The reason is evidence from macOS (`AirPlay/1015.8.1`): after pairing, the Mac rejected a receiver that offered no authentication type. It accepted FairPlay (bit 14), or MFi and token methods that appear to need Apple-issued credentials.
+
+With FairPlay answered, the same Mac started mirroring to the temporary probe on 2026-12-25. Two parts are separate:
+
+1. **`/fp-setup` replies.** Two fixed-format answers: one of four constant messages, then an echo of the last 20 request bytes. The Mac required FairPlay to be advertised and used this exchange.
+2. **PlayFair key unwrap.** Needed only when a sender puts a wrapped `ekey` in its session `SETUP`, as UxPlay handles. This Mac sent none. Its video opened with a key derived from the pairing secret (HKDF-SHA512, salt `DataStream-Salt<streamConnectionID>`, ChaCha20-Poly1305 per frame, header as associated data).
+
+So implement part 1 and the pairing-derived key first. Add part 2 only if a tested sender, such as an iPhone, sends `ekey`.
+
+Limits on the exception:
+
+- Use it only to answer `/fp-setup` and, if needed, unwrap the `ekey` of a screen-mirroring session, on a connection that already holds an M8 grant.
+- Copy an existing GPL-compatible translation and keep its notices. Do not write our own. Record the source, revision, licenses and a comparison with UxPlay's C.
+- Compile and advertise it only in the opt-in native mirroring mode. The default probe and the pairing-only build do not contain it.
+- Never log the handshake, the wrapped key or the unwrapped key. Tests use synthetic values, not device captures.
+- It does not extend to protected (DRM) video, which stays out of scope.
+
+UxPlay's README calls the legal status of the underlying PlayFair library unclear. Anyone distributing a build with it takes on that uncertainty.
 
 ### 10.2 Measure the output the user sees and hears
 

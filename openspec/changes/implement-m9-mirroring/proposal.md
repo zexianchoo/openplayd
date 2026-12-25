@@ -19,4 +19,4 @@ None. This is a proposal, not a change to the current RTSP contract.
 
 ## Impact
 
-Future implementation would touch opt-in discovery, session admission, media adaptation and output selection. This change adds no listener, device action, dependency or support claim. Default loopback behavior stays unchanged. Protected playback, pairing implementation and direct YouTube playback are out of scope.
+Future implementation would touch opt-in discovery, session admission, media adaptation and output selection. This change adds no listener, device action, dependency or support claim. Default loopback behavior stays unchanged. Protected playback, pairing implementation and direct YouTube playback are out of scope. The [FairPlay setup and key unwrap](design.md#fairplay-setup-and-mirror-keys) is in scope for screen mirroring only.

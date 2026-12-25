@@ -68,7 +68,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 - Read your issue, integration prerequisites, [source map](openspec/changes/migrate-uxplay-to-rust/design.md) and [test gate](openspec/changes/migrate-uxplay-to-rust/testing.md). Use one branch/worktree per issue. Never edit a sibling worktree or publish to main from a worker.
 - If a prerequisite has not landed, work on separable fixtures and interfaces first. Do not duplicate the prerequisite. Record integration blockers in the handoff.
-- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube check may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. Do not import protected playback components, credentials or private captures.
+- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube check may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. Do not import credentials, private captures or anything that plays protected (DRM) video. The one FairPlay exception is the [mirroring setup and key unwrap](openspec/changes/implement-m9-mirroring/design.md#fairplay-setup-and-mirror-keys).
 - Check existing tests first. Add a failing regression case before fixing a bug. Keep parsing independent of sockets and rendering. Bound inputs and queues. Return errors instead of panicking on sender data.
 - Credit upstream adaptations with path, revision, notices and change date. Review new dependency licenses. Avoid unrelated lockfile changes.
 
