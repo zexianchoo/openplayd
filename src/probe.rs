@@ -3,7 +3,8 @@
 //! Answers just enough after pairing to learn what an Apple sender asks for.
 //! With `OPENPLAYD_PROBE_FAIRPLAY` it also answers `/fp-setup`, unwraps `ekey`
 //! and checks that a few seconds of video decrypt to valid H.264. Frames are
-//! counted and dropped, never decoded, shown or saved. Keys are never printed.
+//! counted and dropped unless `OPENPLAYD_PROBE_SHOW` names an ffplay binary, which
+//! then shows them in a window. Nothing is saved and keys are never printed.
 use crate::auth::fairplay::FairPlaySession;
 use crate::control::native::label;
 use crate::transport::native::write_by;
@@ -15,13 +16,16 @@ use cidermill_airplay::{
     cipher::EncryptedTransport,
     mirror::{
         HEADER_LEN, MirrorEvent, MirrorKey, MirrorStreamReader, PacketHeader, PayloadKind,
-        StreamKey, avc::split_avcc, setup::integer,
+        StreamKey,
+        avc::{AvcConfig, START_CODE, split_avcc},
+        setup::integer,
     },
     pairing::SessionKeys,
 };
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -148,8 +152,16 @@ pub struct PairedVideo {
 }
 
 pub enum Packet {
-    Frame { idr: bool, nals: usize },
-    Codec { bytes: usize, option: u16 },
+    Frame {
+        idr: bool,
+        nals: usize,
+        annex_b: Vec<u8>,
+    },
+    Codec {
+        bytes: usize,
+        option: u16,
+        annex_b: Vec<u8>,
+    },
     Other,
 }
 
@@ -211,14 +223,23 @@ impl PairedVideo {
                 self.ciphers = vec![self.ciphers.swap_remove(at)];
                 self.frames += 1;
                 let nals = split_avcc(&plain).map_err(|_| "decrypted, but not whole NAL units")?;
+                let mut annex_b = Vec::with_capacity(plain.len());
+                for nal in &nals {
+                    annex_b.extend_from_slice(&START_CODE);
+                    annex_b.extend_from_slice(nal);
+                }
                 Packet::Frame {
                     idr: header.is_idr(),
                     nals: nals.len(),
+                    annex_b,
                 }
             }
             PayloadKind::CodecConfig => Packet::Codec {
                 bytes: length,
                 option: header.option,
+                annex_b: AvcConfig::parse(msg)
+                    .map_err(|_| "codec record is not H.264")?
+                    .annex_b(),
             },
             _ => Packet::Other,
         }))
@@ -242,12 +263,65 @@ fn accept_by(listener: &TcpListener, end: Instant) -> io::Result<TcpStream> {
     Ok(socket)
 }
 
+/// A local ffplay window fed over a pipe. Closing the window ends only the picture.
+struct Window(Child);
+
+impl Window {
+    fn open() -> Option<Self> {
+        let player = std::env::var_os("OPENPLAYD_PROBE_SHOW")?;
+        let args = "-hide_banner -loglevel error -fflags nobuffer -flags low_delay -framedrop \
+                    -probesize 32768 -x 960 -y 540 -window_title openplayd -f h264 -i -";
+        let child = Command::new(player)
+            .args(args.split_whitespace())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn();
+        note(if child.is_ok() {
+            "window: opened"
+        } else {
+            "window: could NOT start the player"
+        });
+        child.ok().map(Self)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> bool {
+        self.0
+            .stdin
+            .as_mut()
+            .is_some_and(|pipe| pipe.write_all(bytes).is_ok())
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn show(window: &mut Option<Window>, bytes: &[u8]) {
+    if window.as_mut().is_some_and(|w| !w.write(bytes)) {
+        note("window: closed");
+        *window = None;
+    }
+}
+
+/// How long one connection may last. A window needs longer than a check.
+fn seconds() -> u64 {
+    std::env::var("OPENPLAYD_PROBE_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if fairplay() { 25 } else { 60 })
+        .min(3600)
+}
+
 /// Like [`watch`], for a stream keyed from the pairing.
 fn watch_paired(listener: &TcpListener, mut video: PairedVideo, end: Instant) {
     let (mut frames, mut idrs, mut units, mut codecs, mut others) =
         (0u64, 0u64, 0usize, 0u64, 0u64);
     let mut run = || -> io::Result<&'static str> {
         let mut socket = accept_by(listener, end)?;
+        let mut window = Window::open();
         let mut chunk = vec![0; LIMIT];
         while Instant::now() < end {
             let count = socket.read(&mut chunk)?;
@@ -258,7 +332,8 @@ fn watch_paired(listener: &TcpListener, mut video: PairedVideo, end: Instant) {
             loop {
                 match video.next_packet() {
                     Ok(None) => break,
-                    Ok(Some(Packet::Frame { idr, nals })) => {
+                    Ok(Some(Packet::Frame { idr, nals, annex_b })) => {
+                        show(&mut window, &annex_b);
                         if frames == 0 {
                             note("video: FIRST FRAME authenticated and split into NAL units");
                         }
@@ -266,7 +341,12 @@ fn watch_paired(listener: &TcpListener, mut video: PairedVideo, end: Instant) {
                         idrs += u64::from(idr);
                         units += nals;
                     }
-                    Ok(Some(Packet::Codec { bytes, option })) => {
+                    Ok(Some(Packet::Codec {
+                        bytes,
+                        option,
+                        annex_b,
+                    })) => {
+                        show(&mut window, &annex_b);
                         codecs += 1;
                         note(&format!(
                             "video: codec record, {bytes} bytes, option {option:#06x}"
@@ -363,7 +443,7 @@ pub fn observe(
     info: &[u8],
 ) -> io::Result<()> {
     note("PAIRED: the sender verified and switched to encryption");
-    let end = Instant::now() + Duration::from_secs(if fairplay() { 25 } else { 60 });
+    let end = Instant::now() + Duration::from_secs(seconds());
     let local: IpAddr = socket.local_addr()?.ip();
     // Held open so the ports in the session reply stay reachable.
     let events = TcpListener::bind((local, 0))?;
@@ -453,7 +533,7 @@ pub fn observe(
                         if let (110, Some(id), Some(paired)) = (kind, id, paired) {
                             let video = TcpListener::bind((local, 0))?;
                             entry.insert("dataPort".into(), video.local_addr()?.port().into());
-                            let stop = end.min(Instant::now() + Duration::from_secs(15));
+                            let stop = end - Duration::from_secs(5);
                             if let Some(base) = &base {
                                 let key = base.stream(id);
                                 thread::spawn(move || watch(&video, &key, stop));
@@ -578,7 +658,7 @@ mod tests {
         let mut seen = Vec::new();
         for byte in wire {
             video.push(&[byte]);
-            if let Some(Packet::Frame { idr, nals }) = video.next_packet().unwrap() {
+            if let Some(Packet::Frame { idr, nals, .. }) = video.next_packet().unwrap() {
                 seen.push((idr, nals));
             }
         }
@@ -598,5 +678,26 @@ mod tests {
             video.push(&wire);
             assert!(video.next_packet().is_err());
         }
+    }
+
+    // Manual: rebuild H.264 from packets another sender sealed, for a decoder.
+    #[test]
+    #[ignore = "needs OPENPLAYD_VIDEO_IN and OPENPLAYD_VIDEO_OUT"]
+    fn rebuilds_a_decodable_stream() {
+        let wire = std::fs::read(std::env::var("OPENPLAYD_VIDEO_IN").unwrap()).unwrap();
+        let mut video = video(1_234_567_890);
+        let mut out = Vec::new();
+        for part in wire.chunks(1448) {
+            video.push(part);
+            while let Some(packet) = video.next_packet().unwrap() {
+                match packet {
+                    Packet::Frame { annex_b, .. } | Packet::Codec { annex_b, .. } => {
+                        out.extend(annex_b);
+                    }
+                    Packet::Other => {}
+                }
+            }
+        }
+        std::fs::write(std::env::var("OPENPLAYD_VIDEO_OUT").unwrap(), out).unwrap();
     }
 }
