@@ -144,7 +144,13 @@ impl Receiver {
                 return Ok(None);
             };
             if request.route == Route::Options {
-                control.reply(&Response::empty(Status::Ok))?;
+                // TEMPORARY M9 experiment: a Mac's log shows that 470 here is
+                // what makes it ask for a PIN. An iPhone closed after a 200.
+                control.reply(&Response::empty(if self.probe {
+                    Status::AuthorizationRequired
+                } else {
+                    Status::Ok
+                }))?;
                 continue;
             }
             if request.route == Route::Info {
