@@ -4,7 +4,7 @@ use cidermill_airplay::{
     OsRng, Tlv8,
     cipher::EncryptedTransport,
     pairing::{HapCredentials, PairSetup, PairSetupStep, PairVerify},
-    pairing::{SetupMode, SetupSecrets, Step},
+    pairing::{SessionKeys, SetupMode, SetupSecrets, Step},
     tlv8::tag,
 };
 use openplayd::{discovery::native::FEATURES, native::Receiver};
@@ -89,8 +89,17 @@ impl Peer {
     }
 
     fn sealed(&mut self, channel: &mut EncryptedTransport, line: &str) -> (u16, Vec<u8>) {
+        self.sealed_body(channel, line, &[])
+    }
+
+    fn sealed_body(
+        &mut self,
+        channel: &mut EncryptedTransport,
+        line: &str,
+        body: &[u8],
+    ) -> (u16, Vec<u8>) {
         self.seq += 1;
-        let request = channel.seal(&encode(line, self.seq, &[])).unwrap();
+        let request = channel.seal(&encode(line, self.seq, body)).unwrap();
         self.socket.write_all(&request).unwrap();
         let (mut plain, mut chunk) = (Vec::new(), [0; 1024]);
         loop {
@@ -128,6 +137,10 @@ impl Peer {
     }
 
     fn verify(&mut self, credentials: &HapCredentials) -> EncryptedTransport {
+        EncryptedTransport::new(&self.verify_keys(credentials))
+    }
+
+    fn verify_keys(&mut self, credentials: &HapCredentials) -> SessionKeys {
         let mut sender = PairVerify::with_credentials(credentials, &mut OsRng).unwrap();
         let m2 = self.exchange("POST /pair-verify", &sender.start().unwrap().encode());
         let Step::Send(m3) = sender.handle(&m2).unwrap() else {
@@ -137,7 +150,7 @@ impl Peer {
         let Step::Done(keys) = sender.handle(&m4).unwrap() else {
             panic!("pair-verify must finish");
         };
-        EncryptedTransport::new(&keys)
+        keys
     }
 
     fn finish(self) -> io::Result<()> {
@@ -282,4 +295,247 @@ fn grant_expiry_closes_a_connection_with_requests_queued() {
     }
     assert!(peer.server.is_finished(), "still open after expiry");
     assert!(peer.finish().is_err());
+}
+
+#[cfg(feature = "mirroring")]
+mod mirroring {
+    use super::*;
+    use chacha20poly1305::{
+        ChaCha20Poly1305, Nonce,
+        aead::{Aead, KeyInit, Payload},
+    };
+    use plist::{Dictionary, Value};
+    use std::net::UdpSocket;
+
+    const URL: &str = "rtsp://127.0.0.1/7";
+    const STREAM_ID: u64 = 1_234_567_890;
+
+    /// Reports each write, and its own drop as an empty one.
+    struct Sink(mpsc::Sender<Vec<u8>>);
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.send(bytes.to_vec()).unwrap();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Drop for Sink {
+        fn drop(&mut self) {
+            let _ = self.0.send(Vec::new());
+        }
+    }
+
+    struct Mirror {
+        peer: Peer,
+        channel: EncryptedTransport,
+        keys: SessionKeys,
+        clock: UdpSocket,
+        output: mpsc::Receiver<Vec<u8>>,
+    }
+
+    fn paired(grant: Duration) -> Mirror {
+        let (show, pins) = mpsc::channel();
+        let (sink, output) = mpsc::channel();
+        let receiver = Receiver::with_limits(WAIT * 4, grant, move |pin| {
+            show.send(pin.to_owned()).unwrap();
+        })
+        .with_mirroring(Box::new(move || Ok(Box::new(Sink(sink.clone())))));
+        let mut peer = connect(&Arc::new(receiver));
+        let credentials = peer.pair(&pins);
+        let keys = peer.verify_keys(&credentials);
+        let clock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        clock.set_read_timeout(Some(WAIT)).unwrap();
+        Mirror {
+            channel: EncryptedTransport::new(&keys),
+            peer,
+            keys,
+            clock,
+            output,
+        }
+    }
+
+    fn body(entries: &[(&str, Value)]) -> Vec<u8> {
+        let dict: Dictionary = entries
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect();
+        let mut out = Vec::new();
+        Value::Dictionary(dict).to_writer_binary(&mut out).unwrap();
+        out
+    }
+
+    fn stream(kind: u64) -> Vec<u8> {
+        let entry: Dictionary = [
+            ("type".to_owned(), Value::from(kind)),
+            ("streamConnectionID".to_owned(), Value::from(STREAM_ID)),
+        ]
+        .into_iter()
+        .collect();
+        body(&[("streams", Value::Array(vec![entry.into()]))])
+    }
+
+    impl Mirror {
+        fn send(&mut self, line: &str, body: &[u8]) -> (u16, Vec<u8>) {
+            self.peer.sealed_body(&mut self.channel, line, body)
+        }
+
+        fn fairplay(&mut self) {
+            for len in [16, 164] {
+                let mut message = vec![0; len];
+                message[4] = 3;
+                assert_eq!(self.send("POST /fp-setup", &message).0, 200);
+            }
+        }
+
+        fn session(&self) -> Vec<(&'static str, Value)> {
+            let port = self.clock.local_addr().unwrap().port();
+            vec![
+                ("isScreenMirroringSession", true.into()),
+                ("timingProtocol", "NTP".into()),
+                ("timingPort", port.into()),
+            ]
+        }
+
+        fn setup(&mut self, body: &[u8]) -> (u16, Vec<u8>) {
+            self.send(&format!("SETUP {URL}"), body)
+        }
+
+        /// The order of requests observed from a Mac, up to the video socket.
+        fn start(&mut self) -> TcpStream {
+            self.fairplay();
+            let session = body(&self.session());
+            assert_eq!(self.setup(&session).0, 200);
+            assert_eq!(self.send("GET /info", &[]).0, 200);
+            let volume = self.send(&format!("GET_PARAMETER {URL}"), b"volume\r\n");
+            assert_eq!(volume, (200, b"volume: 0.0\r\n".to_vec()));
+            assert_eq!(self.send(&format!("RECORD {URL}"), &[]).0, 200);
+            let (status, reply) = self.setup(&stream(110));
+            assert_eq!(status, 200);
+            let reply: Dictionary = plist::from_bytes(&reply).unwrap();
+            let entry = reply["streams"].as_array().unwrap()[0]
+                .as_dictionary()
+                .unwrap();
+            let port = entry["dataPort"].as_unsigned_integer().unwrap();
+            TcpStream::connect(("127.0.0.1", u16::try_from(port).unwrap())).unwrap()
+        }
+
+        fn frame(&self, count: u64, nal: &[u8]) -> Vec<u8> {
+            let info = b"DataStream-Output-Encryption-Key";
+            let salt = format!("DataStream-Salt{STREAM_ID}");
+            let secret = &self.keys.shared_secret;
+            let key = SessionKeys::derive(secret, salt.as_bytes(), info, info).unwrap();
+            let plain = [&u32::try_from(nal.len()).unwrap().to_be_bytes(), nal].concat();
+            let mut header = [0; 128];
+            header[..4].copy_from_slice(&(plain.len() as u32 + 16).to_le_bytes());
+            let mut nonce = [0; 12];
+            nonce[4..].copy_from_slice(&count.to_le_bytes());
+            let payload = Payload {
+                msg: &plain,
+                aad: &header,
+            };
+            let sealed = ChaCha20Poly1305::new(&key.write_key.into())
+                .encrypt(&Nonce::from(nonce), payload)
+                .unwrap();
+            [&header[..], &sealed].concat()
+        }
+
+        fn refused(mut self, line: &str, body: &[u8], expected: u16) {
+            assert_eq!(self.send(line, body).0, expected, "{line}");
+            assert!(self.peer.finish().is_err());
+            assert!(self.output.try_recv().is_err(), "an output was opened");
+        }
+    }
+
+    #[test]
+    fn carries_frames_to_the_output_until_teardown() {
+        let mut mirror = paired(WAIT * 4);
+        let mut video = mirror.start();
+        assert_eq!(mirror.clock.recv_from(&mut [0; 64]).unwrap().0, 32);
+        for (count, nal) in [[0x65, 1], [0x41, 2]].iter().enumerate() {
+            let frame = mirror.frame(count as u64, nal);
+            video.write_all(&frame).unwrap();
+            let shown = mirror.output.recv_timeout(WAIT).unwrap();
+            assert_eq!(shown, [&[0, 0, 0, 1], &nal[..]].concat());
+        }
+        assert_eq!(mirror.send("POST /feedback", &[]).0, 200);
+        assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
+        // The worker is joined before the reply, so the output is gone already.
+        assert_eq!(mirror.output.try_recv(), Ok(Vec::new()));
+        assert_eq!(mirror.send("GET /info", &[]).0, 200);
+        mirror.peer.finish().unwrap();
+    }
+
+    #[test]
+    fn a_forged_frame_ends_the_session_without_reaching_the_output() {
+        let mut mirror = paired(WAIT * 4);
+        let mut video = mirror.start();
+        let mut frame = mirror.frame(0, &[0x65, 1]);
+        *frame.last_mut().unwrap() ^= 1;
+        video.write_all(&frame).unwrap();
+        assert_eq!(mirror.output.recv_timeout(WAIT), Ok(Vec::new()));
+        assert!(!matches!(mirror.peer.socket.read(&mut [0]), Ok(1..)));
+        let _ = mirror.peer.finish();
+    }
+
+    #[test]
+    fn grant_expiry_and_disconnect_release_the_output() {
+        let mirror = {
+            let mut mirror = paired(Duration::from_secs(1));
+            let _video = mirror.start();
+            assert_eq!(mirror.output.recv_timeout(WAIT), Ok(Vec::new()));
+            mirror
+        };
+        assert!(mirror.peer.finish().is_err());
+
+        let mut mirror = paired(WAIT * 4);
+        let _video = mirror.start();
+        mirror.peer.finish().unwrap();
+        assert_eq!(mirror.output.try_recv(), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn refuses_steps_out_of_order_and_unsupported_sessions() {
+        let setup = format!("SETUP {URL}");
+        let mirror = paired(WAIT * 4);
+        let session = body(&mirror.session());
+        mirror.refused(&setup, &session, 400);
+        paired(WAIT * 4).refused(&format!("RECORD {URL}"), &[], 400);
+        paired(WAIT * 4).refused("POST /fp-setup", &[3; 164], 400);
+
+        let mut mirror = paired(WAIT * 4);
+        mirror.fairplay();
+        mirror.refused(&setup, &stream(110), 400);
+
+        for (key, value) in [
+            ("ekey", Value::Data(vec![0; 72])),
+            ("timingProtocol", "PTP".into()),
+            ("isScreenMirroringSession", false.into()),
+        ] {
+            let mut mirror = paired(WAIT * 4);
+            mirror.fairplay();
+            let mut entries = mirror.session();
+            entries.push((key, value));
+            mirror.refused(&setup, &body(&entries), 501);
+        }
+
+        // Audio is not built, so it is refused instead of silently dropped.
+        let mut mirror = paired(WAIT * 4);
+        mirror.fairplay();
+        let session = body(&mirror.session());
+        assert_eq!(mirror.setup(&session).0, 200);
+        mirror.refused(&setup, &stream(96), 501);
+    }
+
+    #[test]
+    fn a_receiver_without_mirroring_refuses_fairplay() {
+        let (receiver, pins) = receiver();
+        let mut peer = connect(&receiver);
+        let credentials = peer.pair(&pins);
+        let mut channel = peer.verify(&credentials);
+        let refused = peer.sealed_body(&mut channel, "POST /fp-setup", &[3; 16]);
+        assert_eq!(refused.0, 501);
+        assert!(peer.finish().is_err());
+    }
 }

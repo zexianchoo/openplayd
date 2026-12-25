@@ -15,7 +15,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
-| `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info` only, no media |
+| `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info`, and hands media requests to `src/mirror/` only when built and enabled |
+| `src/mirror/` | Video-only mirror negotiation, plist bounds, timing requests and worker teardown behind `mirroring`. Not advertised and without a command-line option |
 | `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing` |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
