@@ -7,6 +7,8 @@ pub const HEADER_LIMIT: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
+    /// TEMPORARY M9 experiment: a Mac sends `OPTIONS *` first.
+    Options,
     Info,
     PinStart,
     PairSetup,
@@ -67,7 +69,8 @@ pub struct Response {
 }
 
 impl Route {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
+        Self::Options,
         Self::Info,
         Self::PinStart,
         Self::PairSetup,
@@ -77,7 +80,7 @@ impl Route {
     fn body_len(self) -> RangeInclusive<usize> {
         match self {
             Self::Info => 0..=1024,
-            Self::PinStart => 0..=0,
+            Self::Options | Self::PinStart => 0..=0,
             Self::PairSetup | Self::PairVerify => 1..=4096,
         }
     }
@@ -85,7 +88,7 @@ impl Route {
     fn accepts(self, media: MediaType) -> bool {
         match self {
             Self::Info => media == MediaType::BinaryPlist,
-            Self::PinStart => false,
+            Self::Options | Self::PinStart => false,
             // Recorded senders label a TLV8 setup body as a binary plist.
             Self::PairSetup => true,
             Self::PairVerify => media == MediaType::OctetStream,
@@ -94,6 +97,7 @@ impl Route {
 
     pub fn method(self) -> &'static str {
         match self {
+            Self::Options => "OPTIONS",
             Self::Info => "GET",
             Self::PinStart | Self::PairSetup | Self::PairVerify => "POST",
         }
@@ -101,6 +105,7 @@ impl Route {
 
     pub fn path(self) -> &'static str {
         match self {
+            Self::Options => "*",
             Self::Info => "/info",
             Self::PinStart => "/pair-pin-start",
             Self::PairSetup => "/pair-setup",
@@ -556,7 +561,6 @@ mod tests {
             "GET /info/",
             "get /info",
             "SETUP rtsp://127.0.0.1/1",
-            "OPTIONS *",
         ] {
             let bytes = wire(line, OCTETS, b"x");
             assert_eq!(status(&bytes), Status::AuthorizationRequired, "{line}");

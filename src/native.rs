@@ -142,6 +142,10 @@ impl Receiver {
             let Some(request) = received? else {
                 return Ok(None);
             };
+            if request.route == Route::Options {
+                control.reply(&Response::empty(Status::Ok))?;
+                continue;
+            }
             if request.route == Route::Info {
                 control.reply(&self.info()?)?;
                 continue;
