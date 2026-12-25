@@ -98,6 +98,7 @@ impl Player {
             child,
             queue: None,
             queued: Arc::default(),
+            closed: Arc::default(),
             media: self.media,
             worker: None,
             _claim: claim.clone(),
@@ -105,11 +106,12 @@ impl Player {
         let mut pipe = pipe.ok_or(io::ErrorKind::BrokenPipe)?;
         let (queue, chunks) = mpsc::channel::<Vec<u8>>();
         let queued = window.queued.clone();
+        let closed = window.closed.clone();
         window.worker = Some(thread::Builder::new().spawn(move || {
             let _claim = claim;
             // Ending drops the receiver, which fails the next write.
             for chunk in chunks {
-                if pipe.write_all(&chunk).is_err() {
+                if closed.load(Ordering::SeqCst) || pipe.write_all(&chunk).is_err() {
                     return;
                 }
                 queued.fetch_sub(chunk.len(), Ordering::SeqCst);
@@ -148,6 +150,7 @@ pub struct Window {
     child: Child,
     queue: Option<Sender<Vec<u8>>>,
     queued: Arc<AtomicUsize>,
+    closed: Arc<AtomicBool>,
     media: Media,
     worker: Option<JoinHandle<()>>,
     /// Shared with the worker. Another window cannot open until both are done.
@@ -185,6 +188,7 @@ impl Write for Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
         self.queue = None;
         // Killing the player also fails a pipe write the worker is stuck in.
         let _ = self.child.kill();
@@ -319,6 +323,32 @@ mod tests {
             assert!(Instant::now() < end, "the player was never released");
             thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Found by QA: a wrapped player was sent the whole queue after closing.
+    #[test]
+    fn closing_discards_the_queue_even_behind_a_wrapper() {
+        let name = format!("openplayd-queue-{}.h264", std::process::id());
+        let copy = std::env::temp_dir().join(name);
+        // The player starts reading only after the window has closed.
+        let body = format!("(sleep 3; exec cat > '{}') <&0\nexit 0", copy.display());
+        let script = Script::new("queue", &body);
+        let player = Player::find(&script.0).unwrap();
+        let mut window = player.open().unwrap();
+        for _ in 0..16 {
+            window.write_all(&vec![0; 1024 * 1024]).unwrap();
+        }
+        thread::sleep(Duration::from_millis(500));
+        drop(window);
+        let end = Instant::now() + Duration::from_secs(20);
+        while player.open().is_err() {
+            assert!(Instant::now() < end, "the player was never released");
+            thread::sleep(Duration::from_millis(50));
+        }
+        thread::sleep(Duration::from_millis(500));
+        let received = fs::metadata(&copy).unwrap().len();
+        let _ = fs::remove_file(&copy);
+        assert!(received <= 1024 * 1024, "got {received} bytes");
     }
 
     #[test]
