@@ -162,6 +162,8 @@ impl Response {
             head.push_str(&format!("Content-Type: {}\r\n", media.as_str()));
             body = bytes;
         }
+        #[cfg(all(feature = "discovery", feature = "pairing"))]
+        head.push_str(&crate::probe::reply_headers());
         head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
         let mut wire = head.into_bytes();
         wire.extend_from_slice(body);

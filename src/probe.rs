@@ -40,6 +40,20 @@ pub fn note_header(name: &str, value: &str) {
     }
 }
 
+/// Extra plaintext reply headers from `OPENPLAYD_PROBE_REPLY`, separated by `|`,
+/// to learn which one tells a sender the PIN length. Empty outside probe mode.
+pub fn reply_headers() -> String {
+    if !HEADERS.load(std::sync::atomic::Ordering::Relaxed) {
+        return String::new();
+    }
+    let extra = std::env::var("OPENPLAYD_PROBE_REPLY").unwrap_or_default();
+    extra
+        .split('|')
+        .filter(|h| h.contains(": ") && !h.contains(['\r', '\n']))
+        .map(|h| format!("{h}\r\n"))
+        .collect()
+}
+
 /// The probe's feature word, plus one bit named in `OPENPLAYD_PROBE_BIT`.
 /// Only non-FairPlay authentication bits are allowed. Nothing implements them:
 /// the point is to see what a sender asks for after it pairs.
