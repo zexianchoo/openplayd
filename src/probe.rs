@@ -18,6 +18,24 @@ const LIMIT: usize = 64 * 1024;
 pub const OPTIONS_HEADERS: &str = "Public: OPTIONS, GET, POST, SETUP, RECORD, PAUSE, FLUSH, \
     TEARDOWN, GET_PARAMETER, SET_PARAMETER\r\nServer: AirTunes/220.68\r\n";
 
+/// Set by probe mode, so the parser may name the headers a sender uses.
+pub static HEADERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Header names only. `User-Agent` also keeps its value: it is a software version.
+pub fn note_header(name: &str, value: &str) {
+    if HEADERS.load(std::sync::atomic::Ordering::Relaxed) {
+        let name: String = name.chars().take(48).collect();
+        if name.eq_ignore_ascii_case("User-Agent") {
+            note(&format!(
+                "header {name}: {}",
+                value.chars().take(48).collect::<String>()
+            ));
+        } else {
+            note(&format!("header {name}"));
+        }
+    }
+}
+
 pub fn note(text: &str) {
     eprintln!("probe: {text}");
 }

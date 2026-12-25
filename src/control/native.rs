@@ -265,6 +265,8 @@ impl<'a> Fields<'a> {
                 return None;
             }
             let value = value.trim_matches([' ', '\t']);
+            #[cfg(all(feature = "discovery", feature = "pairing"))]
+            crate::probe::note_header(name, value);
             let slot = if name.eq_ignore_ascii_case("CSeq") {
                 &mut cseq
             } else if name.eq_ignore_ascii_case("Content-Length") {

@@ -74,6 +74,7 @@ impl Receiver {
         let mut receiver = Self::new(show_pin);
         receiver.pairing = Pairing::new(receiver.grant_lifetime).describe(PROBE_FEATURES, MODEL);
         receiver.probe = true;
+        probe::HEADERS.store(true, std::sync::atomic::Ordering::Relaxed);
         receiver
     }
 
