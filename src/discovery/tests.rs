@@ -13,6 +13,18 @@ fn loopback() -> SocketAddr {
     ([127, 0, 0, 1], 0).into()
 }
 
+/// Another test can briefly be given the freed port, so this tries for a while.
+fn assert_released(endpoint: SocketAddr) {
+    let free = (0..100).any(|_| {
+        let bound = TcpListener::bind(endpoint).is_ok();
+        if !bound {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        bound
+    });
+    assert!(free, "the listener stayed open");
+}
+
 #[test]
 fn default_defers_to_local_listener_and_lan_requires_both_options() {
     let lan = "192.0.2.8:0".parse().unwrap();
@@ -145,7 +157,7 @@ fn registration_denial_closes_bound_port() {
     let result = Bound::start(loopback(), &[], |_| Ok(7), &fake);
     assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
     assert_eq!(fake.registrations.borrow().len(), 1);
-    TcpListener::bind(fake.registrations.borrow()[0].endpoint).unwrap();
+    assert_released(fake.registrations.borrow()[0].endpoint);
     assert_eq!(fake.withdrawals.get(), 0);
 }
 
@@ -209,7 +221,7 @@ fn interface_change_or_enumeration_failure_stops_without_republishing() {
         assert!(bound.listener().is_err());
         assert_eq!(fake.registrations.borrow().len(), 1);
         assert_eq!(fake.withdrawals.get(), 1);
-        TcpListener::bind(fake.registrations.borrow()[0].endpoint).unwrap();
+        assert_released(fake.registrations.borrow()[0].endpoint);
     }
 }
 
@@ -227,7 +239,7 @@ fn drop_and_fallible_shutdown_both_release_the_listener() {
         }
         drop(bound);
         assert_eq!(fake.withdrawals.get(), 1);
-        TcpListener::bind(fake.registrations.borrow()[0].endpoint).unwrap();
+        assert_released(fake.registrations.borrow()[0].endpoint);
     }
 }
 
@@ -316,7 +328,7 @@ fn provider_loss_withdraws_once_and_closes_the_listener() {
         drop(bound);
         assert_eq!(fake.withdrawals.get(), 1);
         assert_eq!(fake.registrations.borrow().len(), 1);
-        TcpListener::bind(fake.registrations.borrow()[0].endpoint).unwrap();
+        assert_released(fake.registrations.borrow()[0].endpoint);
     }
 }
 
