@@ -44,7 +44,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
 | `openspec/changes/implement-m8-pairing/` | Native provider review, wire contract, integration and outstanding physical pairing evidence |
-| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout, generation reset and pairing-keyed mirror frame decryption behind `mirroring` |
+| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout, generation reset, and mirror video and audio packet decryption behind `mirroring` |
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
