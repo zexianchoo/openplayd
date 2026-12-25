@@ -4,6 +4,8 @@ pub mod av;
 mod clock;
 mod jitter;
 mod rtp;
+#[cfg(feature = "mirroring")]
+pub mod sealed;
 
 pub use audio::{Audio, AudioFrame, AudioSink, Config, InvalidConfig, NullSink, Stats};
 pub use clock::{Clock, VirtualClock};
