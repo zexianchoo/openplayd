@@ -280,12 +280,66 @@ impl<'a> Fields<'a> {
 
 /// Incremental parser. Push at most one socket read between `next_request`
 /// calls: complete requests are drained before more bytes are needed.
+/// A fixed label for a request line, so no sender bytes reach the output.
+pub(crate) fn label(head: &[u8]) -> String {
+    let line = head.split(|b| *b == b'\r').next().unwrap_or_default();
+    let mut words = line.split(|b| *b == b' ');
+    let method = words.next().unwrap_or_default();
+    let target = words.next().unwrap_or_default();
+    let version = words.next().unwrap_or_default();
+    let known = |list: &[&'static str], v: &[u8]| {
+        list.iter()
+            .copied()
+            .find(|k| k.as_bytes() == v)
+            .unwrap_or("other")
+    };
+    let method = known(
+        &[
+            "GET",
+            "POST",
+            "SETUP",
+            "RECORD",
+            "TEARDOWN",
+            "OPTIONS",
+            "GET_PARAMETER",
+            "SET_PARAMETER",
+            "ANNOUNCE",
+            "FLUSH",
+        ],
+        method,
+    );
+    let target = if target.starts_with(b"rtsp://") {
+        "rtsp-url"
+    } else {
+        known(
+            &[
+                "*",
+                "/info",
+                "/pair-pin-start",
+                "/pair-setup",
+                "/pair-verify",
+                "/pair-add",
+                "/fp-setup",
+                "/fp-setup2",
+                "/auth-setup",
+                "/feedback",
+                "/command",
+                "/audioMode",
+            ],
+            target,
+        )
+    };
+    let version = known(&["RTSP/1.0", "HTTP/1.1"], version);
+    format!("{method} {target} {version}")
+}
+
 #[derive(Default)]
 pub struct Decoder {
     buffer: Vec<u8>,
     /// Accepted header whose body is still arriving.
     head: Option<Head>,
     rejected: Option<Reject>,
+    refused: Option<String>,
 }
 
 impl Decoder {
@@ -293,6 +347,11 @@ impl Decoder {
         if self.rejected.is_none() {
             self.buffer.extend_from_slice(bytes);
         }
+    }
+
+    /// TEMPORARY M9 experiment: fixed label of the refused request.
+    pub fn refused(&self) -> Option<&str> {
+        self.refused.as_deref()
     }
 
     /// Whether no byte of another request has arrived.
@@ -306,7 +365,9 @@ impl Decoder {
         if let Some(reject) = &self.rejected {
             return Err(reject.clone());
         }
+        let label = label(&self.buffer);
         self.advance().inspect_err(|reject| {
+            self.refused = Some(label);
             self.buffer = Vec::new();
             self.rejected = Some(reject.clone());
         })

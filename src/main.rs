@@ -41,7 +41,7 @@ fn main() -> ExitCode {
     if mode == Some("--receive") {
         return ingress::run(args.skip(1));
     }
-    let result = if mode == Some("--native") {
+    let result = if mode == Some("--native") || mode == Some("--probe-mirroring") {
         native_address(args.skip(1))
             .map_err(|()| Event::NativeUsage)
             .and_then(|addr| run_native(addr, diagnostics::stderr))
@@ -85,9 +85,17 @@ fn run_native(addr: SocketAddr, log: fn(Event)) -> Result<(), Event> {
         return Err(Event::NativeUnavailable);
     }
     let stopped = stop_signal()?;
-    let receiver = std::sync::Arc::new(Receiver::new(|pin| {
+    let show = |pin: &str| {
         let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
-    }));
+    };
+    // TEMPORARY M9 experiment.
+    let receiver = std::sync::Arc::new(
+        if std::env::args().nth(1).as_deref() == Some("--probe-mirroring") {
+            Receiver::mirroring_probe(show)
+        } else {
+            Receiver::new(show)
+        },
+    );
     let identity = receiver.identity().map_err(|_| Event::NativeUnavailable)?;
     let listener =
         AdvertisedListener::bind_native(addr, Some(identity)).map_err(advertise_error)?;

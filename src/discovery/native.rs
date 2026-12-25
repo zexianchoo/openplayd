@@ -19,6 +19,9 @@ use std::io;
 pub const FEATURES: u64 = 1 << 46 | 1 << 48;
 /// Bit 3 (PIN protected) and bit 9 (pairing required). The provider must
 /// therefore refuse transient pairing.
+/// TEMPORARY M9 experiment: adds unified advertiser info and screen. Bit 14
+/// (`/fp-setup`) stays clear.
+pub const PROBE_FEATURES: u64 = FEATURES | 1 << 30 | 1 << 7;
 pub const STATUS_FLAGS: u32 = 1 << 3 | 1 << 9;
 pub const MODEL: &str = "openplayd";
 pub const PROTOCOL_VERSION: &str = "1.1";
@@ -28,6 +31,7 @@ pub const SOURCE_VERSION: &str = "366.0";
 /// Public identity supplied by the pairing provider, so holding one means a
 /// provider exists. Not `Debug`: these values identify the receiver.
 pub struct NativeIdentity {
+    features: u64,
     device_id: String,
     pairing_id: String,
     public_key: [u8; 32],
@@ -51,11 +55,18 @@ impl NativeIdentity {
             device_id: device_id.to_owned(),
             pairing_id: pairing_id.to_owned(),
             public_key,
+            features: FEATURES,
         })
     }
 
+    /// TEMPORARY M9 experiment.
+    pub fn with_features(mut self, features: u64) -> Self {
+        self.features = features;
+        self
+    }
+
     pub(crate) fn txt(&self) -> Vec<(&'static str, String)> {
-        let (low, high) = (FEATURES & 0xffff_ffff, FEATURES >> 32);
+        let (low, high) = (self.features & 0xffff_ffff, self.features >> 32);
         let key = self.public_key.iter().map(|b| format!("{b:02x}")).collect();
         let txt: &Txt = &[
             ("deviceid", self.device_id.clone()),

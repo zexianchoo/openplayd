@@ -58,6 +58,11 @@ impl NativeControl {
         }
     }
 
+    /// TEMPORARY M9 experiment: fixed label of a refused request.
+    pub fn refused(&self) -> Option<&str> {
+        self.decoder.refused()
+    }
+
     /// Wait for one request. `None` is a clean EOF between requests. A refused
     /// request has already been answered when this returns `InvalidData`. Drop
     /// the connection on any error except `InvalidInput`, which means the

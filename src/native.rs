@@ -3,7 +3,8 @@
 use crate::{
     auth::native::{NativeProvider, Pairing, Requests},
     control::native::{Decoder, MediaType, Reject, Request, Response, Route, Status},
-    discovery::native::{FEATURES, MODEL, NativeIdentity},
+    discovery::native::{FEATURES, MODEL, NativeIdentity, PROBE_FEATURES},
+    probe,
     session::{Command, ConnectionId, Phase, Registry, SessionId, Shutdown, State},
     transport::native::{MAX_IDLE, NativeControl, REQUEST_LIMIT, write_by},
 };
@@ -26,6 +27,7 @@ pub struct Receiver {
     auth_timeout: Duration,
     grant_lifetime: Duration,
     show_pin: Box<dyn Fn(&str) + Send + Sync>,
+    probe: bool,
 }
 
 type Sessions = Registry<NativeProvider, Close>;
@@ -63,16 +65,26 @@ impl Receiver {
             auth_timeout,
             grant_lifetime,
             show_pin: Box::new(show_pin),
+            probe: false,
         }
+    }
+
+    /// TEMPORARY M9 experiment: advertise screen mirroring and record requests.
+    pub fn mirroring_probe(show_pin: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        let mut receiver = Self::new(show_pin);
+        receiver.pairing = Pairing::new(receiver.grant_lifetime).describe(PROBE_FEATURES, MODEL);
+        receiver.probe = true;
+        receiver
     }
 
     /// The public identity to advertise.
     pub fn identity(&self) -> io::Result<NativeIdentity> {
-        NativeIdentity::new(
+        let identity = NativeIdentity::new(
             self.pairing.device_id(),
             self.pairing.identifier(),
             self.pairing.public_key(),
-        )
+        )?;
+        Ok(identity.with_features(if self.probe { PROBE_FEATURES } else { FEATURES }))
     }
 
     fn now(&self) -> Duration {
@@ -95,7 +107,14 @@ impl Receiver {
 
         let deadline = started + self.auth_timeout;
         let control = NativeControl::new(socket, self.origin + deadline);
+        if self.probe {
+            probe::note("new connection");
+        }
         match self.authorize(control, requests, &mut sessions, &id)? {
+            Some((socket, channel)) if self.probe => {
+                let info = self.info_body()?;
+                probe::observe(socket, channel, &info)
+            }
             Some((socket, channel)) => self.authorized(socket, channel, &mut sessions, &id),
             None => Ok(()),
         }
@@ -109,7 +128,18 @@ impl Receiver {
         id: &SessionId,
     ) -> io::Result<Option<(TcpStream, EncryptedTransport)>> {
         loop {
-            let Some(request) = control.receive(MAX_IDLE)? else {
+            let received = control.receive(MAX_IDLE);
+            if self.probe {
+                match &received {
+                    Ok(Some(r)) => probe::note(&format!("plaintext request: {}", r.route.path())),
+                    Ok(None) => probe::note("sender closed before pairing finished"),
+                    Err(_) => probe::note(&format!(
+                        "refused: {}",
+                        control.refused().unwrap_or("timeout or bad framing")
+                    )),
+                }
+            }
+            let Some(request) = received? else {
                 return Ok(None);
             };
             if request.route == Route::Info {
@@ -241,12 +271,37 @@ impl Receiver {
     }
 
     fn info(&self) -> io::Result<Response> {
-        let body = self.pairing.info(&self.identity()?.txt())?;
         Ok(Response::with_body(
             Status::Ok,
             MediaType::BinaryPlist,
-            body,
+            self.info_body()?,
         ))
+    }
+
+    fn info_body(&self) -> io::Result<Vec<u8>> {
+        let body = self.pairing.info(&self.identity()?.txt())?;
+        if !self.probe {
+            return Ok(body);
+        }
+        // Screen senders want a display to draw on.
+        let mut info: plist::Dictionary =
+            plist::from_bytes(&body).map_err(|_| io::ErrorKind::InvalidData)?;
+        let mut display = plist::Dictionary::new();
+        for (key, value) in [
+            ("widthPixels", 1920),
+            ("heightPixels", 1080),
+            ("maxFPS", 30),
+            ("features", 14),
+        ] {
+            display.insert(key.into(), plist::Value::Integer(value.into()));
+        }
+        display.insert("uuid".into(), "e0ff8a27-6738-3d56-8a16-cc53aacee925".into());
+        info.insert("displays".into(), plist::Value::Array(vec![display.into()]));
+        let mut out = Vec::new();
+        plist::Value::Dictionary(info)
+            .to_writer_binary(&mut out)
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        Ok(out)
     }
 }
 

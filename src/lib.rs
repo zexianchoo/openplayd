@@ -12,4 +12,6 @@ pub mod media;
 pub mod native;
 pub mod output;
 pub mod playback;
+#[cfg(all(feature = "discovery", feature = "pairing"))]
+pub mod probe;
 pub mod session;
