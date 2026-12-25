@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn stalled_sound_is_dropped_and_closes_promptly() {
         let script = Script::new("mute", "exec sleep 60");
-        let player = Player::find(&script.0).unwrap().for_sound();
+        let player = script.player().for_sound();
         let start = Instant::now();
         let mut sound = player.open().unwrap();
         for _ in 0..1000 {
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn sound_fails_once_a_stalled_player_exits() {
         let script = Script::new("stall-exit", "exec sleep 1");
-        let mut sound = Player::find(&script.0).unwrap().for_sound().open().unwrap();
+        let mut sound = script.player().for_sound().open().unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         while sound.write_all(&[0; size_of::<eld::Pcm>()]).is_ok() {
             assert!(Instant::now() < end, "writes never failed");
@@ -297,7 +297,7 @@ mod tests {
         let name = format!("openplayd-sound-{}.wav", std::process::id());
         let copy = std::env::temp_dir().join(name);
         let script = Script::new("wav", &format!("exec cat > '{}'", copy.display()));
-        let mut sound = Player::find(&script.0).unwrap().for_sound().open().unwrap();
+        let mut sound = script.player().for_sound().open().unwrap();
         sound.write_all(&[1, 2, 3, 4]).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         let mut written = Vec::new();
