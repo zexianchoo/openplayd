@@ -37,6 +37,6 @@ What these runs do not show:
 - **Motion or delay.** The screen was static in run 14. In a separate offline test, ffplay fell about 0.9 s behind after 300 frames, and the cause is not known.
 - **Sound, rotation, reconnect or long runs.** None were tested.
 - **iPhone mirroring.** An iPhone connected to earlier probe versions but [never paired](../implement-m8-pairing/tasks.md#task-92). Whether it sends `ekey` is unknown.
-- **`main`.** The probe used its own copy of the decryption code, and `main` has no mirror session.
+- **`main`.** The probe used its own copy of the decryption code, so these runs do not test `--mirror`.
 
 This is not a T9 pass. Tasks 10.1 and 10.2 stay open. No supported sender, output, timing or teardown result is claimed. Keep #21 open pending acceptance.
