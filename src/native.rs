@@ -3,7 +3,7 @@
 use crate::{
     auth::native::{NativeProvider, Pairing, Requests},
     control::native::{Decoder, MediaType, Reject, Request, Response, Route, Status},
-    discovery::native::{FEATURES, MODEL, NativeIdentity, PROBE_FEATURES},
+    discovery::native::{FEATURES, MODEL, NativeIdentity},
     probe,
     session::{Command, ConnectionId, Phase, Registry, SessionId, Shutdown, State},
     transport::native::{MAX_IDLE, NativeControl, REQUEST_LIMIT, write_by},
@@ -73,7 +73,7 @@ impl Receiver {
     pub fn mirroring_probe(show_pin: impl Fn(&str) + Send + Sync + 'static) -> Self {
         let mut receiver = Self::new(show_pin);
         receiver.pairing = Pairing::new(receiver.grant_lifetime)
-            .describe(PROBE_FEATURES, MODEL)
+            .describe(probe::features(), MODEL)
             .with_short_pin();
         receiver.probe = true;
         probe::HEADERS.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -87,7 +87,11 @@ impl Receiver {
             self.pairing.identifier(),
             self.pairing.public_key(),
         )?;
-        Ok(identity.with_features(if self.probe { PROBE_FEATURES } else { FEATURES }))
+        Ok(identity.with_features(if self.probe {
+            probe::features()
+        } else {
+            FEATURES
+        }))
     }
 
     fn now(&self) -> Duration {

@@ -32,6 +32,20 @@ pub fn note_header(name: &str, value: &str) {
     }
 }
 
+/// The probe's feature word, plus one bit named in `OPENPLAYD_PROBE_BIT`.
+/// Only non-FairPlay authentication bits are allowed. Nothing implements them:
+/// the point is to see what a sender asks for after it pairs.
+pub fn features() -> u64 {
+    let bit = std::env::var("OPENPLAYD_PROBE_BIT").ok();
+    let extra = match bit.as_deref() {
+        Some("23") => 1 << 23,
+        Some("26") => 1 << 26,
+        Some("51") => 1 << 51,
+        _ => 0,
+    };
+    crate::discovery::native::PROBE_FEATURES | extra
+}
+
 pub fn note(text: &str) {
     eprintln!("probe: {text}");
 }
@@ -117,6 +131,9 @@ pub fn observe(
             }
             let name = label(head.as_bytes());
             note(&format!("encrypted request: {name}, {length} body bytes"));
+            for (key, value) in head.lines().skip(1).filter_map(|l| l.split_once(':')) {
+                note_header(key, value.trim());
+            }
             let body = plain[at + 4..at + 4 + length].to_vec();
             plain.drain(..at + 4 + length);
             let cseq: String = header("cseq")
