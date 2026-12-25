@@ -144,11 +144,7 @@ impl Receiver {
                 return Ok(None);
             };
             if request.route == Route::Options {
-                let mut reply = Response::empty(Status::Ok);
-                if self.probe {
-                    reply = reply.with_headers(probe::OPTIONS_HEADERS);
-                }
-                control.reply(&reply)?;
+                control.reply(&Response::empty(Status::Ok))?;
                 continue;
             }
             if request.route == Route::Info {

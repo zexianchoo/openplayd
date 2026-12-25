@@ -66,8 +66,6 @@ pub struct Reject {
 pub struct Response {
     status: Status,
     body: Option<(MediaType, Vec<u8>)>,
-    /// TEMPORARY M9 experiment: fixed extra header lines.
-    extra: &'static str,
 }
 
 impl Route {
@@ -144,25 +142,14 @@ impl Status {
 
 impl Response {
     pub fn empty(status: Status) -> Self {
-        Self {
-            status,
-            body: None,
-            extra: "",
-        }
+        Self { status, body: None }
     }
 
     pub fn with_body(status: Status, media: MediaType, body: Vec<u8>) -> Self {
         Self {
             status,
             body: Some((media, body)),
-            extra: "",
         }
-    }
-
-    /// TEMPORARY M9 experiment. `extra` is complete `Name: value\r\n` lines.
-    pub fn with_headers(mut self, extra: &'static str) -> Self {
-        self.extra = extra;
-        self
     }
 
     pub fn encode(&self, cseq: Option<&CSeq>) -> Vec<u8> {
@@ -170,7 +157,6 @@ impl Response {
         if let Some(CSeq(digits)) = cseq {
             head.push_str(&format!("CSeq: {digits}\r\n"));
         }
-        head.push_str(self.extra);
         let mut body: &[u8] = &[];
         if let Some((media, bytes)) = &self.body {
             head.push_str(&format!("Content-Type: {}\r\n", media.as_str()));
