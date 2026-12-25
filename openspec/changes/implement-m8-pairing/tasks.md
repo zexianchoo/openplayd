@@ -47,19 +47,41 @@ Throwaway records with different `features` words, published from a Linux guest 
 
 In every accepted word we tried, macOS had a media bit and either bit 30 (unified advertiser info) or bit 51 (unified pairing with MFi). Bit 14, which the provider review links to `/fp-setup`, was not needed.
 
-The receiver still advertises only bits 46 and 48. Bit 51 claims MFi authentication, which we do not have. Media bits need a working media route, which is M9. So this macOS version is not expected to offer the M8 receiver, and task 9.2 needs either M9's screen route or the separately approved [experiment](provider-review.md#m9-mirroring-without-fairplay).
+The receiver still advertises only bits 46 and 48. Bit 51 claims MFi authentication, which we do not have. Media bits need a working media route, which is M9. So this macOS version is not expected to offer the M8 receiver, and task 9.2 needs M9's screen route. The [experiment](provider-review.md#m9-mirroring-without-fairplay) has since run on a temporary probe. See [task 9.2](#task-92).
 
-An endpoint in the log is not proof that a picker lists the receiver or that a sender will pair. iOS was not tested.
+An endpoint in the log is not proof that a picker lists the receiver or that a sender will pair. iOS was not part of this December 23 test.
 
 [Provider conditions](provider-review.md#conditions-for-m8):
 
 | Condition | State |
 | --- | --- |
-| 1–6, 9 | Met |
+| 1 | Met for pairing builds. The later `mirroring` feature turns on the provider's `mirror` feature, which this condition says to leave off. See the [update](provider-review.md#update-december-25-2026) |
+| 2–6, 9 | Met |
 | 7. Own limits and deadlines | Met. Review of `541d60e` found that pipelined `/info` requests could outlive the pairing deadline. Fixed, with regressions for pairing deadline, grant expiry and slow readers. At most 32 connections |
 | 8. Predictable keys, upstream reports | Keys refused. Upstream reports not sent |
-| 10. Real iPhone and Mac | Open, task 9.2 |
+| 10. Real iPhone and Mac | Open, task 9.2. One Mac paired with a temporary probe, not with `main` |
 
 ### Task 9.2
 
-No physical sender tested. T2 second-host discovery is still outstanding. Existing [synthetic T3 results](../implement-m3-sessions/evidence.md) are a regression baseline, not T8 acceptance. Record the first blocked step for each unsupported combination in [COMPATIBILITY.md](../../../COMPATIBILITY.md).
+**Open.** The build on `main` has not been shown to pair with an Apple device. A temporary probe on the `m9/probe` branch has paired with one real Mac.
+
+All runs below are from December 25, 2026. The Mac reported `AirPlay/1015.8.1`, and the receiver ran on that same Mac. The full notes are on [#20](https://github.com/zexianchoo/openplayd/issues/20), with runs 6, 7, 13 and 14 on [#21](https://github.com/zexianchoo/openplayd/issues/21).
+
+| Run | Probe commit | Result |
+| --- | --- | --- |
+| Mac 2 | not recorded | The Mac asked for a 4-digit code after a 470 reply to `OPTIONS *`. It never sent `/pair-setup`. |
+| Mac 3 | `f8df20a` | Adding feature bit 38 and a matching 4-digit PIN did not help. The Mac still used its older session. |
+| Mac 4 and 8 | not recorded | The advertised features choose the session. Bit 40 selects the modern one, which opens with `GET /info`. |
+| Mac 5 | `e873910` | **First pairing.** The Mac logged `Pair setup with client succeeded` and the connection switched to encryption. The Mac then closed it. |
+| Mac 9 | not recorded | With bits 7, 30, 40, 46 and 48, a 4-digit PIN paired and a 6-digit PIN failed. The Mac's request listed both lengths as supported. |
+| Mac 14 | `e7aa503` | Paired with a 4-digit PIN and went on to [mirror](../implement-m9-mirroring/tasks.md#evidence). |
+| iPhone, several | not recorded | The iPhone (`AirPlay/1005.13.1`) connected over Wi-Fi. With a 200 reply to `OPTIONS *` it closed. With 470 it asked for a code, then asked again. It never sent a pairing request. |
+
+These runs do not complete 9.2:
+
+- `main` differs from the probe. It advertises only bits 46 and 48, uses 6-digit PINs and answers `OPTIONS *` with 200. The [design](design.md#status-december-25-2026) lists the open questions.
+- No iPhone has paired. The notes record no iPhone run with the features that worked for the Mac.
+- Cancelling, disconnecting, reconnecting, stop times and a comparison with UxPlay are not recorded.
+- The sender and receiver were the same Mac. T2 second-host discovery is still outstanding.
+
+Existing [synthetic T3 results](../implement-m3-sessions/evidence.md) are a regression baseline, not T8 acceptance. Record the first blocked step for each unsupported combination in [COMPATIBILITY.md](../../../COMPATIBILITY.md).
