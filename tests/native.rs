@@ -197,6 +197,14 @@ fn authorized_disconnect_is_clean_and_reconnect_needs_a_new_pin() {
 }
 
 #[test]
+fn options_before_pairing_keeps_the_connection_open() {
+    let (receiver, _pins) = receiver();
+    let mut peer = connect(&receiver);
+    assert_eq!(peer.request("OPTIONS *", &[]).0, 200);
+    assert_eq!(peer.request("GET /info", &[]).0, 200);
+}
+
+#[test]
 fn plaintext_after_pairing_closes_without_a_reply() {
     let (receiver, pins) = receiver();
     let mut peer = connect(&receiver);

@@ -5,6 +5,7 @@ Before authorization the native parser SHALL accept only these RTSP/1.0 requests
 
 | Request | Body bytes | Body Content-Type |
 | --- | --- | --- |
+| `OPTIONS *` | 0 | none |
 | `GET /info` | 0 to 1024 | `application/x-apple-binary-plist` |
 | `POST /pair-pin-start` | 0 | none |
 | `POST /pair-setup` | 1 to 4096 | `application/octet-stream` or `application/x-apple-binary-plist` |
@@ -14,6 +15,10 @@ Before authorization the native parser SHALL accept only these RTSP/1.0 requests
 - **WHEN** a sender issues `/info` with 70 bytes, `/pair-verify` with 37 bytes and `/pair-setup` with 9 then 457 bytes, split at any byte boundary
 - **THEN** each request is yielded once, in order, with its exact body
 - **AND** `/info` is accepted before pairing because the recorded sender opens each connection with it
+
+#### Scenario: A Mac opens with OPTIONS
+- **WHEN** a sender sends `OPTIONS *` before pairing
+- **THEN** reply 200 with its CSeq and no body, keep the connection open and leave the pairing state and deadline unchanged
 
 #### Scenario: Route outside the table
 - **WHEN** a complete valid header names any other method or path, including `/fp-setup`, `/info?x` or `SETUP`
