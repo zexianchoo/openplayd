@@ -56,11 +56,11 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 [Issue #20](https://github.com/zexianchoo/openplayd/issues/20) · [M8 tasks](../implement-m8-pairing/tasks.md) · [T8](testing.md#acceptance-matrix)
 
 - [x] 9.1 Integrate a [reviewed native pairing provider](../implement-m8-pairing/specs/pairing-provider/spec.md) with bounded admission, cancellation, expiry and per-session authorization. Keep the default probe unchanged.
-- [ ] 9.2 Verify [first pair, rejection and reconnect](../implement-m8-pairing/specs/pairing-device/spec.md) on independent iPhone and Mac senders after T2. Record failures and reference differences.
+- [ ] 9.2 Verify [first pair, rejection and reconnect](../implement-m8-pairing/specs/pairing-device/spec.md) on independent iPhone and Mac senders after T2. Record failures and reference differences. A temporary probe outside `main` paired with one Mac on December 25, 2026. This does not meet T8. [Evidence](../implement-m8-pairing/tasks.md#task-92).
 
 ## 10. M9 Native iPhone and Mac screen mirroring
 
 [Issue #21](https://github.com/zexianchoo/openplayd/issues/21) · [M9 tasks](../implement-m9-mirroring/tasks.md) · [T9](testing.md#acceptance-matrix)
 
-- [ ] 10.1 Integrate [native mirror negotiation and synchronized output](../implement-m9-mirroring/specs/mirror-session/spec.md) after M8. Reject unsupported routes, recover from format changes and release both outputs on failure.
-- [ ] 10.2 Qualify [physical mirroring](../implement-m9-mirroring/specs/mirror-device/spec.md) on both sender families. Measure speaker and display timing, interruption, stop and reconnect. Track [direct YouTube AirPlay](../qualify-youtube-playback/tasks.md#2-direct-sender) separately.
+- [ ] 10.1 Integrate [native mirror negotiation and synchronized output](../implement-m9-mirroring/specs/mirror-session/spec.md) after M8. Reject unsupported routes, recover from format changes and release both outputs on failure. The `/fp-setup` replies and video decryption are merged, but no session uses them. [Progress](../implement-m9-mirroring/tasks.md).
+- [ ] 10.2 Qualify [physical mirroring](../implement-m9-mirroring/specs/mirror-device/spec.md) on both sender families. Measure speaker and display timing, interruption, stop and reconnect. The temporary probe showed one Mac's static desktop. This does not meet T9. [Evidence](../implement-m9-mirroring/tasks.md#evidence). Track [direct YouTube AirPlay](../qualify-youtube-playback/tasks.md#2-direct-sender) separately.

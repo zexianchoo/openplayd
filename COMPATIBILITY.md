@@ -2,6 +2,31 @@
 
 **Issue #8: T7 blocked.** No AirPlay sender, media backend or receiver OS is certified. The current [wire contract](openspec/specs/rtsp-control/spec.md) covers local, bodyless RTSP with OPTIONS only. This is a working record for the [release checklist](MAINTAINING.md#m7-release-checklist-issue-8), not a release or a completed sign-off.
 
+`main` can neither mirror a screen nor play media from an Apple device. Opt-in PIN pairing is in `main`, but that build has not been shown to pair with an Apple device. A temporary probe has paired with one real Mac and shown its screen, as described next.
+
+## Temporary probe with a real Mac
+
+**These are probe results, not support.** The probe is test code on the `m9/probe` branch, not in `main`. All runs were on December 25, 2026. The receiver ran on the same Mac as the sender. The sender reported `AirPlay/1015.8.1`. Its model and macOS version are not in the run notes.
+
+| Run | Probe commit | Observed |
+| --- | --- | --- |
+| 5 | `e873910` | First pairing, with a 4-digit PIN. The Mac then closed the connection before mirroring. |
+| 9 | not recorded | With fewer advertised features, a 4-digit PIN paired and a 6-digit PIN failed. |
+| Unnumbered | `b0338a9` | Mirroring started. In 15 seconds, 417 video frames arrived and every one decrypted. They were counted, not shown. |
+| 13 | `a7f4d56` | No picture was seen. |
+| 14 | `e7aa503` | 878 frames decrypted. A 960x540 ffplay window showed the Mac's desktop, legible and in the right colours. |
+
+Limits of these results:
+
+- The screen was static in run 14. Motion and delay were not shown or measured.
+- Sound, rotation, reconnect, long runs and iPhone mirroring were not tested.
+- An iPhone (`AirPlay/1005.13.1`) connected to earlier probe versions over Wi-Fi but never paired. The notes record no iPhone run with the settings that later worked for the Mac.
+- ffplay is a test viewer, not an openplayd output.
+- `main` uses 6-digit PINs and does not advertise the features this Mac needed. This Mac is not expected to pair with `main` as it stands.
+- No screenshots are published, because they show a private desktop.
+
+Sources: run notes on [#20](https://github.com/zexianchoo/openplayd/issues/20) for pairing and [#21](https://github.com/zexianchoo/openplayd/issues/21) for mirroring. See also the [M8](openspec/changes/implement-m8-pairing/tasks.md#task-92) and [M9](openspec/changes/implement-m9-mirroring/tasks.md#evidence) records.
+
 ## Integrated local checks, December 21, 2026
 
 On macOS arm64, the [combined suite](openspec/changes/integrate-receiver-runtime/tasks.md) passed T0 restart, T1 framing, offline discovery, session lifetime, audio, video and local HLS controller tests. An independent FFmpeg publisher delivered 176,400 PCM bytes and ten H.264 frames (864,000 decoded YUV bytes) exactly. The one-shot receiver is loopback-only. Local clear HLS VOD also passed an [independent decode comparison](openspec/changes/implement-m6-hls/evidence.md#local-output-73). Accelerated native GStreamer callback timing is not a real-time device soak. No LAN service was published in these tests.
@@ -57,7 +82,7 @@ At the historical preflight revision only:
 
 ## Physical senders
 
-All rows are unverified. **Blocked** means no complete sender-to-output path is available, not that a device failed. Discovery is opt-in and has not been tested from a second host. No sender model or OS version was tested. The OS names are targets, not support claims.
+This table covers `main` only. All rows are unverified. **Blocked** means no complete sender-to-output path is available, not that a device failed. Discovery is opt-in, and its second-host test (T2) is still open. The [probe runs](#temporary-probe-with-a-real-mac) used different code, so they do not change any row. The OS names are targets, not support claims.
 
 | Receiver target / output backend | Sender | Discovery | Authorization | Audio | Mirroring | Pause/resume | Stop | Reconnect | HLS |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -88,6 +113,8 @@ The restored `cargo test --locked --offline` passed the prior seven tests. Rebui
 See the [integration source inventory](openspec/changes/implement-m7-release/provenance.md) for unresolved packaging checks.
 
 ## Source review and rollback
+
+Since [PR #30](https://github.com/zexianchoo/openplayd/pull/30), `src/auth/fairplay/` contains code adapted from a Rust translation of UxPlay's `fairplay_playfair.c`. See its [notice](src/auth/fairplay/NOTICE.md). It needs review before any release.
 
 At the historical preflight revision only:
 
