@@ -20,8 +20,9 @@ pub const FEATURES: u64 = 1 << 46 | 1 << 48;
 /// Bit 3 (PIN protected) and bit 9 (pairing required). The provider must
 /// therefore refuse transient pairing.
 /// TEMPORARY M9 experiment: adds unified advertiser info and screen. Bit 14
-/// (`/fp-setup`) stays clear.
-pub const PROBE_FEATURES: u64 = FEATURES | 1 << 30 | 1 << 7;
+/// (`/fp-setup`) stays clear. Without bit 38 a Mac was seen opening its legacy
+/// session, which never sends `/pair-setup`. Whether bit 38 fixes that is the test.
+pub const PROBE_FEATURES: u64 = FEATURES | 1 << 38 | 1 << 30 | 1 << 7;
 pub const STATUS_FLAGS: u32 = 1 << 3 | 1 << 9;
 pub const MODEL: &str = "openplayd";
 pub const PROTOCOL_VERSION: &str = "1.1";

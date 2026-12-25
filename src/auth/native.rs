@@ -107,6 +107,8 @@ pub struct Pairing {
     gate: Arc<PinGate>,
     clock: Arc<AtomicU64>,
     lifetime: Duration,
+    /// TEMPORARY M9 experiment: see [`Pairing::with_short_pin`].
+    fixed_pin: Option<String>,
 }
 
 impl Pairing {
@@ -124,7 +126,19 @@ impl Pairing {
             ),
             clock,
             lifetime,
+            fixed_pin: None,
         }
+    }
+
+    /// TEMPORARY M9 experiment: one random four-digit PIN for this process,
+    /// because a Mac's code prompt has four boxes. The gate's limits still apply.
+    pub fn with_short_pin(mut self) -> Self {
+        let drawn = PinGate::new().pin_start_from([0, 0, 0, 0].into(), None, &mut OsRng);
+        if let PinStart::Show(pin) = drawn {
+            // The last four of six uniform digits are uniform too.
+            self.fixed_pin = pin.get(pin.len().saturating_sub(4)..).map(str::to_owned);
+        }
+        self
     }
 
     /// Sets the feature word and model reported by [`Pairing::info`].
@@ -182,8 +196,12 @@ impl Pairing {
 
     /// Starts one attempt. Failed guesses count against `source` across attempts.
     pub fn attempt(&self, source: IpAddr) -> (NativeProvider, Requests) {
-        let mut setup =
-            PairSetupServer::with_gate(self.identity.accessory(), false, None, self.gate.clone());
+        let mut setup = PairSetupServer::with_gate(
+            self.identity.accessory(),
+            false,
+            self.fixed_pin.clone(),
+            self.gate.clone(),
+        );
         setup.set_source(source);
         let slot = Arc::new(Mutex::new(Slot {
             decision: None,

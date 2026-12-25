@@ -72,7 +72,9 @@ impl Receiver {
     /// TEMPORARY M9 experiment: advertise screen mirroring and record requests.
     pub fn mirroring_probe(show_pin: impl Fn(&str) + Send + Sync + 'static) -> Self {
         let mut receiver = Self::new(show_pin);
-        receiver.pairing = Pairing::new(receiver.grant_lifetime).describe(PROBE_FEATURES, MODEL);
+        receiver.pairing = Pairing::new(receiver.grant_lifetime)
+            .describe(PROBE_FEATURES, MODEL)
+            .with_short_pin();
         receiver.probe = true;
         probe::HEADERS.store(true, std::sync::atomic::Ordering::Relaxed);
         receiver
