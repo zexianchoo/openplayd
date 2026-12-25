@@ -9,17 +9,28 @@ Progress on 10.1 as of December 25, 2026. The checked parts were merged in [PR #
 
 - [x] Fixed `/fp-setup` replies (`src/auth/fairplay/`), refusing a wrong length, version or mode.
 - [x] Pairing-derived video key and frame decryption (`src/media/sealed.rs`), stopping on the first frame that fails. Tested against packets from an independent sender.
-- [x] Video-only session negotiation and cleanup (`src/mirror/`) and one bounded `ffplay` window (`src/output/player.rs`). Tested with a simulated sender only.
+- [x] Video-only session negotiation and cleanup (`src/mirror/`) and one bounded `ffplay` window (`src/output/player.rs`). Tested with a simulated sender and [one Mac run](#--mirror-with-a-real-mac-december-25-2026).
 - [x] Opt-in sound with `--sound` (`src/mirror/sound.rs`, `src/media/eld.rs`): one AAC-ELD stream, alone or beside video, with refusals and teardown. Tested with a simulated sender and in-memory outputs only. No audio device was opened, and nothing was heard.
 - [ ] Audio advertisement ([bits to try](design.md#mirrored-sound)), the shared clock, format recovery and a selected audio device.
 
-Check with `cargo test --locked --features discovery,mirroring`. No Apple device has mirrored to this code yet.
+Check with `cargo test --locked --features discovery,mirroring`.
 
 ## Evidence
 
 ### Merged code, simulated only
 
 [PR #30](https://github.com/zexianchoo/openplayd/pull/30) reports 156 passing tests with `discovery,mirroring` on macOS. The frame tests use synthetic secrets and an independent sender, not device captures.
+
+### `--mirror` with a real Mac, December 25, 2026
+
+The release build ran on the same Mac as the sender.
+
+| Commit | Result |
+| --- | --- |
+| `3983bba` | Pairing, `/fp-setup`, session `SETUP` and `RECORD` succeeded. The Mac then stopped without a stream `SETUP`. Its log said `Display description count: 0`, because `/info` had no `displays` entry. |
+| `4a407c2` | With one 1920x1080 display in `/info`, the Mac started a screen stream. The `ffplay` window showed the desktop and a moving test pattern for 33 seconds. SIGINT ended the session and closed the window. |
+
+Delay and frame rate were not measured. Sound, rotation, reconnect, long runs and iPhone mirroring were not tested.
 
 ### Temporary probe with a real Mac, December 25, 2026
 
@@ -38,6 +49,6 @@ What these runs do not show:
 - **Motion or delay.** The screen was static in run 14. In a separate offline test, ffplay fell about 0.9 s behind after 300 frames, and the cause is not known.
 - **Sound, rotation, reconnect or long runs.** None were tested.
 - **iPhone mirroring.** An iPhone connected to earlier probe versions but [never paired](../implement-m8-pairing/tasks.md#task-92). Whether it sends `ekey` is unknown.
-- **`main`.** The probe used its own copy of the decryption code, so these runs do not test `--mirror`.
+- **`--mirror`.** The probe used its own copy of the decryption code. The run above tests `--mirror`.
 
 This is not a T9 pass. Tasks 10.1 and 10.2 stay open. No supported sender, output, timing or teardown result is claimed. Keep #21 open pending acceptance.

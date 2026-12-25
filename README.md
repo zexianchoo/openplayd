@@ -14,10 +14,10 @@ Credit for the original receiver goes to [antimof](https://github.com/antimof/Ux
 | Audio or video from a local program | Works for one unencrypted stream at a time. |
 | Local HLS recording to a player | Works for simple, unprotected recordings. |
 | PIN pairing | Experimental and opt-in. This build has not been shown to pair with an Apple device. |
-| Screen mirroring | Experimental and opt-in. Sound needs a separate flag and is not synchronized with the picture. This build has only been tested with a simulated sender, not an Apple device. |
+| Screen mirroring | Experimental and opt-in. One Mac has mirrored to it, once, without sound. No iPhone has. Sound needs a separate flag, is not synchronized with the picture and has not been tried with an Apple device. |
 | Playing sound or video from an Apple device | Does not work. |
 
-**One real Mac has worked with a test build.** On December 25, 2026, a temporary build on the `m9/probe` branch paired with a Mac and showed its desktop in a window. That code is not in `main`. The screen was static, so the test does not show motion or delay. Sound, screen rotation, reconnecting, long runs and iPhone mirroring are untested. See the [compatibility report](COMPATIBILITY.md#temporary-probe-with-a-real-mac) for details.
+**One real Mac has mirrored its screen.** On December 25, 2026, it paired with `--mirror` and showed its desktop, including a moving test pattern, for 33 seconds. The receiver ran on the same Mac. Delay was not measured. Sound, screen rotation, reconnecting, long runs and iPhone mirroring are untested. See the [compatibility report](COMPATIBILITY.md#--mirror-with-a-real-mac) for details.
 
 ## Try it
 
@@ -98,7 +98,7 @@ On a trusted LAN, run `cargo run --release --locked --features discovery,pairing
 
 ### Try screen mirroring
 
-Experimental, and not yet tried with a real iPhone or Mac. Install FFmpeg, which includes `ffplay`. On a trusted LAN, run `cargo run --release --locked --features discovery,mirroring -- --mirror --bind <local-ip>:7000` in a terminal. Type the four-digit PIN from that terminal on the sender. The screen should open in an `ffplay` window, one at a time. Closing the window ends the session.
+Experimental. The picture has worked once with one Mac, and has not been tried with an iPhone. Install FFmpeg, which includes `ffplay`. On a trusted LAN, run `cargo run --release --locked --features discovery,mirroring -- --mirror --bind <local-ip>:7000` in a terminal. Type the four-digit PIN from that terminal on the sender. The screen should open in an `ffplay` window, one at a time. Closing the window ends the session.
 
 Add `--sound` at the end to also play sound, if the sender asks for it, on the system's default audio output. Without the flag, a request for sound is refused. We have never seen an Apple device ask this receiver for sound, so expect silence. Sound is not synchronized with the picture.
 

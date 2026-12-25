@@ -24,6 +24,10 @@ Until the shared clock is built, the receiver SHALL offer mirroring only through
 - **AND** bit 40 (buffered audio) is recorded as an overclaim, needed because without it the tested Mac uses an older session that never paired
 - **AND** `--sound` does not change what is advertised
 
+#### Scenario: Described display
+- **WHEN** a sender requests `/info`
+- **THEN** `--mirror` describes one 1920x1080 display at up to 30 frames per second, because the tested Mac otherwise pairs and stops before asking for video, and every other mode describes none
+
 #### Scenario: Player unavailable or already in use
 - **WHEN** `ffplay` cannot run at startup
 - **THEN** startup fails before listening or advertising

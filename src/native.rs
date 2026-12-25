@@ -297,7 +297,11 @@ impl Receiver {
     }
 
     fn info(&self) -> io::Result<Response> {
-        let body = self.pairing.info(&self.identity()?.txt())?;
+        #[cfg(feature = "mirroring")]
+        let displays = self.mirror.as_ref().map(|_| crate::mirror::displays());
+        #[cfg(not(feature = "mirroring"))]
+        let displays = None;
+        let body = self.pairing.info(&self.identity()?.txt(), displays)?;
         Ok(Response::with_body(
             Status::Ok,
             MediaType::BinaryPlist,

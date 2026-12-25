@@ -65,4 +65,4 @@ Native negotiation may require a mode the receiver cannot support. Record the fi
 
 Implement the rest of [10.1](tasks.md) behind an explicit opt-in with offline clear fixtures first. Qualify 10.2 manually under the [parent T9 gate](../migrate-uxplay-to-rust/testing.md) before making a device claim. To roll back, disable the route, withdraw its capability, drain active sessions and verify the default loopback probe.
 
-The only device trials so far used a temporary probe outside `main`. Their [results](tasks.md#evidence) guide this design but do not count as T9.
+The device trials so far are runs of a temporary probe outside `main` and one short `--mirror` run. Their [results](tasks.md#evidence) guide this design but do not count as T9.
