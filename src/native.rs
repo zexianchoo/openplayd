@@ -151,6 +151,15 @@ impl Receiver {
                 } else {
                     Status::Ok
                 }))?;
+                // The iPhone asks its user for a code on the 470 alone.
+                if self.probe {
+                    let now = self.now();
+                    if let Ok(reply) = requests.handle("/pair-pin-start", &[], now) {
+                        if let Some(pin) = &reply.pin {
+                            (self.show_pin)(pin.digits());
+                        }
+                    }
+                }
                 continue;
             }
             if request.route == Route::Info {
