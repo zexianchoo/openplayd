@@ -63,6 +63,8 @@ pub enum Event {
     SignalFailed,
     NativeUsage,
     NativeUnavailable,
+    #[cfg(all(feature = "discovery", feature = "pairing"))]
+    NeedsTerminal,
     MirrorUsage,
     #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
     MirrorUnavailable,
@@ -94,6 +96,8 @@ pub fn stderr(event: Event) {
         Event::SignalFailed => "cannot install Ctrl+C handler",
         Event::NativeUsage => "usage: openplayd --native --bind IP:PORT",
         Event::NativeUnavailable => "native pairing unavailable",
+        #[cfg(all(feature = "discovery", feature = "pairing"))]
+        Event::NeedsTerminal => "run this in a terminal, which is where it shows the pairing PIN",
         Event::MirrorUsage => "usage: openplayd --mirror --bind IP:PORT",
         #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
         Event::MirrorUnavailable => "screen mirroring unavailable in this build",
