@@ -15,6 +15,9 @@ use std::{
 
 /// Time a sender has to open the video connection it asked for.
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
+/// How often a blocked read checks for a stop. Closing the socket did not wake
+/// that read in Windows CI.
+const STOP_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct Shared {
@@ -88,12 +91,22 @@ fn receive(
         return Ok(());
     };
     drop(listener);
+    socket.set_read_timeout(Some(STOP_POLL))?;
     let mut chunk = vec![0; 64 * 1024];
-    loop {
+    while !shared.stopped() {
         let count = match socket.read(&mut chunk) {
             Ok(count) => count,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) if shared.stopped() => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
             Err(e) => return Err(e),
         };
         if count == 0 {
@@ -115,6 +128,7 @@ fn receive(
             }
         }
     }
+    Ok(())
 }
 
 /// `None` once stopped. Connections from any other host are dropped.
