@@ -74,20 +74,30 @@ impl Receiver {
     }
 
     /// Lets a paired sender start screen video, written to what `open` returns.
-    /// Experimental: there is no sound, and nothing advertises it.
+    /// Experimental: there is no sound. Advertises mirroring and shortens PINs.
     #[cfg(feature = "mirroring")]
     pub fn with_mirroring(mut self, open: crate::mirror::OpenOutput) -> Self {
+        use crate::discovery::native::MIRROR_FEATURES;
+        self.pairing = self
+            .pairing
+            .describe(MIRROR_FEATURES, MODEL)
+            .with_short_pin();
         self.mirror = Some(open);
         self
     }
 
     /// The public identity to advertise.
     pub fn identity(&self) -> io::Result<NativeIdentity> {
-        NativeIdentity::new(
+        let identity = NativeIdentity::new(
             self.pairing.device_id(),
             self.pairing.identifier(),
             self.pairing.public_key(),
-        )
+        )?;
+        #[cfg(feature = "mirroring")]
+        if self.mirror.is_some() {
+            return Ok(identity.mirroring());
+        }
+        Ok(identity)
     }
 
     fn now(&self) -> Duration {
@@ -283,7 +293,11 @@ impl Receiver {
     }
 
     fn info(&self) -> io::Result<Response> {
-        let body = self.pairing.info(&self.identity()?.txt())?;
+        #[cfg(feature = "mirroring")]
+        let displays = self.mirror.as_ref().map(|_| crate::mirror::displays());
+        #[cfg(not(feature = "mirroring"))]
+        let displays = None;
+        let body = self.pairing.info(&self.identity()?.txt(), displays)?;
         Ok(Response::with_body(
             Status::Ok,
             MediaType::BinaryPlist,

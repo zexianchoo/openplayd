@@ -19,6 +19,6 @@ None. The current RTSP contract does not change.
 
 ## Impact
 
-**Status, December 25, 2026: partly built, not usable.** [PR #30](https://github.com/zexianchoo/openplayd/pull/30) merged the `/fp-setup` replies and the video decryption behind the `mirroring` build feature. Nothing uses or advertises them, so `main` cannot mirror. A temporary probe outside `main` has shown one Mac's desktop. See the [evidence](tasks.md#evidence).
+**Status, December 25, 2026: partly built, one short run with a real Mac.** [PR #30](https://github.com/zexianchoo/openplayd/pull/30) merged the `/fp-setup` replies and the video decryption behind the `mirroring` build feature. The opt-in, silent `--mirror` mode uses them. One Mac has mirrored its desktop to it, without sound. See the [evidence](tasks.md#evidence).
 
 The merged part adds `chacha20poly1305` as an optional dependency and turns on the provider's `mirror` feature. It adds no listener, device action or support claim. The remaining work touches opt-in discovery, session admission, media adaptation and output selection. Default loopback behavior stays unchanged. Protected playback, pairing implementation and direct YouTube playback are out of scope. The [FairPlay setup and key unwrap](design.md#fairplay-setup-and-mirror-keys) is in scope for screen mirroring only.

@@ -25,7 +25,7 @@ With FairPlay answered, the same Mac started mirroring to the temporary probe on
 1. **`/fp-setup` replies.** Two fixed-format answers: one of four constant messages, then an echo of the last 20 request bytes. The Mac required FairPlay to be advertised and used this exchange.
 2. **PlayFair key unwrap.** Needed only when a sender puts a wrapped `ekey` in its session `SETUP`, as UxPlay handles. This Mac sent none. Its video opened with a key derived from the pairing secret (HKDF-SHA512, salt `DataStream-Salt<streamConnectionID>`, ChaCha20-Poly1305 per frame, header as associated data).
 
-So part 1 and the pairing-derived key came first. Both are merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) behind the `mirroring` build feature, but no session uses them yet. Part 2 is not in `main`. Add it only if a tested sender, such as an iPhone, sends `ekey`.
+So part 1 and the pairing-derived key came first. Both are merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) behind the `mirroring` build feature, and `--mirror` uses them. Part 2 is not in `main`. Add it only if a tested sender, such as an iPhone, sends `ekey`.
 
 Limits on the exception:
 
@@ -49,4 +49,4 @@ Native negotiation may require a mode the receiver cannot support. Record the fi
 
 Implement the rest of [10.1](tasks.md) behind an explicit opt-in with offline clear fixtures first. Qualify 10.2 manually under the [parent T9 gate](../migrate-uxplay-to-rust/testing.md) before making a device claim. To roll back, disable the route, withdraw its capability, drain active sessions and verify the default loopback probe.
 
-The only device trials so far used a temporary probe outside `main`. Their [results](tasks.md#evidence) guide this design but do not count as T9.
+The device trials so far are runs of a temporary probe outside `main` and one short `--mirror` run. Their [results](tasks.md#evidence) guide this design but do not count as T9.

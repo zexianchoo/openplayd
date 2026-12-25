@@ -172,6 +172,7 @@ fn pairs_encrypts_and_refuses_unimplemented_routes() {
         "the connection and the advertisement must agree"
     );
     assert_eq!(info["statusFlags"].as_unsigned_integer(), Some(0x208));
+    assert!(!info.contains_key("displays"));
 
     let credentials = peer.pair(&pins);
     let mut channel = peer.verify(&credentials);
@@ -526,6 +527,45 @@ mod mirroring {
         let session = body(&mirror.session());
         assert_eq!(mirror.setup(&session).0, 200);
         mirror.refused(&setup, &stream(96), 501);
+    }
+
+    #[test]
+    fn describes_mirroring_only_when_enabled_and_draws_fresh_short_pins() {
+        use openplayd::discovery::native::MIRROR_FEATURES;
+        let (show, pins) = mpsc::channel();
+        let (copy, copies) = mpsc::channel();
+        let receiver = Receiver::new(move |pin| {
+            show.send(pin.to_owned()).unwrap();
+            copy.send(pin.to_owned()).unwrap();
+        })
+        .with_mirroring(Box::new(|| Err(io::ErrorKind::Unsupported.into())));
+        let receiver = Arc::new(receiver);
+        let mut peer = connect(&receiver);
+        let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
+        assert_eq!(
+            info["features"].as_unsigned_integer(),
+            Some(MIRROR_FEATURES)
+        );
+        // A real Mac pairs, then gives up before asking for video without this.
+        let displays = info["displays"].as_array().unwrap();
+        let display = displays[0].as_dictionary().unwrap();
+        assert_eq!(displays.len(), 1);
+        assert_eq!(display["widthPixels"].as_unsigned_integer(), Some(1920));
+        assert_eq!(display["heightPixels"].as_unsigned_integer(), Some(1080));
+        let txt = info["txtAirPlay"].as_data().unwrap();
+        let claim = b"features=0x40004080,0x14100";
+        assert!(txt.windows(claim.len()).any(|part| part == claim));
+        drop(peer);
+
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..8 {
+            // Pairing spends the PIN, so the next connection must draw again.
+            connect(&receiver).pair(&pins);
+            let pin = copies.recv_timeout(WAIT).unwrap();
+            assert!(pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit()));
+            seen.insert(pin);
+        }
+        assert!(seen.len() > 1, "PINs must not repeat for the whole process");
     }
 
     #[test]

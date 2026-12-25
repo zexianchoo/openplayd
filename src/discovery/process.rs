@@ -101,6 +101,9 @@ fn native_mode_without_a_usable_provider_exits_before_listening() {
         &["--native"][..],
         &["--native", "--bind", "synthetic-marker"],
         &["--native", "--bind", "127.0.0.1:0"],
+        &["--mirror"],
+        &["--mirror", "--bind", "synthetic-marker"],
+        &["--mirror", "--bind", "127.0.0.1:0"],
     ] {
         let (mut child, line) = Probe::start(args);
         assert_eq!(child.exit().code(), Some(1));

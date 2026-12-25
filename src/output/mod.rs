@@ -68,3 +68,5 @@ pub trait VideoSink {
 
 #[cfg(feature = "gstreamer")]
 pub mod gstreamer;
+#[cfg(feature = "mirroring")]
+pub mod player;

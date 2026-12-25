@@ -22,7 +22,9 @@ use cidermill_airplay::{
     pairing::SessionKeys,
     receiver::{
         PinAfterFailure, PinGate, PinStart, ReceiverConfig, ReceiverIdentity,
-        pairing::{PairSetupServer, PairVerifyServer, PairingOutcome, refusal_reply},
+        pairing::{
+            AccessoryIdentity, PairSetupServer, PairVerifyServer, PairingOutcome, refusal_reply,
+        },
         resume,
     },
     tlv8::tag,
@@ -110,6 +112,7 @@ pub struct Pairing {
     gate: Arc<PinGate>,
     clock: Arc<AtomicU64>,
     lifetime: Duration,
+    short_pin: bool,
 }
 
 impl Pairing {
@@ -127,7 +130,15 @@ impl Pairing {
             ),
             clock,
             lifetime,
+            short_pin: false,
         }
+    }
+
+    /// Uses four-digit PINs. The one Mac tested failed with six. Guess limits
+    /// are unchanged, but each guess is 100 times likelier to be right.
+    pub fn with_short_pin(mut self) -> Self {
+        self.short_pin = true;
+        self
     }
 
     /// Sets the feature word and model reported by [`Pairing::info`].
@@ -141,7 +152,12 @@ impl Pairing {
 
     /// The `GET /info` body as a binary plist. `txt` is the advertised record,
     /// so a sender sees the same claims on the network and on the connection.
-    pub fn info(&self, txt: &[(&'static str, String)]) -> io::Result<Vec<u8>> {
+    /// `displays` lists the screens a sender may draw on, if there are any.
+    pub fn info(
+        &self,
+        txt: &[(&'static str, String)],
+        displays: Option<plist::Value>,
+    ) -> io::Result<Vec<u8>> {
         let config = ReceiverConfig::builder(self.identity.clone(), 0)
             .resume(false)
             .build();
@@ -156,6 +172,9 @@ impl Pairing {
             wire.extend_from_slice(entry.as_bytes());
         }
         info.insert("txtAirPlay".to_owned(), plist::Value::Data(wire));
+        if let Some(displays) = displays {
+            info.insert("displays".to_owned(), displays);
+        }
         let mut body = Vec::new();
         plist::to_writer_binary(&mut body, &plist::Value::Dictionary(info))
             .map_err(|_| io::ErrorKind::InvalidData)?;
@@ -185,13 +204,17 @@ impl Pairing {
 
     /// Starts one attempt. Failed guesses count against `source` across attempts.
     pub fn attempt(&self, source: IpAddr) -> (NativeProvider, Requests) {
-        let mut setup =
-            PairSetupServer::with_gate(self.identity.accessory(), false, None, self.gate.clone());
-        setup.set_source(source);
+        let setups = Setups {
+            identity: self.identity.accessory(),
+            gate: self.gate.clone(),
+            source,
+            short_pin: self.short_pin,
+        };
         let slot = Arc::new(Mutex::new(Slot {
             decision: None,
             exchange: Some(Box::new(Exchange {
-                setup,
+                setup: setups.next(),
+                setups,
                 verify: PairVerifyServer::new(self.identity.accessory()),
                 controller: None,
             })),
@@ -323,8 +346,38 @@ enum Progress {
     Failed,
 }
 
+/// Builds pair-setup servers. The provider draws six digits unless it is given
+/// a PIN, which it then also reuses to replace a wrongly guessed one. So a short
+/// PIN is random per server, and showing it calls for the next server.
+struct Setups {
+    identity: AccessoryIdentity,
+    gate: Arc<PinGate>,
+    source: IpAddr,
+    short_pin: bool,
+}
+
+impl Setups {
+    fn next(&self) -> PairSetupServer {
+        let pin = self.short_pin.then(short_pin).flatten();
+        let mut setup =
+            PairSetupServer::with_gate(self.identity.clone(), false, pin, self.gate.clone());
+        setup.set_source(self.source);
+        setup
+    }
+}
+
+/// Four random digits from a throwaway gate. The real gate keeps the limits.
+fn short_pin() -> Option<String> {
+    let source = IpAddr::from([0, 0, 0, 0]);
+    match PinGate::new().pin_start_short_from(source, None, &mut OsRng) {
+        PinStart::Show(pin) => Some(pin),
+        _ => None,
+    }
+}
+
 struct Exchange {
     setup: PairSetupServer,
+    setups: Setups,
     verify: PairVerifyServer,
     /// The sender paired on this attempt, by identifier and public key.
     controller: Option<(Vec<u8>, [u8; 32])>,
@@ -362,7 +415,13 @@ impl Exchange {
     }
 
     fn start_pin(&mut self) -> Reply {
-        match self.setup.start_pin(&mut OsRng) {
+        let fresh = self.setups.gate.current_pin().is_none();
+        let started = self.setup.start_pin(&mut OsRng);
+        // Showing the current PIN again must not disturb a setup in progress.
+        if fresh && matches!(started, PinStart::Show(_)) {
+            self.setup = self.setups.next();
+        }
+        match started {
             PinStart::Show(pin) => Reply {
                 pin: Some(Pin(pin)),
                 ..reply(200, None)
@@ -375,13 +434,16 @@ impl Exchange {
     fn resolve(&mut self, outcome: PairingOutcome) -> Result<(Reply, Progress), Error> {
         Ok(match outcome {
             PairingOutcome::Reply(body) => (reply(200, Some(body)), Progress::Pending),
-            PairingOutcome::ShowPin { reply: body, pin } => (
-                Reply {
-                    pin: Some(Pin(pin)),
-                    ..reply(200, Some(body))
-                },
-                Progress::Pending,
-            ),
+            PairingOutcome::ShowPin { reply: body, pin } => {
+                self.setup = self.setups.next();
+                (
+                    Reply {
+                        pin: Some(Pin(pin)),
+                        ..reply(200, Some(body))
+                    },
+                    Progress::Pending,
+                )
+            }
             PairingOutcome::Paired {
                 reply: body,
                 controller,

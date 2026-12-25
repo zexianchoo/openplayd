@@ -1,8 +1,7 @@
 //! Negotiates screen video on a connection that already holds a pairing grant.
 //!
-//! Video only. Sound, the shared clock and output selection are not built, so
-//! nothing advertises this and the binary has no option for it. The order of
-//! steps was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`,
+//! Video only: sound and the shared clock are not built. `--mirror` is the only
+//! option that enables or advertises this. The order of steps was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`,
 //! then a stream `SETUP`.
 mod plist;
 mod stream;
@@ -182,6 +181,23 @@ impl<'a> Session<'a> {
         reply.insert("streams".into(), Value::Array(vec![entry.into()]));
         encode(reply)
     }
+}
+
+/// The one screen that `/info` describes. Without it, a real Mac pairs and then
+/// gives up before asking for video. These are the values that Mac accepted, and
+/// the identifier is the one UxPlay sends.
+pub fn displays() -> Value {
+    let mut display = Dictionary::new();
+    for (key, value) in [
+        ("widthPixels", 1920_u64),
+        ("heightPixels", 1080),
+        ("maxFPS", 30),
+        ("features", 14),
+    ] {
+        display.insert(key.into(), value.into());
+    }
+    display.insert("uuid".into(), "e0ff8a27-6738-3d56-8a16-cc53aacee925".into());
+    Value::Array(vec![display.into()])
 }
 
 fn encode(reply: Dictionary) -> Result<Response, Status> {
