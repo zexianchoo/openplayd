@@ -23,12 +23,14 @@ required-features = ["discovery", "pairing"]
 gstreamer = ["dep:gstreamer-app"]
 discovery = ["dep:if-addrs", "dep:mdns-sd", "dep:socket2"]
 pairing = ["dep:cidermill-airplay", "dep:plist", "dep:x25519-dalek"]
-mirroring = ["pairing", "dep:chacha20poly1305", "cidermill-airplay/mirror"]
+mirroring = ["pairing", "dep:chacha20poly1305", "dep:rusty_aac", "cidermill-airplay/mirror"]
 
 [dependencies]
 cidermill-airplay = { version = "=0.10.0", default-features = false, optional = true }
 chacha20poly1305 = { version = "0.11", optional = true }
 ctrlc = "3.5.4"
+# Reviewed at this version. Without `simd`, its 480-sample AAC-ELD path has no unsafe code.
+rusty_aac = { version = "=2.3.1", default-features = false, optional = true }
 plist = { version = "1", optional = true }
 x25519-dalek = { version = "3", optional = true }
 if-addrs = { version = "0.15", optional = true }

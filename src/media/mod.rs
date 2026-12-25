@@ -2,6 +2,8 @@
 mod audio;
 pub mod av;
 mod clock;
+#[cfg(feature = "mirroring")]
+pub mod eld;
 mod jitter;
 mod rtp;
 #[cfg(feature = "mirroring")]

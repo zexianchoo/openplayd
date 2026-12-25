@@ -69,6 +69,13 @@ pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<Socket
     }
 }
 
+/// As [`native_address`], then an optional `--sound` that asks for a sound output.
+pub fn mirror_options(args: impl Iterator<Item = OsString>) -> Result<(SocketAddr, bool), ()> {
+    let mut args: Vec<_> = args.collect();
+    let sound = args.pop_if(|last| last == "--sound").is_some();
+    Ok((native_address(args.into_iter())?, sound))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +140,25 @@ mod tests {
         ] {
             assert!(native(args).is_err());
         }
+    }
+
+    #[test]
+    fn mirrored_sound_needs_its_own_flag() {
+        let mirror = |args: &[&str]| mirror_options(args.iter().map(OsString::from));
+        let addr = "192.0.2.5:0";
+        let parsed = addr.parse().unwrap();
+        assert_eq!(mirror(&["--bind", addr]), Ok((parsed, false)));
+        assert_eq!(mirror(&["--bind", addr, "--sound"]), Ok((parsed, true)));
+        for args in [
+            &["--sound"][..],
+            &["--bind", "--sound"],
+            &["--sound", "--bind", addr],
+            &["--bind", addr, "--sound", "--sound"],
+        ] {
+            assert!(mirror(args).is_err());
+        }
+        let native = ["--bind", addr, "--sound"].map(OsString::from);
+        assert!(native_address(native.into_iter()).is_err());
     }
 
     #[test]

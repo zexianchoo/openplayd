@@ -16,8 +16,9 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info`, and hands media requests to `src/mirror/` only when built and enabled |
-| `src/mirror/` | Video-only mirror negotiation, plist bounds, timing requests and worker teardown behind `mirroring`. Enabled and advertised only by `--mirror` |
-| `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing` |
+| `src/mirror/` | Mirror video and sound negotiation, plist bounds, timing requests, peer-only UDP audio and worker teardown behind `mirroring`. Enabled only by `--mirror`, with sound only by `--sound` and never advertised. No A/V sync |
+| `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing`. Adds simulated mirror video and sound sessions with `mirroring` |
+| `tests/eld_tones.bin` | Synthetic AAC-ELD tones, 12 length-prefixed frames shared by the decoder and session tests |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
 | `src/lib.rs` | Library exports and per-connection entry point |
@@ -45,11 +46,11 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
 | `openspec/changes/implement-m8-pairing/` | Native provider review, wire contract, integration and outstanding physical pairing evidence |
-| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout, generation reset, and mirror video and audio packet decryption behind `mirroring` |
+| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout, generation reset, and mirror video and audio packet decryption and contained AAC-ELD decoding behind `mirroring` |
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
-| `src/output/` | Paired audio and video contracts, null counters, optional bounded GStreamer PCM and RGBA adapters and one bounded `ffplay` window behind `mirroring` |
+| `src/output/` | Paired audio and video contracts, null counters, optional bounded GStreamer PCM and RGBA adapters and bounded `ffplay` processes for one window and one sound stream behind `mirroring` |
 | `tests/gstreamer.rs` | Headless native PCM and video timing, backpressure, session control, failure and cleanup tests |
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |

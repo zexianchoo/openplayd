@@ -1,5 +1,7 @@
-//! Shows mirrored H.264 in an `ffplay` window, one at a time. Writes only
-//! queue, so a stalled player ends its session instead of blocking teardown.
+//! Shows mirrored H.264 in an `ffplay` window and plays mirrored sound with a
+//! second `ffplay`, one of each at a time. Writes only queue, so a stalled player
+//! cannot block teardown.
+use crate::media::eld;
 use std::{
     ffi::OsString,
     io::{self, Write},
@@ -17,6 +19,10 @@ use std::{
 /// so more than this ends the session.
 const QUEUE_LIMIT: usize = 32 * 1024 * 1024;
 
+/// Sound waiting for the player, about 370 ms. Later sound is dropped until there
+/// is room, so a stall cannot build up a growing delay.
+const SOUND_LIMIT: usize = 64 * 1024;
+
 /// Raw H.264 has no timestamps, and `ffplay` draws nothing without them. A rate
 /// above the sender's makes it draw each frame as soon as it arrives. `-autoexit`
 /// closes the window if this process dies without cleaning up.
@@ -24,9 +30,21 @@ const ARGS: &str = "-hide_banner -loglevel quiet -autoexit -flags low_delay -pro
                     -analyzeduration 0 -framerate 60 -sync video -vf setpts=N/60/TB \
                     -x 960 -y 540 -window_title openplayd -f h264 -i -";
 
+/// The sample format is in the WAV header, because the options that set it
+/// differ between FFmpeg versions.
+const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -nodisp -fflags nobuffer -probesize 32 \
+                          -analyzeduration 0 -f wav -i -";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Media {
+    Video,
+    Sound,
+}
+
 /// A player program that has been found to run.
 pub struct Player {
     program: OsString,
+    media: Media,
     busy: Arc<AtomicBool>,
 }
 
@@ -45,18 +63,32 @@ impl Player {
         }
         Ok(Self {
             program,
+            media: Media::Video,
             busy: Arc::default(),
         })
     }
 
-    /// Opens the window. Fails while another one from this player is open.
+    /// The same program for the PCM of [`eld`], on the system's sound output.
+    pub fn for_sound(&self) -> Self {
+        Self {
+            program: self.program.clone(),
+            media: Media::Sound,
+            busy: Arc::default(),
+        }
+    }
+
+    /// Starts the program. Fails while another one from this player is open.
     pub fn open(&self) -> io::Result<Window> {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(io::ErrorKind::ResourceBusy.into());
         }
         let claim = Arc::new(Claim(self.busy.clone()));
+        let args = match self.media {
+            Media::Video => ARGS,
+            Media::Sound => SOUND_ARGS,
+        };
         let mut child = Command::new(&self.program)
-            .args(ARGS.split_ascii_whitespace())
+            .args(args.split_ascii_whitespace())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -66,6 +98,7 @@ impl Player {
             child,
             queue: None,
             queued: Arc::default(),
+            media: self.media,
             worker: None,
             _claim: claim.clone(),
         };
@@ -83,8 +116,23 @@ impl Player {
             }
         })?);
         window.queue = Some(queue);
+        if self.media == Media::Sound {
+            window.write_all(&wav_header())?;
+        }
         Ok(window)
     }
+}
+
+/// A WAV header for a stream of unknown length.
+fn wav_header() -> [u8; 44] {
+    let frame = eld::CHANNELS * 2;
+    let mut header = *b"RIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0........\
+                       ....\x10\0data\xff\xff\xff\xff";
+    header[22..24].copy_from_slice(&eld::CHANNELS.to_le_bytes());
+    header[24..28].copy_from_slice(&eld::RATE.to_le_bytes());
+    header[28..32].copy_from_slice(&(eld::RATE * u32::from(frame)).to_le_bytes());
+    header[32..34].copy_from_slice(&frame.to_le_bytes());
+    header
 }
 
 struct Claim(Arc<AtomicBool>);
@@ -95,11 +143,12 @@ impl Drop for Claim {
     }
 }
 
-/// Dropping this closes the window and discards queued video.
+/// Dropping this stops the player and discards what is queued.
 pub struct Window {
     child: Child,
     queue: Option<Sender<Vec<u8>>>,
     queued: Arc<AtomicUsize>,
+    media: Media,
     worker: Option<JoinHandle<()>>,
     /// Shared with the worker. Another window cannot open until both are done.
     _claim: Arc<Claim>,
@@ -108,8 +157,18 @@ pub struct Window {
 impl Write for Window {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         // This is the only place that adds, so the limit cannot be overrun.
-        if self.queued.load(Ordering::SeqCst) + bytes.len() > QUEUE_LIMIT {
-            return Err(io::ErrorKind::TimedOut.into());
+        let queued = self.queued.load(Ordering::SeqCst) + bytes.len();
+        match self.media {
+            Media::Video if queued > QUEUE_LIMIT => return Err(io::ErrorKind::TimedOut.into()),
+            Media::Sound if queued > SOUND_LIMIT => {
+                // The worker ends when the player does, and then nothing drains.
+                if self.worker.as_ref().is_none_or(|w| w.is_finished()) {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                // Each write is whole samples, so dropping one keeps the rest aligned.
+                return Ok(bytes.len());
+            }
+            _ => {}
         }
         self.queued.fetch_add(bytes.len(), Ordering::SeqCst);
         self.queue
@@ -204,6 +263,57 @@ mod tests {
         drop(window);
         assert!(start.elapsed() < Duration::from_secs(10));
         drop(player.open().unwrap());
+    }
+
+    #[test]
+    fn stalled_sound_is_dropped_and_closes_promptly() {
+        let script = Script::new("mute", "exec sleep 60");
+        let player = script.player().for_sound();
+        let start = Instant::now();
+        let mut sound = player.open().unwrap();
+        for _ in 0..1000 {
+            sound.write_all(&[0; size_of::<eld::Pcm>()]).unwrap();
+        }
+        assert!(sound.queued.load(Ordering::SeqCst) <= SOUND_LIMIT);
+        drop(sound);
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    /// Found by QA: a queue that was full when the player exited never drained,
+    /// so every later write was taken for a stall and dropped.
+    #[test]
+    fn sound_fails_once_a_stalled_player_exits() {
+        let script = Script::new("stall-exit", "exec sleep 1");
+        let mut sound = script.player().for_sound().open().unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while sound.write_all(&[0; size_of::<eld::Pcm>()]).is_ok() {
+            assert!(Instant::now() < end, "writes never failed");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn sound_reaches_the_player_as_a_wav_stream() {
+        let name = format!("openplayd-sound-{}.wav", std::process::id());
+        let copy = std::env::temp_dir().join(name);
+        let script = Script::new("wav", &format!("exec cat > '{}'", copy.display()));
+        let mut sound = script.player().for_sound().open().unwrap();
+        sound.write_all(&[1, 2, 3, 4]).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut written = Vec::new();
+        while written.len() < 48 && Instant::now() < end {
+            written = fs::read(&copy).unwrap_or_default();
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(sound);
+        let _ = fs::remove_file(&copy);
+        assert_eq!(written.len(), 48);
+        assert_eq!(&written[..4], b"RIFF");
+        // PCM, 2 channels, 44100 Hz, 176400 bytes/s, 4 bytes per frame, 16 bits.
+        let format = [1, 0, 2, 0, 0x44, 0xac, 0, 0, 0x10, 0xb1, 2, 0, 4, 0, 16, 0];
+        assert_eq!(written[20..36], format);
+        assert_eq!(&written[36..40], b"data");
+        assert_eq!(written[44..], [1, 2, 3, 4]);
     }
 
     #[test]

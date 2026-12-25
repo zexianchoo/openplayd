@@ -2,7 +2,7 @@ mod config;
 mod diagnostics;
 mod ingress;
 
-use config::{Capabilities, Config, Endpoint, MAX_CONNECTIONS, native_address};
+use config::{Capabilities, Config, Endpoint, MAX_CONNECTIONS, mirror_options, native_address};
 use diagnostics::Event;
 use std::{
     env,
@@ -42,13 +42,15 @@ fn main() -> ExitCode {
         return ingress::run(args.skip(1));
     }
     let result = if matches!(mode, Some("--native" | "--mirror")) {
-        let mirror = mode == Some("--mirror");
-        native_address(args.skip(1))
-            .map_err(|()| match mirror {
-                true => Event::MirrorUsage,
-                false => Event::NativeUsage,
-            })
-            .and_then(|addr| run_native(addr, mirror, diagnostics::stderr))
+        let options = match mode {
+            Some("--mirror") => mirror_options(args.skip(1))
+                .map(|(addr, sound)| (addr, Some(Mirror { sound })))
+                .map_err(|()| Event::MirrorUsage),
+            _ => native_address(args.skip(1))
+                .map(|addr| (addr, None))
+                .map_err(|()| Event::NativeUsage),
+        };
+        options.and_then(|(addr, mirror)| run_native(addr, mirror, diagnostics::stderr))
     } else {
         Config::parse(args)
             .map_err(|_| Event::Usage)
@@ -74,16 +76,25 @@ fn stop_signal() -> Result<mpsc::Receiver<()>, Event> {
     Ok(stopped)
 }
 
+/// What `--mirror` was asked for.
+struct Mirror {
+    #[cfg_attr(
+        not(all(feature = "discovery", feature = "mirroring")),
+        expect(dead_code, reason = "refused in this build")
+    )]
+    sound: bool,
+}
+
 #[cfg(not(all(feature = "discovery", feature = "pairing")))]
-fn run_native(_: SocketAddr, mirror: bool, _: fn(Event)) -> Result<(), Event> {
+fn run_native(_: SocketAddr, mirror: Option<Mirror>, _: fn(Event)) -> Result<(), Event> {
     Err(match mirror {
-        true => Event::MirrorUnavailable,
-        false => Event::NativeUnavailable,
+        Some(_) => Event::MirrorUnavailable,
+        None => Event::NativeUnavailable,
     })
 }
 
 #[cfg(all(feature = "discovery", feature = "pairing"))]
-fn run_native(addr: SocketAddr, mirror: bool, log: fn(Event)) -> Result<(), Event> {
+fn run_native(addr: SocketAddr, mirror: Option<Mirror>, log: fn(Event)) -> Result<(), Event> {
     use openplayd::{discovery::AdvertisedListener, native::Receiver};
     use std::io::{IsTerminal, Write};
 
@@ -96,8 +107,8 @@ fn run_native(addr: SocketAddr, mirror: bool, log: fn(Event)) -> Result<(), Even
         let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
     });
     let receiver = std::sync::Arc::new(match mirror {
-        true => with_window(receiver)?,
-        false => receiver,
+        Some(mirror) => with_players(receiver, mirror)?,
+        None => receiver,
     });
     let identity = receiver.identity().map_err(|_| Event::NativeUnavailable)?;
     let listener =
@@ -106,17 +117,29 @@ fn run_native(addr: SocketAddr, mirror: bool, log: fn(Event)) -> Result<(), Even
 }
 
 #[cfg(all(feature = "discovery", feature = "mirroring"))]
-fn with_window(
+fn with_players(
     receiver: openplayd::native::Receiver,
+    mirror: Mirror,
 ) -> Result<openplayd::native::Receiver, Event> {
-    use openplayd::{mirror::Output, output::player::Player};
+    use openplayd::{
+        mirror::{OpenOutput, Output, Outputs},
+        output::player::Player,
+    };
 
     let player = Player::find("ffplay").map_err(|_| Event::PlayerMissing)?;
-    Ok(receiver.with_mirroring(Box::new(move || Ok(Box::new(player.open()?) as Output))))
+    let opens =
+        |player: Player| -> OpenOutput { Box::new(move || Ok(Box::new(player.open()?) as Output)) };
+    Ok(receiver.with_mirroring(Outputs {
+        sound: mirror.sound.then(|| opens(player.for_sound())),
+        video: opens(player),
+    }))
 }
 
 #[cfg(all(feature = "discovery", feature = "pairing", not(feature = "mirroring")))]
-fn with_window(_: openplayd::native::Receiver) -> Result<openplayd::native::Receiver, Event> {
+fn with_players(
+    _: openplayd::native::Receiver,
+    _: Mirror,
+) -> Result<openplayd::native::Receiver, Event> {
     Err(Event::MirrorUnavailable)
 }
 
