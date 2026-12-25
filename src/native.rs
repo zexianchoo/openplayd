@@ -18,6 +18,9 @@ use std::{
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 /// A connection must pair again after this long.
 const GRANT_LIFETIME: Duration = Duration::from_secs(4 * 3600);
+/// Longest single wait on an authorized connection. A failed video worker closes
+/// the socket, and Windows may not wake a read that is already blocked.
+const CLOSE_POLL: Duration = Duration::from_secs(1);
 
 /// One pairing identity shared by every connection of this process.
 pub struct Receiver {
@@ -260,7 +263,7 @@ impl Receiver {
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            socket.set_read_timeout(Some(remaining))?;
+            socket.set_read_timeout(Some(remaining.min(CLOSE_POLL)))?;
             match socket.read(&mut chunk) {
                 Ok(0) if started.is_none() => return Ok(()),
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
