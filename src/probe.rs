@@ -1,14 +1,21 @@
 //! TEMPORARY M9 experiment. Not for `main`.
 //!
-//! Answers just enough after pairing to learn what an Apple sender asks for:
-//! `/fp-setup`, `ekey` and stream types. It never decrypts or plays media and
-//! prints only fixed names, never values from the sender.
+//! Answers just enough after pairing to learn what an Apple sender asks for.
+//! With `OPENPLAYD_PROBE_FAIRPLAY` it also answers `/fp-setup`, unwraps `ekey`
+//! and checks that a few seconds of video decrypt to valid H.264. Frames are
+//! counted and dropped, never decoded, shown or saved. Keys are never printed.
+use crate::auth::fairplay::FairPlaySession;
 use crate::control::native::label;
 use crate::transport::native::write_by;
-use cidermill_airplay::cipher::EncryptedTransport;
+use cidermill_airplay::{
+    cipher::EncryptedTransport,
+    mirror::{MirrorEvent, MirrorKey, MirrorStreamReader, StreamKey, setup::integer},
+    pairing::SessionKeys,
+};
 use std::{
     io::{self, Read},
-    net::{IpAddr, TcpListener, TcpStream, UdpSocket},
+    net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -70,40 +77,125 @@ pub fn features() -> u64 {
     } else {
         crate::discovery::native::PROBE_FEATURES
     };
-    base | extra
+    let unwraps = if fairplay() { 1 << 14 } else { 0 };
+    base | extra | unwraps
 }
 
 pub fn note(text: &str) {
     eprintln!("probe: {text}");
 }
 
-fn describe_setup(body: &[u8]) -> Vec<u64> {
-    let Ok(plist::Value::Dictionary(dict)) = plist::Value::from_reader(io::Cursor::new(body))
-    else {
-        note("SETUP body is not a plist dictionary");
-        return Vec::new();
-    };
-    let streams: Vec<u64> = dict
-        .get("streams")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-        .take(8)
-        .filter_map(|s| s.as_dictionary()?.get("type")?.as_unsigned_integer())
-        .collect();
-    if streams.is_empty() {
-        for key in ["ekey", "eiv", "isScreenMirroringSession", "timingProtocol"] {
-            let present = if dict.contains_key(key) {
-                "present"
-            } else {
-                "absent"
-            };
-            note(&format!("session SETUP {key}: {present}"));
-        }
-    } else {
-        note(&format!("stream SETUP types: {streams:?}"));
+fn fairplay() -> bool {
+    std::env::var_os("OPENPLAYD_PROBE_FAIRPLAY").is_some()
+}
+
+fn describe_setup(dict: &plist::Dictionary) {
+    for key in ["ekey", "eiv", "isScreenMirroringSession", "timingPort"] {
+        let present = if dict.contains_key(key) {
+            "present"
+        } else {
+            "absent"
+        };
+        note(&format!("session SETUP {key}: {present}"));
     }
-    streams
+    let timing = match dict.get("timingProtocol").and_then(|v| v.as_string()) {
+        Some("NTP") => "NTP",
+        Some("PTP") => "PTP",
+        Some("None") => "None",
+        Some(_) => "other",
+        None => "absent",
+    };
+    note(&format!("session SETUP timingProtocol: {timing}"));
+}
+
+/// Asks the sender for its clock every two seconds, as a mirroring receiver does.
+fn ask_time(socket: UdpSocket, sender: SocketAddr, end: Instant) {
+    let start = Instant::now();
+    let mut heard = false;
+    let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
+    while Instant::now() < end {
+        let mut packet = [0; 32];
+        packet[..4].copy_from_slice(&[0x80, 0xd2, 0x00, 0x07]);
+        let at = start.elapsed();
+        let fraction = (u64::from(at.subsec_nanos()) << 32) / 1_000_000_000;
+        packet[24..].copy_from_slice(&(((at.as_secs() + 1) << 32) | fraction).to_be_bytes());
+        if socket.send_to(&packet, sender).is_err() {
+            return;
+        }
+        let mut answer = [0; 128];
+        if socket.recv_from(&mut answer).is_ok() && !heard {
+            heard = true;
+            note("timing: the sender answers");
+        }
+        thread::sleep(Duration::from_secs(2).min(end.saturating_duration_since(Instant::now())));
+    }
+}
+
+/// Reads the video connection and reports only sizes and counts. A wrong key is
+/// caught because every decrypted payload must split into whole NAL units.
+fn watch(listener: &TcpListener, key: &StreamKey, end: Instant) {
+    let mut reader = MirrorStreamReader::new(key);
+    if read_video(listener, &mut reader, end).is_err() {
+        note("video: connection ended or timed out");
+    }
+    note(&format!("video: {:?}", reader.stats()));
+}
+
+fn read_video(
+    listener: &TcpListener,
+    reader: &mut MirrorStreamReader,
+    end: Instant,
+) -> io::Result<()> {
+    let start = Instant::now();
+    listener.set_nonblocking(true)?;
+    let mut socket = loop {
+        match listener.accept() {
+            Ok((socket, _)) => break socket,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < end => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    socket.set_nonblocking(false)?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    note("video: the sender connected");
+    let mut chunk = vec![0; LIMIT];
+    let mut first = true;
+    while Instant::now() < end {
+        let count = socket.read(&mut chunk)?;
+        if count == 0 {
+            note("video: the sender closed the stream");
+            break;
+        }
+        if reader.feed(&chunk[..count], start.elapsed()).is_err() {
+            note("video: REJECTED, bad format, over a limit or wrong key");
+            break;
+        }
+        while let Some(event) = reader.poll_event() {
+            match event {
+                MirrorEvent::CodecConfig { sps, .. } => {
+                    note(&format!("video: codec record {sps:?}"));
+                }
+                MirrorEvent::Frame { .. } if first => {
+                    first = false;
+                    note("video: FIRST FRAME decrypted to valid H.264");
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn typed(cseq: &str, media: &str, body: &[u8]) -> Vec<u8> {
+    let mut wire = format!(
+        "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nContent-Type: {media}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    wire.extend_from_slice(body);
+    wire
 }
 
 fn reply(cseq: &str, status: &str, body: &[u8]) -> Vec<u8> {
@@ -121,14 +213,18 @@ fn reply(cseq: &str, status: &str, body: &[u8]) -> Vec<u8> {
 pub fn observe(
     mut socket: TcpStream,
     mut channel: EncryptedTransport,
+    keys: &SessionKeys,
     info: &[u8],
 ) -> io::Result<()> {
     note("PAIRED: the sender verified and switched to encryption");
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + Duration::from_secs(if fairplay() { 25 } else { 60 });
     let local: IpAddr = socket.local_addr()?.ip();
     // Held open so the ports in the session reply stay reachable.
     let events = TcpListener::bind((local, 0))?;
     let timing = UdpSocket::bind((local, 0))?;
+    let mut unwrap = FairPlaySession::new();
+    let mut base: Option<MirrorKey> = None;
+    let mut held: Vec<UdpSocket> = Vec::new();
     let mut plain = Vec::new();
     let mut chunk = [0; 4096];
     loop {
@@ -172,21 +268,89 @@ pub fn observe(
             let mut done = false;
             let response = if name.starts_with("GET /info ") {
                 reply(&cseq, "200 OK", info)
-            } else if name.starts_with("SETUP ") {
-                if describe_setup(&body).is_empty() {
-                    let mut dict = plist::Dictionary::new();
-                    dict.insert("eventPort".into(), events.local_addr()?.port().into());
-                    dict.insert("timingPort".into(), timing.local_addr()?.port().into());
-                    let mut out = Vec::new();
-                    plist::Value::Dictionary(dict)
-                        .to_writer_binary(&mut out)
-                        .map_err(|_| io::ErrorKind::InvalidData)?;
-                    reply(&cseq, "200 OK", &out)
+            } else if fairplay() && name.starts_with("POST /fp-setup ") {
+                let answer = if body.len() == 16 {
+                    unwrap.setup(&body).map(|r| r.to_vec())
                 } else {
-                    // The experiment ends here. No media is accepted.
+                    unwrap.handshake(&body).map(|r| r.to_vec())
+                };
+                if let Ok(out) = answer {
+                    note("FairPlay: step answered");
+                    typed(&cseq, "application/octet-stream", &out)
+                } else {
+                    note("FairPlay: step REFUSED");
                     done = true;
-                    reply(&cseq, "501 Not Implemented", b"")
+                    reply(&cseq, "400 Bad Request", b"")
                 }
+            } else if name.starts_with("SETUP ") {
+                let Ok(plist::Value::Dictionary(dict)) =
+                    plist::Value::from_reader(io::Cursor::new(&body))
+                else {
+                    note("SETUP body is not a plist dictionary");
+                    return Ok(());
+                };
+                let mut out = plist::Dictionary::new();
+                if let Some(streams) = dict.get("streams").and_then(|v| v.as_array()) {
+                    let mut answers = Vec::new();
+                    for stream in streams.iter().take(8).filter_map(|s| s.as_dictionary()) {
+                        let kind = stream.get("type").and_then(integer).unwrap_or(0);
+                        note(&format!("stream SETUP type {kind}"));
+                        let mut entry = plist::Dictionary::new();
+                        entry.insert("type".into(), kind.into());
+                        let id = stream.get("streamConnectionID").and_then(integer);
+                        if let (110, Some(id), Some(base)) = (kind, id, &base) {
+                            let video = TcpListener::bind((local, 0))?;
+                            entry.insert("dataPort".into(), video.local_addr()?.port().into());
+                            let key = base.stream(id);
+                            let stop = end.min(Instant::now() + Duration::from_secs(15));
+                            thread::spawn(move || watch(&video, &key, stop));
+                        } else if kind == 96 {
+                            // Accepted and ignored, so audio cannot stop the video test.
+                            for port in ["dataPort", "controlPort"] {
+                                let audio = UdpSocket::bind((local, 0))?;
+                                entry.insert(port.into(), audio.local_addr()?.port().into());
+                                held.push(audio);
+                            }
+                        } else {
+                            note("stream type not handled, or no key for it");
+                            done = true;
+                        }
+                        answers.push(entry.into());
+                    }
+                    out.insert("streams".into(), plist::Value::Array(answers));
+                } else {
+                    describe_setup(&dict);
+                    if let Some(wrapped) = dict.get("ekey").and_then(|v| v.as_data()) {
+                        base = unwrap
+                            .decrypt(wrapped)
+                            .ok()
+                            .map(|key| MirrorKey::from_session_key(&key, &keys.shared_secret));
+                        note(if base.is_some() {
+                            "FairPlay: ekey accepted, not yet proven right"
+                        } else {
+                            "FairPlay: ekey NOT unwrapped"
+                        });
+                    }
+                    let port = dict.get("timingPort").and_then(integer);
+                    if let Some(port) = port.and_then(|p| u16::try_from(p).ok()) {
+                        let sender = SocketAddr::new(socket.peer_addr()?.ip(), port);
+                        let clock = timing.try_clone()?;
+                        thread::spawn(move || ask_time(clock, sender, end));
+                    }
+                    out.insert("eventPort".into(), events.local_addr()?.port().into());
+                    out.insert("timingPort".into(), timing.local_addr()?.port().into());
+                }
+                if done {
+                    reply(&cseq, "501 Not Implemented", b"")
+                } else {
+                    let mut wire = Vec::new();
+                    plist::Value::Dictionary(out)
+                        .to_writer_binary(&mut wire)
+                        .map_err(|_| io::ErrorKind::InvalidData)?;
+                    reply(&cseq, "200 OK", &wire)
+                }
+            } else if name.starts_with("GET_PARAMETER ") {
+                typed(&cseq, "text/parameters", b"volume: 0.0\r\n")
             } else if name.contains("-setup") {
                 done = true;
                 reply(&cseq, "404 Not Found", b"")

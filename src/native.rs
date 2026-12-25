@@ -8,7 +8,7 @@ use crate::{
     session::{Command, ConnectionId, Phase, Registry, SessionId, Shutdown, State},
     transport::native::{MAX_IDLE, NativeControl, REQUEST_LIMIT, write_by},
 };
-use cidermill_airplay::cipher::EncryptedTransport;
+use cidermill_airplay::{cipher::EncryptedTransport, pairing::SessionKeys};
 use std::{
     io::{self, Read},
     net::TcpStream,
@@ -119,11 +119,11 @@ impl Receiver {
             probe::note("new connection");
         }
         match self.authorize(control, requests, &mut sessions, &id)? {
-            Some((socket, channel)) if self.probe => {
+            Some((socket, channel, keys)) if self.probe => {
                 let info = self.info_body()?;
-                probe::observe(socket, channel, &info)
+                probe::observe(socket, channel, &keys, &info)
             }
-            Some((socket, channel)) => self.authorized(socket, channel, &mut sessions, &id),
+            Some((socket, channel, _)) => self.authorized(socket, channel, &mut sessions, &id),
             None => Ok(()),
         }
     }
@@ -134,7 +134,7 @@ impl Receiver {
         mut requests: Requests,
         sessions: &mut Sessions,
         id: &SessionId,
-    ) -> io::Result<Option<(TcpStream, EncryptedTransport)>> {
+    ) -> io::Result<Option<(TcpStream, EncryptedTransport, SessionKeys)>> {
         loop {
             let received = control.receive(MAX_IDLE);
             if self.probe {
@@ -191,14 +191,14 @@ impl Receiver {
             } else {
                 Response::with_body(status, MediaType::OctetStream, reply.body)
             };
-            if let Some(channel) = reply.channel {
+            if let (Some(channel), Some(keys)) = (reply.channel, reply.keys) {
                 // The registry decides before the sender learns it succeeded.
                 sessions.advance_to(now).map_err(|_| denied())?;
                 if sessions.state(id) != Some(State::Ready) {
                     return Err(denied());
                 }
                 control.reply(&response)?;
-                return Ok(Some((control.into_encrypted()?, channel)));
+                return Ok(Some((control.into_encrypted()?, channel, keys)));
             }
             // A refusal still has to reach the sender before cleanup closes it.
             control.reply(&response)?;

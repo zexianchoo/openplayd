@@ -25,7 +25,7 @@ discovery = ["dep:if-addrs", "dep:mdns-sd", "dep:socket2"]
 pairing = ["dep:cidermill-airplay", "dep:plist", "dep:x25519-dalek"]
 
 [dependencies]
-cidermill-airplay = { version = "=0.10.0", default-features = false, optional = true }
+cidermill-airplay = { version = "=0.10.0", default-features = false, features = ["mirror"], optional = true }
 ctrlc = "3.5.4"
 plist = { version = "1", optional = true }
 x25519-dalek = { version = "3", optional = true }

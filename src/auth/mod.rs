@@ -2,6 +2,8 @@
 use std::{task::Poll, time::Duration};
 
 #[cfg(feature = "pairing")]
+pub mod fairplay;
+#[cfg(feature = "pairing")]
 pub mod native;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
