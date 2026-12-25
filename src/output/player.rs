@@ -348,7 +348,7 @@ mod tests {
         // The player starts reading only after the window has closed.
         let body = format!("(sleep 3; exec cat > '{}') <&0\nexit 0", copy.display());
         let script = Script::new("queue", &body);
-        let player = Player::find(&script.0).unwrap();
+        let player = script.player();
         let mut window = player.open().unwrap();
         for _ in 0..16 {
             window.write_all(&vec![0; 1024 * 1024]).unwrap();
