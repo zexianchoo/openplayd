@@ -72,9 +72,10 @@ impl Receiver {
     /// TEMPORARY M9 experiment: advertise screen mirroring and record requests.
     pub fn mirroring_probe(show_pin: impl Fn(&str) + Send + Sync + 'static) -> Self {
         let mut receiver = Self::new(show_pin);
-        receiver.pairing = Pairing::new(receiver.grant_lifetime)
-            .describe(probe::features(), MODEL)
-            .with_short_pin();
+        receiver.pairing = Pairing::new(receiver.grant_lifetime).describe(probe::features(), MODEL);
+        if std::env::var_os("OPENPLAYD_PROBE_LONG_PIN").is_none() {
+            receiver.pairing = receiver.pairing.with_short_pin();
+        }
         receiver.probe = true;
         probe::HEADERS.store(true, std::sync::atomic::Ordering::Relaxed);
         receiver

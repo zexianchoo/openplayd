@@ -18,6 +18,7 @@ const LIMIT: usize = 64 * 1024;
 pub static HEADERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Header names only. `User-Agent` also keeps its value: it is a software version.
+/// So does the list of PIN lengths, if it is only digits and separators.
 pub fn note_header(name: &str, value: &str) {
     if HEADERS.load(std::sync::atomic::Ordering::Relaxed) {
         let name: String = name.chars().take(48).collect();
@@ -26,6 +27,13 @@ pub fn note_header(name: &str, value: &str) {
                 "header {name}: {}",
                 value.chars().take(48).collect::<String>()
             ));
+        } else if name.eq_ignore_ascii_case("X-Apple-SupportedPINLengths")
+            && value.len() <= 16
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b", ;-[]".contains(&b))
+        {
+            note(&format!("header {name}: {value}"));
         } else {
             note(&format!("header {name}"));
         }
@@ -43,7 +51,12 @@ pub fn features() -> u64 {
         Some("51") => 1 << 51,
         _ => 0,
     };
-    crate::discovery::native::PROBE_FEATURES | extra
+    let base = if std::env::var_os("OPENPLAYD_PROBE_MINIMAL").is_some() {
+        crate::discovery::native::FEATURES | 1 << 7 | 1 << 30 | 1 << 40
+    } else {
+        crate::discovery::native::PROBE_FEATURES
+    };
+    base | extra
 }
 
 pub fn note(text: &str) {
