@@ -2,7 +2,7 @@
 
 **Issue #8: T7 blocked.** No AirPlay sender, media backend or receiver OS is certified. The current [wire contract](openspec/specs/rtsp-control/spec.md) covers local, bodyless RTSP with OPTIONS only. This is a working record for the [release checklist](MAINTAINING.md#m7-release-checklist-issue-8), not a release or a completed sign-off.
 
-`main` can neither mirror a screen nor play media from an Apple device. Opt-in PIN pairing is in `main`, but that build has not been shown to pair with an Apple device. A temporary probe has paired with one real Mac and shown its screen, as described next.
+No Apple device has been shown to work with `main`. Opt-in PIN pairing and an experimental, silent `--mirror` mode are included, but both have only been tested with simulated senders. A temporary probe has paired with one real Mac and shown its screen, as described next.
 
 ## Temporary probe with a real Mac
 

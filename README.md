@@ -4,7 +4,7 @@
 
 Credit for the original receiver goes to [antimof](https://github.com/antimof/UxPlay), [FDH2](https://github.com/FDH2/UxPlay) and [the UxPlay contributors and predecessor projects](https://github.com/FDH2/UxPlay#uxplay-authors). We're rebuilding the C/C++ receiver in Rust, not claiming the original work as ours. This is not an official UxPlay release.
 
-**Not yet an AirPlay replacement.** You cannot mirror an iPhone or Mac with it today.
+**Not yet an AirPlay replacement.** No iPhone or Mac is supported today.
 
 ## What works today
 
@@ -14,7 +14,7 @@ Credit for the original receiver goes to [antimof](https://github.com/antimof/Ux
 | Audio or video from a local program | Works for one unencrypted stream at a time. |
 | Local HLS recording to a player | Works for simple, unprotected recordings. |
 | PIN pairing | Experimental and opt-in. This build has not been shown to pair with an Apple device. |
-| Screen mirroring | Does not work. Two parts are merged, but nothing uses them yet. |
+| Screen mirroring | Experimental, opt-in and silent. This build has only been tested with a simulated sender, not an Apple device. |
 | Playing sound or video from an Apple device | Does not work. |
 
 **One real Mac has worked with a test build.** On December 25, 2026, a temporary build on the `m9/probe` branch paired with a Mac and showed its desktop in a window. That code is not in `main`. The screen was static, so the test does not show motion or delay. Sound, screen rotation, reconnecting, long runs and iPhone mirroring are untested. See the [compatibility report](COMPATIBILITY.md#temporary-probe-with-a-real-mac) for details.
@@ -96,9 +96,11 @@ Experimental. This mode has not been shown to pair with a real iPhone or Mac. Th
 
 On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. On macOS the app running it needs Local Network access, otherwise startup reports that it cannot announce. After pairing there is nothing to play: every media request is refused. Pairings are never saved, so each connection needs a new PIN. An iPhone or Mac may not list a receiver that offers no media.
 
-### The `mirroring` build feature
+### Try screen mirroring
 
-This feature compiles two parts that screen mirroring needs: the replies to Apple's `/fp-setup` request, and video decryption using a key from the pairing. It does nothing for users yet. No mode uses or advertises these parts, so building with it does not let you mirror. The [M9 tasks](openspec/changes/implement-m9-mirroring/tasks.md) list what is left.
+Experimental, with no sound, and not yet tried with a real iPhone or Mac. Install FFmpeg, which includes `ffplay`. On a trusted LAN, run `cargo run --release --locked --features discovery,mirroring -- --mirror --bind <local-ip>:7000` in a terminal. Type the four-digit PIN from that terminal on the sender. The screen should open in an `ffplay` window, one at a time. Closing the window ends the session.
+
+This mode advertises buffered audio although it plays none, because the one Mac we tested would not pair without it. The [M9 tasks](openspec/changes/implement-m9-mirroring/tasks.md) list what is left.
 
 ### Check the native adapters
 

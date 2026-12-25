@@ -5,13 +5,14 @@
 - [ ] 10.1 Implement [mirror-session](specs/mirror-session/spec.md): opt-in native negotiation after M8 authorization, selected physical outputs, bounded shared-clock A/V, format recovery, failure and interruption cleanup. Verify the offline success and rejection cases before physical trials.
 - [ ] 10.2 Qualify [mirror-device](specs/mirror-device/spec.md): run T9 independently on a physical iPhone and Mac for each claimed receiver and backend. Record physical synchronization, format changes, interruption, stop and reconnect. Separate YouTube routes and attach sanitized evidence to #21 for [#8](https://github.com/zexianchoo/openplayd/issues/8).
 
-Progress on 10.1 as of December 25, 2026. The checked parts were merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) (`5ce8454`) behind the `mirroring` build feature. No session uses them and nothing advertises them:
+Progress on 10.1 as of December 25, 2026. The checked parts were merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) (`5ce8454`) behind the `mirroring` build feature. The opt-in `--mirror` mode uses them:
 
 - [x] Fixed `/fp-setup` replies (`src/auth/fairplay/`), refusing a wrong length, version or mode.
 - [x] Pairing-derived video key and frame decryption (`src/media/sealed.rs`), stopping on the first frame that fails. Tested against packets from an independent sender.
-- [ ] Session negotiation, outputs, shared clock, audio and cleanup.
+- [x] Video-only session negotiation and cleanup (`src/mirror/`) and one bounded `ffplay` window (`src/output/player.rs`). Tested with a simulated sender only.
+- [ ] Audio, the shared clock, format recovery and operator-selected audio output.
 
-Check with `cargo test --locked --features discovery,mirroring`. The receiver on `main` still cannot mirror.
+Check with `cargo test --locked --features discovery,mirroring`. No Apple device has mirrored to this code yet.
 
 ## Evidence
 
@@ -36,6 +37,6 @@ What these runs do not show:
 - **Motion or delay.** The screen was static in run 14. In a separate offline test, ffplay fell about 0.9 s behind after 300 frames, and the cause is not known.
 - **Sound, rotation, reconnect or long runs.** None were tested.
 - **iPhone mirroring.** An iPhone connected to earlier probe versions but [never paired](../implement-m8-pairing/tasks.md#task-92). Whether it sends `ekey` is unknown.
-- **`main`.** The probe used its own copy of the decryption code, and `main` has no mirror session.
+- **`main`.** The probe used its own copy of the decryption code, so these runs do not test `--mirror`.
 
 This is not a T9 pass. Tasks 10.1 and 10.2 stay open. No supported sender, output, timing or teardown result is claimed. Keep #21 open pending acceptance.
