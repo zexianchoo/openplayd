@@ -224,6 +224,21 @@ mod tests {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
             Self(path)
         }
+
+        /// On Linux, a process that another test is starting can briefly hold the
+        /// new script open for writing, and running it then fails.
+        fn player(&self) -> Player {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                match Player::find(&self.0) {
+                    Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
+                        assert!(Instant::now() < end, "the script stayed busy");
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    player => return player.unwrap(),
+                }
+            }
+        }
     }
     impl Drop for Script {
         fn drop(&mut self) {
@@ -240,7 +255,7 @@ mod tests {
     #[test]
     fn a_stalled_player_ends_the_stream_and_closes_promptly() {
         let script = Script::new("stalled", "exec sleep 60");
-        let player = Player::find(&script.0).unwrap();
+        let player = script.player();
         let mut window = player.open().unwrap();
         assert!(player.open().is_err(), "one window at a time");
 
@@ -257,7 +272,7 @@ mod tests {
     #[test]
     fn stalled_sound_is_dropped_and_closes_promptly() {
         let script = Script::new("mute", "exec sleep 60");
-        let player = Player::find(&script.0).unwrap().for_sound();
+        let player = script.player().for_sound();
         let start = Instant::now();
         let mut sound = player.open().unwrap();
         for _ in 0..1000 {
@@ -273,7 +288,7 @@ mod tests {
     #[test]
     fn sound_fails_once_a_stalled_player_exits() {
         let script = Script::new("stall-exit", "exec sleep 1");
-        let mut sound = Player::find(&script.0).unwrap().for_sound().open().unwrap();
+        let mut sound = script.player().for_sound().open().unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         while sound.write_all(&[0; size_of::<eld::Pcm>()]).is_ok() {
             assert!(Instant::now() < end, "writes never failed");
@@ -286,7 +301,7 @@ mod tests {
         let name = format!("openplayd-sound-{}.wav", std::process::id());
         let copy = std::env::temp_dir().join(name);
         let script = Script::new("wav", &format!("exec cat > '{}'", copy.display()));
-        let mut sound = Player::find(&script.0).unwrap().for_sound().open().unwrap();
+        let mut sound = script.player().for_sound().open().unwrap();
         sound.write_all(&[1, 2, 3, 4]).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         let mut written = Vec::new();
@@ -309,7 +324,7 @@ mod tests {
     fn a_wrapper_that_leaves_its_player_running_does_not_block_closing() {
         // Without `exec`, killing the script leaves `sleep` holding the pipe.
         let script = Script::new("wrapper", "sleep 6\nexit 0");
-        let player = Player::find(&script.0).unwrap();
+        let player = script.player();
         let mut window = player.open().unwrap();
         window.write_all(&vec![0; 4 * 1024 * 1024]).unwrap();
         thread::sleep(Duration::from_millis(500));
@@ -354,7 +369,7 @@ mod tests {
     #[test]
     fn closing_the_window_fails_later_writes() {
         let script = Script::new("closed", "exit 0");
-        let mut window = Player::find(&script.0).unwrap().open().unwrap();
+        let mut window = script.player().open().unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         while window.write_all(&[0; 1024]).is_ok() {
             assert!(Instant::now() < end, "writes never failed");
