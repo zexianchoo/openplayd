@@ -32,7 +32,7 @@ const ARGS: &str = "-hide_banner -loglevel quiet -autoexit -flags low_delay -pro
 
 /// The sample format is in the WAV header, because the options that set it
 /// differ between FFmpeg versions.
-const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -nodisp -fflags nobuffer -probesize 32 \
+const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -nodisp -fflags nobuffer -probesize 32 \
                           -analyzeduration 0 -f wav -i -";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -160,8 +160,14 @@ impl Write for Window {
         let queued = self.queued.load(Ordering::SeqCst) + bytes.len();
         match self.media {
             Media::Video if queued > QUEUE_LIMIT => return Err(io::ErrorKind::TimedOut.into()),
-            // Each write is whole samples, so dropping one keeps the rest aligned.
-            Media::Sound if queued > SOUND_LIMIT => return Ok(bytes.len()),
+            Media::Sound if queued > SOUND_LIMIT => {
+                // The worker ends when the player does, and then nothing drains.
+                if self.worker.as_ref().is_none_or(|w| w.is_finished()) {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                // Each write is whole samples, so dropping one keeps the rest aligned.
+                return Ok(bytes.len());
+            }
             _ => {}
         }
         self.queued.fetch_add(bytes.len(), Ordering::SeqCst);
@@ -256,6 +262,19 @@ mod tests {
         assert!(sound.queued.load(Ordering::SeqCst) <= SOUND_LIMIT);
         drop(sound);
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    /// Found by QA: a queue that was full when the player exited never drained,
+    /// so every later write was taken for a stall and dropped.
+    #[test]
+    fn sound_fails_once_a_stalled_player_exits() {
+        let script = Script::new("stall-exit", "exec sleep 1");
+        let mut sound = Player::find(&script.0).unwrap().for_sound().open().unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while sound.write_all(&[0; size_of::<eld::Pcm>()]).is_ok() {
+            assert!(Instant::now() < end, "writes never failed");
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]
