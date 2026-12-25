@@ -15,6 +15,23 @@ The receiver SHALL negotiate only an explicitly enabled native Screen Mirroring 
 - **WHEN** a request lacks a grant, uses another session's grant, exceeds negotiation limits or requests unsupported or protected media
 - **THEN** the request fails without media allocation, output or fallback and leaves unrelated sessions unaffected
 
+### Requirement: Experimental video-only mode
+Until audio and the shared clock are built, the receiver SHALL offer mirroring only through the explicit `--mirror` option, and its help SHALL call the mode silent and experimental. This mode does not meet the two-output and synchronization requirements in this spec and SHALL NOT count as their evidence.
+
+#### Scenario: Advertised features
+- **WHEN** `--mirror` runs
+- **THEN** it advertises feature bits 7, 14, 30, 40, 46 and 48, and every other mode omits bits 7, 14, 30 and 40
+- **AND** bit 40 (buffered audio) is recorded as an overclaim, needed because without it the tested Mac uses an older session that never paired
+
+#### Scenario: Player unavailable or already in use
+- **WHEN** `ffplay` cannot run at startup
+- **THEN** startup fails before listening or advertising
+- **AND** a second stream is refused while one window is open
+
+#### Scenario: Player stalls or closes
+- **WHEN** more than 32 MiB of video waits for the player, or its window is closed
+- **THEN** the session ends without a blocked write and the player process is stopped
+
 ### Requirement: Confined FairPlay setup and mirror keys
 The receiver SHALL use FairPlay only to answer `/fp-setup` and unwrap the session key of an authorized screen-mirroring session. It SHALL NOT expose that route or its feature bit outside opt-in mirroring mode, or write handshake or key material to diagnostics.
 

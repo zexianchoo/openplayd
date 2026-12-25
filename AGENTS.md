@@ -16,7 +16,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info`, and hands media requests to `src/mirror/` only when built and enabled |
-| `src/mirror/` | Video-only mirror negotiation, plist bounds, timing requests and worker teardown behind `mirroring`. Not advertised and without a command-line option |
+| `src/mirror/` | Video-only mirror negotiation, plist bounds, timing requests and worker teardown behind `mirroring`. Enabled and advertised only by `--mirror` |
 | `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing` |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
@@ -28,8 +28,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
-| `src/config.rs` | Default loopback, opt-in discovery and separate native argument parsing, capability and admission limits, CLI tests |
-| `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker and native availability diagnostics on stderr |
+| `src/config.rs` | Default loopback, opt-in discovery and separate native and mirror argument parsing, capability and admission limits, CLI tests |
+| `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker, native and mirror availability diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
@@ -37,7 +37,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and native plaintext control with an encryption handover |
 | `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
 | `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
-| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter, pairing-only native TXT record, provider-loss withdrawal and offline registration tests |
+| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter, native TXT record for pairing or opt-in mirroring, provider-loss withdrawal and offline registration tests |
 | `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
 | `src/auth/` | Nonblocking per-session policy interface, expiring decisions, the optional `pairing` provider adapter and fixed FairPlay setup replies behind `mirroring` |
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
@@ -49,7 +49,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
-| `src/output/` | Paired audio and video contracts, null counters and optional bounded GStreamer PCM and RGBA adapters |
+| `src/output/` | Paired audio and video contracts, null counters, optional bounded GStreamer PCM and RGBA adapters and one bounded `ffplay` window behind `mirroring` |
 | `tests/gstreamer.rs` | Headless native PCM and video timing, backpressure, session control, failure and cleanup tests |
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |

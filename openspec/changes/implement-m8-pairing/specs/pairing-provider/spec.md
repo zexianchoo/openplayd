@@ -17,8 +17,13 @@ The receiver SHALL keep native admission disabled unless explicitly configured o
 - **AND** a denied macOS permission is named in the message
 
 #### Scenario: Advertised identity
-- **WHEN** native mode advertises
+- **WHEN** pairing-only native mode advertises
 - **THEN** TXT carries `pi` and `psi`, because macOS discards a receiver without `psi`, and claims no media feature
+
+#### Scenario: PIN length
+- **WHEN** a PIN is needed
+- **THEN** pairing-only mode draws six digits and opt-in mirroring mode draws four, because the one Mac tested failed with six
+- **AND** each PIN is random, a wrong guess replaces it, a completed pairing spends it, and the guess limits are the same for both lengths
 
 #### Scenario: Request exceeds the agreed limit
 - **WHEN** the declaration is ambiguous or larger than the approved bound
