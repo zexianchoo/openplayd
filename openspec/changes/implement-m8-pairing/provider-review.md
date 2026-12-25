@@ -9,6 +9,15 @@ Reviewed 2026-12-24 for [task 9.1](tasks.md) and [issue #20](https://github.com/
 
 This is a source review with local tests. No Apple device was used. No evidence was found that a real iPhone or Mac has paired with this crate's receiver.
 
+## Update, December 25, 2026
+
+The review below is kept as written on December 24. These points have changed since:
+
+- **The experiment ran on a temporary probe, with a Mac only.** Without bit 14 the Mac paired but would not mirror. With bit 14 it sent `/fp-setup`, started a type 110 screen stream and sent no `ekey`. See the [M9 evidence](../implement-m9-mirroring/tasks.md#evidence). No iPhone reached this point.
+- **FairPlay is no longer excluded for M9.** The owner approved a [limited exception](../implement-m9-mirroring/design.md#fairplay-setup-and-mirror-keys) for screen mirroring.
+- **A real Mac has paired with this crate's receiver code,** in the probe and with a 4-digit PIN. The crate's default 6-digit PIN failed there. This is not a result for `main`.
+- **Condition 1 no longer holds for every build.** The `mirroring` feature turns on the crate's `mirror` feature. Our [frame reader](../../../src/media/sealed.rs) uses its packet header and H.264 parsing, but supplies its own video decryption. Pairing-only builds still leave `mirror` off.
+
 ## What was reviewed
 
 | Item | Value |

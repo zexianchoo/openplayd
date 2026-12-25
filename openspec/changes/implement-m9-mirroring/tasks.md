@@ -5,7 +5,7 @@
 - [ ] 10.1 Implement [mirror-session](specs/mirror-session/spec.md): opt-in native negotiation after M8 authorization, selected physical outputs, bounded shared-clock A/V, format recovery, failure and interruption cleanup. Verify the offline success and rejection cases before physical trials.
 - [ ] 10.2 Qualify [mirror-device](specs/mirror-device/spec.md): run T9 independently on a physical iPhone and Mac for each claimed receiver and backend. Record physical synchronization, format changes, interruption, stop and reconnect. Separate YouTube routes and attach sanitized evidence to #21 for [#8](https://github.com/zexianchoo/openplayd/issues/8).
 
-Progress on 10.1, behind the `mirroring` build feature and not yet connected to any session or advertised:
+Progress on 10.1 as of December 25, 2026. The checked parts were merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) (`5ce8454`) behind the `mirroring` build feature. No session uses them and nothing advertises them:
 
 - [x] Fixed `/fp-setup` replies (`src/auth/fairplay/`), refusing a wrong length, version or mode.
 - [x] Pairing-derived video key and frame decryption (`src/media/sealed.rs`), stopping on the first frame that fails. Tested against packets from an independent sender.
@@ -13,4 +13,29 @@ Progress on 10.1, behind the `mirroring` build feature and not yet connected to 
 
 Check with `cargo test --locked --features discovery,mirroring`. The receiver on `main` still cannot mirror.
 
-Implementation depends on M8. No sender, backend, timing or teardown result is claimed. Keep #21 open pending acceptance.
+## Evidence
+
+### Merged code, simulated only
+
+[PR #30](https://github.com/zexianchoo/openplayd/pull/30) reports 156 passing tests with `discovery,mirroring` on macOS. The frame tests use synthetic secrets and an independent sender, not device captures.
+
+### Temporary probe with a real Mac, December 25, 2026
+
+The probe is test code on the `m9/probe` branch, not in `main`. The sender was a Mac that reported `AirPlay/1015.8.1`. The receiver ran on the same Mac. Full notes are on [#21](https://github.com/zexianchoo/openplayd/issues/21).
+
+| Run | Probe commit | Result |
+| --- | --- | --- |
+| 5 | `e873910` | The Mac paired, then stopped with an "unsupported" error before any `SETUP`. |
+| 6 and 7 | not recorded | The Mac wanted a sender authentication method. It accepted bit 14 (FairPlay), 23, 26 or 51. The last three stopped at token or MFi checks that the probe could not answer. |
+| Unnumbered | `b0338a9` | With bits 7, 14, 30, 40, 46 and 48, the Mac used `/fp-setup` and started a type 110 screen stream. It sent no `ekey`. In 15 seconds, 417 frames arrived and all of them authenticated. |
+| 13 | `a7f4d56` | No picture was seen. A later offline check found that ffplay drew no frames when they had no timestamps. |
+| 14 | `e7aa503` | **Picture shown.** 878 frames decrypted, with 1 IDR frame and 1 codec record. A 960x540 ffplay window showed the Mac's desktop, legible and in the right colours. |
+
+What these runs do not show:
+
+- **Motion or delay.** The screen was static in run 14. In a separate offline test, ffplay fell about 0.9 s behind after 300 frames, and the cause is not known.
+- **Sound, rotation, reconnect or long runs.** None were tested.
+- **iPhone mirroring.** An iPhone connected to earlier probe versions but [never paired](../implement-m8-pairing/tasks.md#task-92). Whether it sends `ekey` is unknown.
+- **`main`.** The probe used its own copy of the decryption code, and `main` has no mirror session.
+
+This is not a T9 pass. Tasks 10.1 and 10.2 stay open. No supported sender, output, timing or teardown result is claimed. Keep #21 open pending acceptance.
