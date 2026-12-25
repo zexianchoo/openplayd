@@ -14,6 +14,10 @@ use std::{
 
 const LIMIT: usize = 64 * 1024;
 
+/// An iPhone closed the connection after a bare 200 to `OPTIONS *`.
+pub const OPTIONS_HEADERS: &str = "Public: OPTIONS, GET, POST, SETUP, RECORD, PAUSE, FLUSH, \
+    TEARDOWN, GET_PARAMETER, SET_PARAMETER\r\nServer: AirTunes/220.68\r\n";
+
 pub fn note(text: &str) {
     eprintln!("probe: {text}");
 }
