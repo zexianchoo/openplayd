@@ -100,7 +100,7 @@ fn run_native(addr: SocketAddr, mirror: Option<Mirror>, log: fn(Event)) -> Resul
 
     // The PIN is for a person at this terminal. Never let it reach a log file.
     if !io::stdout().is_terminal() {
-        return Err(Event::NativeUnavailable);
+        return Err(Event::NeedsTerminal);
     }
     let stopped = stop_signal()?;
     let receiver = Receiver::new(|pin| {

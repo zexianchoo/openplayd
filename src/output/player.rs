@@ -12,6 +12,7 @@ use std::{
         mpsc::{self, Sender},
     },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 /// Video waiting for the player. Dropping part of a stream would corrupt it,
@@ -23,8 +24,9 @@ const QUEUE_LIMIT: usize = 32 * 1024 * 1024;
 const SOUND_LIMIT: usize = 64 * 1024;
 
 /// Raw H.264 has no timestamps, and `ffplay` draws nothing without them. A rate
-/// above the sender's makes it draw each frame as soon as it arrives.
-const ARGS: &str = "-hide_banner -loglevel quiet -flags low_delay -probesize 32 \
+/// above the sender's makes it draw each frame as soon as it arrives. `-autoexit`
+/// closes the window if this process dies without cleaning up.
+const ARGS: &str = "-hide_banner -loglevel quiet -autoexit -flags low_delay -probesize 32 \
                     -analyzeduration 0 -framerate 60 -sync video -vf setpts=N/60/TB \
                     -x 960 -y 540 -window_title openplayd -f h264 -i -";
 
@@ -80,7 +82,7 @@ impl Player {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(io::ErrorKind::ResourceBusy.into());
         }
-        let claim = Claim(self.busy.clone());
+        let claim = Arc::new(Claim(self.busy.clone()));
         let args = match self.media {
             Media::Video => ARGS,
             Media::Sound => SOUND_ARGS,
@@ -98,12 +100,13 @@ impl Player {
             queued: Arc::default(),
             media: self.media,
             worker: None,
-            _claim: claim,
+            _claim: claim.clone(),
         };
         let mut pipe = pipe.ok_or(io::ErrorKind::BrokenPipe)?;
         let (queue, chunks) = mpsc::channel::<Vec<u8>>();
         let queued = window.queued.clone();
         window.worker = Some(thread::Builder::new().spawn(move || {
+            let _claim = claim;
             // Ending drops the receiver, which fails the next write.
             for chunk in chunks {
                 if pipe.write_all(&chunk).is_err() {
@@ -147,8 +150,8 @@ pub struct Window {
     queued: Arc<AtomicUsize>,
     media: Media,
     worker: Option<JoinHandle<()>>,
-    /// Last, so another window cannot open before this one has closed.
-    _claim: Claim,
+    /// Shared with the worker. Another window cannot open until both are done.
+    _claim: Arc<Claim>,
 }
 
 impl Write for Window {
@@ -180,7 +183,16 @@ impl Drop for Window {
         // Killing the player also fails a pipe write the worker is stuck in.
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if let Some(worker) = self.worker.take() {
+        // If the program was a wrapper, the real player can still hold the pipe.
+        // Leave the worker to end with it instead of blocking teardown.
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        let end = Instant::now() + Duration::from_secs(1);
+        while !worker.is_finished() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if worker.is_finished() {
             let _ = worker.join();
         }
     }
@@ -189,12 +201,7 @@ impl Drop for Window {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        os::unix::fs::PermissionsExt,
-        path::PathBuf,
-        time::{Duration, Instant},
-    };
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
     /// A stand-in that passes the version check, then runs `body`.
     struct Script(PathBuf);
@@ -273,6 +280,26 @@ mod tests {
         assert_eq!(written[20..36], format);
         assert_eq!(&written[36..40], b"data");
         assert_eq!(written[44..], [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_wrapper_that_leaves_its_player_running_does_not_block_closing() {
+        // Without `exec`, killing the script leaves `sleep` holding the pipe.
+        let script = Script::new("wrapper", "sleep 6\nexit 0");
+        let player = Player::find(&script.0).unwrap();
+        let mut window = player.open().unwrap();
+        window.write_all(&vec![0; 4 * 1024 * 1024]).unwrap();
+        thread::sleep(Duration::from_millis(500));
+
+        let start = Instant::now();
+        drop(window);
+        assert!(start.elapsed() < Duration::from_secs(4));
+        assert!(player.open().is_err(), "the old player is still there");
+        let end = Instant::now() + Duration::from_secs(20);
+        while player.open().is_err() {
+            assert!(Instant::now() < end, "the player was never released");
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
