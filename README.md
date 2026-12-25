@@ -4,7 +4,20 @@
 
 Credit for the original receiver goes to [antimof](https://github.com/antimof/UxPlay), [FDH2](https://github.com/FDH2/UxPlay) and [the UxPlay contributors and predecessor projects](https://github.com/FDH2/UxPlay#uxplay-authors). We're rebuilding the C/C++ receiver in Rust, not claiming the original work as ours. This is not an official UxPlay release.
 
-**Not yet an AirPlay replacement.** The default server answers RTSP `OPTIONS` on `127.0.0.1:7000`. A separate mode receives unencrypted audio or video from a local RTSP publisher. Experimental PIN pairing is opt-in and has not been tested with an Apple device. Screen mirroring and device playback are not implemented. See the [compatibility report](COMPATIBILITY.md).
+**Not yet an AirPlay replacement.** You cannot mirror an iPhone or Mac with it today.
+
+## What works today
+
+| Feature | State on `main` |
+| --- | --- |
+| Local test server | Works. It answers RTSP `OPTIONS` on `127.0.0.1:7000`. |
+| Audio or video from a local program | Works for one unencrypted stream at a time. |
+| Local HLS recording to a player | Works for simple, unprotected recordings. |
+| PIN pairing | Experimental and opt-in. This build has not been shown to pair with an Apple device. |
+| Screen mirroring | Does not work. Two parts are merged, but nothing uses them yet. |
+| Playing sound or video from an Apple device | Does not work. |
+
+**One real Mac has worked with a test build.** On December 25, 2026, a temporary build on the `m9/probe` branch paired with a Mac and showed its desktop in a window. That code is not in `main`. The screen was static, so the test does not show motion or delay. Sound, screen rotation, reconnecting, long runs and iPhone mirroring are untested. See the [compatibility report](COMPATIBILITY.md#temporary-probe-with-a-real-mac) for details.
 
 ## Try it
 
@@ -75,21 +88,30 @@ Only on a trusted LAN, use `cargo run --locked --features discovery -- --adverti
 
 ## Design and license
 
-The probe admits up to 32 clients and joins workers on shutdown. Diagnostics use stderr. The library separates transport, session policy, paired audio/video scheduling, optional GStreamer output and HLS control. The paired renderer and HLS controller are not connected to a live Apple sender.
+The probe admits up to 32 clients and joins workers on shutdown. Diagnostics use stderr. The library separates transport, session policy, paired audio/video scheduling, optional GStreamer output and HLS control. The paired renderer and HLS controller are not connected to an Apple device.
 
 ### Try native pairing
 
-Experimental and untested with a real iPhone or Mac. On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. On macOS the app running it needs Local Network access, otherwise startup reports that it cannot announce. After pairing there is nothing to play: every media request is refused. Pairings are never saved, so each connection needs a new PIN. A sender may not list a receiver that offers no media.
+Experimental. This mode has not been shown to pair with a real iPhone or Mac. The one Mac we tested is not expected to pair with it, because it needed settings that only the [test build](COMPATIBILITY.md#temporary-probe-with-a-real-mac) has.
+
+On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. On macOS the app running it needs Local Network access, otherwise startup reports that it cannot announce. After pairing there is nothing to play: every media request is refused. Pairings are never saved, so each connection needs a new PIN. An iPhone or Mac may not list a receiver that offers no media.
+
+### The `mirroring` build feature
+
+This feature compiles two parts that screen mirroring needs: the replies to Apple's `/fp-setup` request, and video decryption using a key from the pairing. It does nothing for users yet. No mode uses or advertises these parts, so building with it does not let you mirror. The [M9 tasks](openspec/changes/implement-m9-mirroring/tasks.md) list what is left.
 
 ### Check the native adapters
 
 With GStreamer development libraries and the app and video conversion plugins installed, run `cargo test --locked --all-features --test gstreamer --test av`. The library accepts caller-provided sinks for signed 16-bit **little-endian** PCM and RGBA. This is separate from the **big-endian** L16 wire stream. There is no automatic output-device selection. Use `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture` for the 30-minute headless timing test plus 10 seconds of warm-up. It is excluded from normal tests and hosted CI.
 
-Licensed under [GPL-3.0-only](LICENSE). The current probe replaces openplayd's own Go implementation and does not include UxPlay source or its third-party media components.
+Licensed under [GPL-3.0-only](LICENSE). The default server replaces openplayd's own earlier Go version.
+
+The code in `src/auth/fairplay/` is adapted from `rust-airplay`, which translated UxPlay's `fairplay_playfair.c` into Rust. Its [notice](src/auth/fairplay/NOTICE.md) gives the source, authors and licenses. It is compiled only with the `mirroring` feature. UxPlay's PlayFair library is not included.
 
 ## Specifications
 
 - [Current RTSP contract](openspec/specs/rtsp-control/spec.md) and [opt-in LAN discovery](openspec/changes/add-receiver-discovery/proposal.md)
+- [Native pairing](openspec/changes/implement-m8-pairing/tasks.md) and [screen mirroring](openspec/changes/implement-m9-mirroring/tasks.md) progress and evidence
 - [C/C++ to Rust migration map](openspec/changes/migrate-uxplay-to-rust/design.md), [milestones](openspec/changes/migrate-uxplay-to-rust/tasks.md) and [testing plan](openspec/changes/migrate-uxplay-to-rust/testing.md)
 - [M0 reference defaults and file license ledger](openspec/changes/migrate-uxplay-to-rust/reference.md)
 - [Contributing](CONTRIBUTING.md) and [maintainer guide](MAINTAINING.md)
