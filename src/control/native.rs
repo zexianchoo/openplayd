@@ -13,12 +13,25 @@ pub enum Route {
     PinStart,
     PairSetup,
     PairVerify,
+    /// This and every later route need [`Decoder::mirroring`].
+    FairPlaySetup,
+    Setup,
+    Record,
+    GetParameter,
+    SetParameter,
+    Feedback,
+    Teardown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaType {
     OctetStream,
     BinaryPlist,
+    #[cfg_attr(
+        not(feature = "mirroring"),
+        allow(dead_code, reason = "only mirroring replies use it")
+    )]
+    Parameters,
 }
 
 /// Validated decimal digits, echoed as received.
@@ -28,7 +41,7 @@ pub struct CSeq(String);
 #[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     pub route: Route,
-    /// Present only when the body is not empty.
+    /// Present only for a pairing route whose body is not empty.
     pub content_type: Option<MediaType>,
     pub cseq: CSeq,
     pub body: Vec<u8>,
@@ -77,11 +90,38 @@ impl Route {
         Self::PairVerify,
     ];
 
+    const MIRROR: [Self; 7] = [
+        Self::FairPlaySetup,
+        Self::Setup,
+        Self::Record,
+        Self::GetParameter,
+        Self::SetParameter,
+        Self::Feedback,
+        Self::Teardown,
+    ];
+
+    fn is_mirror(self) -> bool {
+        Self::MIRROR.contains(&self)
+    }
+
+    fn matches(self, method: &str, path: &str) -> bool {
+        // Senders put their own session number after the scheme.
+        let path_matches = match self.path() {
+            "rtsp://" => path.starts_with("rtsp://"),
+            exact => path == exact,
+        };
+        self.method() == method && path_matches
+    }
+
     fn body_len(self) -> RangeInclusive<usize> {
         match self {
             Self::Info => 0..=1024,
             Self::Options | Self::PinStart => 0..=0,
             Self::PairSetup | Self::PairVerify => 1..=4096,
+            Self::FairPlaySetup => 16..=164,
+            Self::Setup => 1..=4096,
+            Self::Record | Self::GetParameter | Self::SetParameter => 0..=1024,
+            Self::Feedback | Self::Teardown => 0..=1024,
         }
     }
 
@@ -92,6 +132,8 @@ impl Route {
             // Recorded senders label a TLV8 setup body as a binary plist.
             Self::PairSetup => true,
             Self::PairVerify => media == MediaType::OctetStream,
+            // Not checked: each handler validates the body itself.
+            _ => false,
         }
     }
 
@@ -100,6 +142,12 @@ impl Route {
             Self::Options => "OPTIONS",
             Self::Info => "GET",
             Self::PinStart | Self::PairSetup | Self::PairVerify => "POST",
+            Self::FairPlaySetup | Self::Feedback => "POST",
+            Self::Setup => "SETUP",
+            Self::Record => "RECORD",
+            Self::GetParameter => "GET_PARAMETER",
+            Self::SetParameter => "SET_PARAMETER",
+            Self::Teardown => "TEARDOWN",
         }
     }
 
@@ -110,6 +158,13 @@ impl Route {
             Self::PinStart => "/pair-pin-start",
             Self::PairSetup => "/pair-setup",
             Self::PairVerify => "/pair-verify",
+            Self::FairPlaySetup => "/fp-setup",
+            Self::Feedback => "/feedback",
+            Self::Setup
+            | Self::Record
+            | Self::GetParameter
+            | Self::SetParameter
+            | Self::Teardown => "rtsp://",
         }
     }
 }
@@ -121,6 +176,7 @@ impl MediaType {
         match self {
             Self::OctetStream => "application/octet-stream",
             Self::BinaryPlist => "application/x-apple-binary-plist",
+            Self::Parameters => "text/parameters",
         }
     }
 }
@@ -177,7 +233,7 @@ struct Head {
 }
 
 impl Head {
-    fn parse(bytes: &[u8]) -> Result<Self, Reject> {
+    fn parse(bytes: &[u8], mirroring: bool) -> Result<Self, Reject> {
         let fields = Fields::parse(bytes).ok_or(Reject {
             status: Status::BadRequest,
             cseq: None,
@@ -189,7 +245,8 @@ impl Head {
         };
         let route = Route::ALL
             .into_iter()
-            .find(|r| r.method() == fields.method && r.path() == fields.path)
+            .chain(Route::MIRROR.into_iter().filter(|_| mirroring))
+            .find(|r| r.matches(fields.method, fields.path))
             .ok_or_else(|| reject(Status::AuthorizationRequired))?;
         if fields.length > *route.body_len().end() {
             return Err(reject(Status::TooLarge));
@@ -198,7 +255,7 @@ impl Head {
             return Err(reject(Status::BadRequest));
         }
         let mut content_type = None;
-        if fields.length != 0 {
+        if fields.length != 0 && !route.is_mirror() {
             content_type = MediaType::ALL.into_iter().find(|m| {
                 route.accepts(*m)
                     && fields
@@ -291,9 +348,22 @@ pub struct Decoder {
     /// Accepted header whose body is still arriving.
     head: Option<Head>,
     rejected: Option<Reject>,
+    mirroring: bool,
 }
 
 impl Decoder {
+    /// Also accepts mirroring requests. Only for an authorized connection.
+    #[cfg_attr(
+        not(feature = "mirroring"),
+        allow(dead_code, reason = "only mirroring sessions use it")
+    )]
+    pub fn mirroring() -> Self {
+        Self {
+            mirroring: true,
+            ..Self::default()
+        }
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
         if self.rejected.is_none() {
             self.buffer.extend_from_slice(bytes);
@@ -329,7 +399,7 @@ impl Decoder {
                 }
                 return Ok(None);
             };
-            self.head = Some(Head::parse(&self.buffer[..at + 4])?);
+            self.head = Some(Head::parse(&self.buffer[..at + 4], self.mirroring)?);
             self.buffer.drain(..at + 4);
         }
         let buffered = self.buffer.len();
@@ -555,6 +625,36 @@ mod tests {
         ] {
             let bytes = Response::empty(status).encode(Some(&cseq));
             assert!(bytes.starts_with(format!("RTSP/1.0 {line}\r\nCSeq: 007\r\n").as_bytes()));
+        }
+    }
+
+    #[test]
+    fn mirroring_routes_need_the_mirroring_decoder() {
+        for (line, len, route) in [
+            ("POST /fp-setup", 16, Route::FairPlaySetup),
+            ("SETUP rtsp://192.0.2.1/7", 558, Route::Setup),
+            ("RECORD rtsp://192.0.2.1/7", 0, Route::Record),
+            ("GET_PARAMETER rtsp://192.0.2.1/7", 8, Route::GetParameter),
+            ("SET_PARAMETER rtsp://192.0.2.1/7", 20, Route::SetParameter),
+            ("POST /feedback", 0, Route::Feedback),
+            ("TEARDOWN rtsp://192.0.2.1/7", 0, Route::Teardown),
+        ] {
+            let bytes = wire(line, "", &vec![b'x'; len]);
+            assert_eq!(status(&bytes), Status::AuthorizationRequired, "{line}");
+            let mut decoder = Decoder::mirroring();
+            decoder.push(&bytes);
+            let request = decoder.next_request().unwrap().unwrap();
+            assert_eq!((request.route, request.body.len()), (route, len));
+        }
+        for (line, len, expected) in [
+            ("SETUP /info", 1, Status::AuthorizationRequired),
+            ("SETUP rtsp://x/1", 4097, Status::TooLarge),
+            ("SETUP rtsp://x/1", 0, Status::BadRequest),
+            ("POST /fp-setup", 165, Status::TooLarge),
+        ] {
+            let mut decoder = Decoder::mirroring();
+            decoder.push(&wire(line, "", &vec![0; len]));
+            assert_eq!(decoder.next_request().unwrap_err().status, expected);
         }
     }
 }

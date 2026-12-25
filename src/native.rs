@@ -1,5 +1,5 @@
 //! Native admission: joins the bounded wire contract, the pairing provider and
-//! the session registry. Authorizes senders only. It has no media route yet.
+//! the session registry. Media routes exist only with [`Receiver::with_mirroring`].
 use crate::{
     auth::native::{NativeProvider, Pairing, Requests},
     control::native::{Decoder, MediaType, Reject, Request, Response, Route, Status},
@@ -7,7 +7,7 @@ use crate::{
     session::{Command, ConnectionId, Phase, Registry, SessionId, Shutdown, State},
     transport::native::{MAX_IDLE, NativeControl, REQUEST_LIMIT, write_by},
 };
-use cidermill_airplay::cipher::EncryptedTransport;
+use cidermill_airplay::{cipher::EncryptedTransport, pairing::SessionKeys};
 use std::{
     io::{self, Read},
     net::TcpStream,
@@ -18,6 +18,9 @@ use std::{
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 /// A connection must pair again after this long.
 const GRANT_LIFETIME: Duration = Duration::from_secs(4 * 3600);
+/// Longest single wait on an authorized connection. A failed video worker closes
+/// the socket, and Windows may not wake a read that is already blocked.
+const CLOSE_POLL: Duration = Duration::from_secs(1);
 
 /// One pairing identity shared by every connection of this process.
 pub struct Receiver {
@@ -26,6 +29,8 @@ pub struct Receiver {
     auth_timeout: Duration,
     grant_lifetime: Duration,
     show_pin: Box<dyn Fn(&str) + Send + Sync>,
+    #[cfg(feature = "mirroring")]
+    mirror: Option<crate::mirror::OpenOutput>,
 }
 
 type Sessions = Registry<NativeProvider, Close>;
@@ -63,7 +68,17 @@ impl Receiver {
             auth_timeout,
             grant_lifetime,
             show_pin: Box::new(show_pin),
+            #[cfg(feature = "mirroring")]
+            mirror: None,
         }
+    }
+
+    /// Lets a paired sender start screen video, written to what `open` returns.
+    /// Experimental: there is no sound, and nothing advertises it.
+    #[cfg(feature = "mirroring")]
+    pub fn with_mirroring(mut self, open: crate::mirror::OpenOutput) -> Self {
+        self.mirror = Some(open);
+        self
     }
 
     /// The public identity to advertise.
@@ -96,7 +111,9 @@ impl Receiver {
         let deadline = started + self.auth_timeout;
         let control = NativeControl::new(socket, self.origin + deadline);
         match self.authorize(control, requests, &mut sessions, &id)? {
-            Some((socket, channel)) => self.authorized(socket, channel, &mut sessions, &id),
+            Some((socket, channel, keys)) => {
+                self.authorized(socket, channel, keys, &mut sessions, &id)
+            }
             None => Ok(()),
         }
     }
@@ -107,7 +124,7 @@ impl Receiver {
         mut requests: Requests,
         sessions: &mut Sessions,
         id: &SessionId,
-    ) -> io::Result<Option<(TcpStream, EncryptedTransport)>> {
+    ) -> io::Result<Option<(TcpStream, EncryptedTransport, SessionKeys)>> {
         loop {
             let Some(request) = control.receive(MAX_IDLE)? else {
                 return Ok(None);
@@ -138,14 +155,14 @@ impl Receiver {
             } else {
                 Response::with_body(status, MediaType::OctetStream, reply.body)
             };
-            if let Some(channel) = reply.channel {
+            if let (Some(channel), Some(keys)) = (reply.channel, reply.keys) {
                 // The registry decides before the sender learns it succeeded.
                 sessions.advance_to(now).map_err(|_| denied())?;
                 if sessions.state(id) != Some(State::Ready) {
                     return Err(denied());
                 }
                 control.reply(&response)?;
-                return Ok(Some((control.into_encrypted()?, channel)));
+                return Ok(Some((control.into_encrypted()?, channel, keys)));
             }
             // A refusal still has to reach the sender before cleanup closes it.
             control.reply(&response)?;
@@ -156,16 +173,27 @@ impl Receiver {
         }
     }
 
-    /// Keeps an authorized control channel open. Only `/info` has a handler.
+    /// Keeps an authorized control channel open. Without mirroring only `/info`
+    /// has a handler. Every return path drops the mirror session.
     fn authorized(
         &self,
         mut socket: TcpStream,
         mut channel: EncryptedTransport,
+        #[cfg_attr(not(feature = "mirroring"), expect(unused_variables))] keys: SessionKeys,
         sessions: &mut Sessions,
         id: &SessionId,
     ) -> io::Result<()> {
         let expiry = self.now() + self.grant_lifetime;
+        #[cfg(not(feature = "mirroring"))]
         let mut decoder = Decoder::default();
+        #[cfg(feature = "mirroring")]
+        let (mut decoder, mut mirror) = match &self.mirror {
+            Some(open) => (
+                Decoder::mirroring(),
+                Some(crate::mirror::Session::new(socket.try_clone()?, keys, open)),
+            ),
+            None => (Decoder::default(), None),
+        };
         let mut chunk = [0; 4096];
         let mut started: Option<Duration> = None;
         loop {
@@ -182,6 +210,16 @@ impl Receiver {
                             cseq,
                             ..
                         })) => (self.info()?, Some(cseq), false),
+                        #[cfg(feature = "mirroring")]
+                        Ok(Some(request)) if mirror.is_some() => {
+                            // Media must not start on a grant that just ended.
+                            self.check_grant(sessions, id)?;
+                            let handled = mirror.as_mut().map(|m| m.handle(&request));
+                            match handled.unwrap_or(Err(Status::NotImplemented)) {
+                                Ok(response) => (response, Some(request.cseq), false),
+                                Err(status) => (Response::empty(status), Some(request.cseq), true),
+                            }
+                        }
                         Ok(Some(Request { cseq, .. })) => {
                             (Response::empty(Status::NotImplemented), Some(cseq), true)
                         }
@@ -215,7 +253,7 @@ impl Receiver {
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            socket.set_read_timeout(Some(remaining))?;
+            socket.set_read_timeout(Some(remaining.min(CLOSE_POLL)))?;
             match socket.read(&mut chunk) {
                 Ok(0) if started.is_none() => return Ok(()),
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),

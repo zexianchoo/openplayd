@@ -19,6 +19,7 @@ use cidermill_airplay::{
     OsRng, Tlv8,
     cipher::EncryptedTransport,
     features::Features,
+    pairing::SessionKeys,
     receiver::{
         PinAfterFailure, PinGate, PinStart, ReceiverConfig, ReceiverIdentity,
         pairing::{PairSetupServer, PairVerifyServer, PairingOutcome, refusal_reply},
@@ -87,6 +88,8 @@ pub struct Reply {
     /// Send this reply in plaintext, then use the channel for all later bytes.
     /// Media still has to wait for the registry to reach `Ready`.
     pub channel: Option<EncryptedTransport>,
+    /// Present with `channel`. A mirror stream key is derived from these.
+    pub keys: Option<SessionKeys>,
 }
 
 impl fmt::Debug for Reply {
@@ -394,6 +397,7 @@ impl Exchange {
             } => (
                 Reply {
                     channel: Some(EncryptedTransport::new(&keys)),
+                    keys: Some(*keys),
                     ..reply(200, Some(body))
                 },
                 Progress::Verified,
@@ -430,5 +434,6 @@ fn reply(status: u16, body: Option<Tlv8>) -> Reply {
         body: body.map_or_else(Vec::new, |tlv| tlv.encode()),
         pin: None,
         channel: None,
+        keys: None,
     }
 }
