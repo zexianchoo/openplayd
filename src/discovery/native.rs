@@ -17,12 +17,13 @@ use std::io;
 /// Bit 46 (HomeKit pairing) and bit 48 (CoreUtils pairing and encryption).
 /// The provider must report the same word from `GET /info`.
 pub const FEATURES: u64 = 1 << 46 | 1 << 48;
+/// TEMPORARY M9 experiment: adds screen (7) and unified advertiser info (30).
+/// Bit 14 (`/fp-setup`) stays clear. A Mac opened its modern session, the one
+/// that pairs, only once audio (9), buffered audio (40) and PTP (41) were added
+/// too. The probe implements none of those three, so never copy this to `main`.
+pub const PROBE_FEATURES: u64 = FEATURES | 1 << 7 | 1 << 9 | 1 << 30 | 1 << 38 | 1 << 40 | 1 << 41;
 /// Bit 3 (PIN protected) and bit 9 (pairing required). The provider must
 /// therefore refuse transient pairing.
-/// TEMPORARY M9 experiment: adds unified advertiser info and screen. Bit 14
-/// (`/fp-setup`) stays clear. Without bit 38 a Mac was seen opening its legacy
-/// session, which never sends `/pair-setup`. Whether bit 38 fixes that is the test.
-pub const PROBE_FEATURES: u64 = FEATURES | 1 << 38 | 1 << 30 | 1 << 7;
 pub const STATUS_FLAGS: u32 = 1 << 3 | 1 << 9;
 pub const MODEL: &str = "openplayd";
 pub const PROTOCOL_VERSION: &str = "1.1";
