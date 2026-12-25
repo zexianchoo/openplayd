@@ -40,7 +40,8 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         writeln!(
             out,
-            "  openplayd --mirror --bind IP:PORT         Experimental silent mirroring, needs a terminal and ffplay"
+            "  openplayd --mirror --bind IP:PORT [--sound]  Experimental mirroring, needs a terminal and ffplay\n\
+             \x20                                           --sound plays audio if asked to. No Apple device has been tested"
         )?;
         writeln!(out, "  openplayd -h, --help | -v, --version")?;
         writeln!(
@@ -94,7 +95,7 @@ pub fn stderr(event: Event) {
         Event::SignalFailed => "cannot install Ctrl+C handler",
         Event::NativeUsage => "usage: openplayd --native --bind IP:PORT",
         Event::NativeUnavailable => "native pairing unavailable",
-        Event::MirrorUsage => "usage: openplayd --mirror --bind IP:PORT",
+        Event::MirrorUsage => "usage: openplayd --mirror --bind IP:PORT [--sound]",
         #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
         Event::MirrorUnavailable => "screen mirroring unavailable in this build",
         #[cfg(all(feature = "discovery", feature = "mirroring"))]

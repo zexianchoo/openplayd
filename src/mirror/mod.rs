@@ -1,9 +1,12 @@
-//! Negotiates screen video on a connection that already holds a pairing grant.
+//! Negotiates screen video and sound on a connection that already holds a
+//! pairing grant.
 //!
-//! Video only: sound and the shared clock are not built. `--mirror` is the only
-//! option that enables or advertises this. The order of steps was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`,
-//! then a stream `SETUP`.
+//! Sound and video are not synchronized. `--mirror` is the only option that
+//! enables or advertises this, and it never advertises sound. The order of steps
+//! was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`, then a
+//! stream `SETUP`. No Apple sender's sound request has been observed.
 mod plist;
+mod sound;
 mod stream;
 
 use crate::{
@@ -13,19 +16,30 @@ use crate::{
 };
 use ::plist::{Dictionary, Value};
 use cidermill_airplay::pairing::SessionKeys;
+use sound::Sound;
 use std::{
     io::{self, Write},
     net::{TcpListener, TcpStream},
 };
 use stream::{Timing, Video};
 
-/// Receives Annex B H.264. A write must not block for long, because ending the
-/// session waits for it. An error ends the session.
+/// Receives Annex B H.264, or the PCM of [`crate::media::eld`]. A write must not
+/// block for long, because ending the session waits for it. An error ends the
+/// session.
 pub type Output = Box<dyn Write + Send>;
 /// Opens the operator's chosen output, once per accepted stream.
 pub type OpenOutput = Box<dyn Fn() -> io::Result<Output> + Send + Sync>;
 
+/// The outputs the operator chose. Without `sound`, a request for it is refused.
+pub struct Outputs {
+    pub video: OpenOutput,
+    pub sound: Option<OpenOutput>,
+}
+
 const SCREEN: u64 = 110;
+const SOUND: u64 = 96;
+/// AAC-ELD at 44.1 kHz in stereo, as doubletake and UxPlay name it.
+const SOUND_FORMAT: [(&str, u64); 3] = [("ct", 8), ("spf", 480), ("audioFormat", 0x100_0000)];
 
 #[derive(PartialEq, Eq)]
 enum Handshake {
@@ -39,23 +53,30 @@ struct Active {
     _events: TcpListener,
     timing: Timing,
     video: Option<Video>,
+    sound: Option<Sound>,
+}
+
+/// One checked entry of a stream `SETUP`.
+enum Stream {
+    Screen(SealedVideo),
+    Sound([u8; 32]),
 }
 
 /// One connection's mirror state. Dropping it stops and joins every worker.
 pub struct Session<'a> {
     control: TcpStream,
     keys: SessionKeys,
-    open: &'a OpenOutput,
+    outputs: &'a Outputs,
     handshake: Handshake,
     active: Option<Active>,
 }
 
 impl<'a> Session<'a> {
-    pub fn new(control: TcpStream, keys: SessionKeys, open: &'a OpenOutput) -> Self {
+    pub fn new(control: TcpStream, keys: SessionKeys, outputs: &'a Outputs) -> Self {
         Self {
             control,
             keys,
-            open,
+            outputs,
             handshake: Handshake::Setup,
             active: None,
         }
@@ -70,7 +91,7 @@ impl<'a> Session<'a> {
             Route::Setup => {
                 let dict = plist::dictionary(body).ok_or(Status::BadRequest)?;
                 if dict.contains_key("streams") {
-                    self.start_stream(&dict)
+                    self.start_streams(&dict)
                 } else {
                     self.start_session(&dict)
                 }
@@ -85,10 +106,10 @@ impl<'a> Session<'a> {
                 Ok(Response::empty(Status::Ok))
             }
             Route::Teardown => {
-                let streams = plist::dictionary(body).is_some_and(|d| d.contains_key("streams"));
-                match &mut self.active {
-                    Some(active) if streams => active.video = None,
-                    active => *active = None,
+                let dict = plist::dictionary(body).unwrap_or_default();
+                match (&mut self.active, dict.get("streams")) {
+                    (Some(active), Some(streams)) => active.stop(streams),
+                    (active, _) => *active = None,
                 }
                 Ok(Response::empty(Status::Ok))
             }
@@ -139,6 +160,7 @@ impl<'a> Session<'a> {
                 _events: events,
                 timing: Timing::start(&self.control, port)?,
                 video: None,
+                sound: None,
             };
             Ok((active, port_of_events))
         };
@@ -150,37 +172,119 @@ impl<'a> Session<'a> {
         encode(reply)
     }
 
-    fn start_stream(&mut self, dict: &Dictionary) -> Result<Response, Status> {
+    /// Checks every entry before opening any output. If one output fails, the
+    /// others opened here are closed again.
+    fn start_streams(&mut self, dict: &Dictionary) -> Result<Response, Status> {
         let active = self.active.as_mut().ok_or(Status::BadRequest)?;
-        let streams = dict.get("streams").and_then(Value::as_array);
-        let [Value::Dictionary(stream)] = streams.ok_or(Status::BadRequest)?.as_slice() else {
-            return Err(Status::NotImplemented);
-        };
-        if stream.get("type").and_then(Value::as_unsigned_integer) != Some(SCREEN) {
+        let entries = dict.get("streams").and_then(Value::as_array);
+        let entries = entries.ok_or(Status::BadRequest)?;
+        if !(1..=2).contains(&entries.len()) {
             return Err(Status::NotImplemented);
         }
-        if active.video.is_some() {
-            return Err(Status::BadRequest);
+        let (mut screen, mut key) = (None, None);
+        for entry in entries {
+            let entry = entry.as_dictionary().ok_or(Status::BadRequest)?;
+            let taken = match check(entry, &self.keys, self.outputs)? {
+                Stream::Screen(sealed) => {
+                    screen.replace(sealed).is_some() || active.video.is_some()
+                }
+                Stream::Sound(shk) => key.replace(shk).is_some() || active.sound.is_some(),
+            };
+            if taken {
+                return Err(Status::BadRequest);
+            }
         }
-        let id = match stream.get("streamConnectionID") {
-            Some(Value::Integer(id)) => id
-                .as_unsigned()
-                .or_else(|| id.as_signed().map(i64::cast_unsigned)),
-            _ => None,
-        };
-        let sealed = SealedVideo::new(&self.keys, id.ok_or(Status::BadRequest)?)
-            .ok_or(Status::InternalError)?;
-        let video = (self.open)()
-            .and_then(|output| Video::start(&self.control, sealed, output))
+
+        let video = screen
+            .map(|sealed| Video::start(&self.control, sealed, (self.outputs.video)()?))
+            .transpose()
             .map_err(|_| Status::Unavailable)?;
-        let mut entry = Dictionary::new();
-        entry.insert("type".into(), SCREEN.into());
-        entry.insert("dataPort".into(), video.port().into());
-        active.video = Some(video);
+        let sound = key
+            .zip(self.outputs.sound.as_ref())
+            .map(|(key, open)| Sound::start(&self.control, &key, open()?))
+            .transpose()
+            .map_err(|_| Status::Unavailable)?;
+
+        let mut replies = Vec::new();
+        if let Some(video) = &video {
+            replies.push(ports(SCREEN, &[("dataPort", video.port())]));
+        }
+        if let Some(sound) = &sound {
+            let both = [
+                ("dataPort", sound.data_port()),
+                ("controlPort", sound.control_port()),
+            ];
+            replies.push(ports(SOUND, &both));
+        }
+        active.video = video.or(active.video.take());
+        active.sound = sound.or(active.sound.take());
         let mut reply = Dictionary::new();
-        reply.insert("streams".into(), Value::Array(vec![entry.into()]));
+        reply.insert("streams".into(), Value::Array(replies));
         encode(reply)
     }
+}
+
+impl Active {
+    /// Stops the listed streams, or all of them if the list names none we know.
+    fn stop(&mut self, streams: &Value) {
+        let kinds: Vec<u64> = streams
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| unsigned(entry.as_dictionary()?, "type"))
+            .collect();
+        let all = !kinds.iter().any(|kind| [SCREEN, SOUND].contains(kind));
+        if all || kinds.contains(&SCREEN) {
+            self.video = None;
+        }
+        if all || kinds.contains(&SOUND) {
+            self.sound = None;
+        }
+    }
+}
+
+fn unsigned(dict: &Dictionary, key: &str) -> Option<u64> {
+    dict.get(key).and_then(Value::as_unsigned_integer)
+}
+
+/// Refuses a missing or malformed field with 400, and a well-formed request for
+/// something this receiver cannot do with 501.
+fn check(entry: &Dictionary, keys: &SessionKeys, outputs: &Outputs) -> Result<Stream, Status> {
+    match unsigned(entry, "type") {
+        Some(SCREEN) => {
+            let id = match entry.get("streamConnectionID") {
+                Some(Value::Integer(id)) => id
+                    .as_unsigned()
+                    .or_else(|| id.as_signed().map(i64::cast_unsigned)),
+                _ => None,
+            };
+            SealedVideo::new(keys, id.ok_or(Status::BadRequest)?)
+                .map(Stream::Screen)
+                .ok_or(Status::InternalError)
+        }
+        // The newer `streamConnections` layout needs a different reply.
+        Some(SOUND) if outputs.sound.is_some() && !entry.contains_key("streamConnections") => {
+            for (name, supported) in SOUND_FORMAT {
+                if unsigned(entry, name).ok_or(Status::BadRequest)? != supported {
+                    return Err(Status::NotImplemented);
+                }
+            }
+            let key = entry.get("shk").and_then(Value::as_data);
+            key.and_then(|key| key.try_into().ok())
+                .map(Stream::Sound)
+                .ok_or(Status::BadRequest)
+        }
+        _ => Err(Status::NotImplemented),
+    }
+}
+
+fn ports(kind: u64, ports: &[(&str, u16)]) -> Value {
+    let mut entry = Dictionary::new();
+    entry.insert("type".into(), kind.into());
+    for (name, port) in ports {
+        entry.insert((*name).into(), (*port).into());
+    }
+    entry.into()
 }
 
 fn encode(reply: Dictionary) -> Result<Response, Status> {

@@ -20,8 +20,8 @@ use std::io;
 pub const FEATURES: u64 = 1 << 46 | 1 << 48;
 /// Opt-in mirroring only: adds bit 7 (screen), bit 14 (FairPlay setup), bit 30
 /// (unified advertiser info) and bit 40 (buffered audio). This is the smallest
-/// set a real Mac has mirrored to. Bit 40 overclaims, because there is no sound,
-/// but without it that Mac falls back to an older session that never paired.
+/// set a real Mac has mirrored to. Bit 40 overclaims, because buffered audio is
+/// not built, but without it that Mac falls back to an older session that never paired.
 #[cfg(feature = "mirroring")]
 pub const MIRROR_FEATURES: u64 = FEATURES | 1 << 7 | 1 << 14 | 1 << 30 | 1 << 40;
 /// Bit 3 (PIN protected) and bit 9 (pairing required). The provider must

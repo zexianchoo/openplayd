@@ -30,7 +30,7 @@ pub struct Receiver {
     grant_lifetime: Duration,
     show_pin: Box<dyn Fn(&str) + Send + Sync>,
     #[cfg(feature = "mirroring")]
-    mirror: Option<crate::mirror::OpenOutput>,
+    mirror: Option<crate::mirror::Outputs>,
 }
 
 type Sessions = Registry<NativeProvider, Close>;
@@ -73,16 +73,16 @@ impl Receiver {
         }
     }
 
-    /// Lets a paired sender start screen video, written to what `open` returns.
-    /// Experimental: there is no sound. Advertises mirroring and shortens PINs.
+    /// Lets a paired sender start screen video, and sound if that has an output.
+    /// Experimental. Advertises mirroring, but not sound, and shortens PINs.
     #[cfg(feature = "mirroring")]
-    pub fn with_mirroring(mut self, open: crate::mirror::OpenOutput) -> Self {
+    pub fn with_mirroring(mut self, outputs: crate::mirror::Outputs) -> Self {
         use crate::discovery::native::MIRROR_FEATURES;
         self.pairing = self
             .pairing
             .describe(MIRROR_FEATURES, MODEL)
             .with_short_pin();
-        self.mirror = Some(open);
+        self.mirror = Some(outputs);
         self
     }
 
@@ -198,9 +198,13 @@ impl Receiver {
         let mut decoder = Decoder::default();
         #[cfg(feature = "mirroring")]
         let (mut decoder, mut mirror) = match &self.mirror {
-            Some(open) => (
+            Some(outputs) => (
                 Decoder::mirroring(),
-                Some(crate::mirror::Session::new(socket.try_clone()?, keys, open)),
+                Some(crate::mirror::Session::new(
+                    socket.try_clone()?,
+                    keys,
+                    outputs,
+                )),
             ),
             None => (Decoder::default(), None),
         };

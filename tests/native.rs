@@ -304,11 +304,17 @@ mod mirroring {
         ChaCha20Poly1305, Nonce,
         aead::{Aead, KeyInit, Payload},
     };
+    use cidermill_airplay::audio::rtp::PacketSealer;
+    use openplayd::{
+        media::eld::EldDecoder,
+        mirror::{OpenOutput, Outputs},
+    };
     use plist::{Dictionary, Value};
     use std::net::UdpSocket;
 
     const URL: &str = "rtsp://127.0.0.1/7";
     const STREAM_ID: u64 = 1_234_567_890;
+    const SOUND_KEY: [u8; 32] = [7; 32];
 
     /// Reports each write, and its own drop as an empty one.
     struct Sink(mpsc::Sender<Vec<u8>>);
@@ -333,15 +339,31 @@ mod mirroring {
         keys: SessionKeys,
         clock: UdpSocket,
         output: mpsc::Receiver<Vec<u8>>,
+        heard: mpsc::Receiver<Vec<u8>>,
+    }
+
+    fn opens(sink: mpsc::Sender<Vec<u8>>) -> OpenOutput {
+        Box::new(move || Ok(Box::new(Sink(sink.clone()))))
     }
 
     fn paired(grant: Duration) -> Mirror {
+        paired_with(grant, |sink| Some(opens(sink)))
+    }
+
+    fn paired_with(
+        grant: Duration,
+        sound: impl FnOnce(mpsc::Sender<Vec<u8>>) -> Option<OpenOutput>,
+    ) -> Mirror {
         let (show, pins) = mpsc::channel();
         let (sink, output) = mpsc::channel();
+        let (speaker, heard) = mpsc::channel();
         let receiver = Receiver::with_limits(WAIT * 4, grant, move |pin| {
             show.send(pin.to_owned()).unwrap();
         })
-        .with_mirroring(Box::new(move || Ok(Box::new(Sink(sink.clone())))));
+        .with_mirroring(Outputs {
+            video: opens(sink),
+            sound: sound(speaker),
+        });
         let mut peer = connect(&Arc::new(receiver));
         let credentials = peer.pair(&pins);
         let keys = peer.verify_keys(&credentials);
@@ -353,6 +375,7 @@ mod mirroring {
             keys,
             clock,
             output,
+            heard,
         }
     }
 
@@ -366,14 +389,81 @@ mod mirroring {
         out
     }
 
-    fn stream(kind: u64) -> Vec<u8> {
-        let entry: Dictionary = [
-            ("type".to_owned(), Value::from(kind)),
-            ("streamConnectionID".to_owned(), Value::from(STREAM_ID)),
-        ]
-        .into_iter()
-        .collect();
-        body(&[("streams", Value::Array(vec![entry.into()]))])
+    fn entry(fields: &[(&str, Value)]) -> Dictionary {
+        let own = |(key, value): &(&str, Value)| ((*key).to_owned(), value.clone());
+        fields.iter().map(own).collect()
+    }
+
+    fn screen() -> Dictionary {
+        entry(&[
+            ("type", 110.into()),
+            ("streamConnectionID", STREAM_ID.into()),
+        ])
+    }
+
+    /// The fields doubletake's sender uses, not a request seen from Apple.
+    fn sound() -> Dictionary {
+        entry(&[
+            ("type", 96.into()),
+            ("ct", 8.into()),
+            ("spf", 480.into()),
+            ("sr", 44_100.into()),
+            ("audioFormat", 0x100_0000.into()),
+            ("controlPort", 6001.into()),
+            ("shk", Value::Data(SOUND_KEY.to_vec())),
+        ])
+    }
+
+    fn streams(entries: Vec<Dictionary>) -> Vec<u8> {
+        let entries = entries.into_iter().map(Value::from).collect();
+        body(&[("streams", Value::Array(entries))])
+    }
+
+    fn only(kind: u64) -> Vec<u8> {
+        streams(vec![entry(&[("type", kind.into())])])
+    }
+
+    /// Each stream's type, data port and control port.
+    fn ports(reply: &[u8]) -> Vec<(u64, u16, Option<u16>)> {
+        let reply: Dictionary = plist::from_bytes(reply).unwrap();
+        let entries = reply["streams"].as_array().unwrap().iter();
+        entries
+            .map(|entry| {
+                let entry = entry.as_dictionary().unwrap();
+                let number = |key| entry.get(key).and_then(Value::as_unsigned_integer);
+                let port = |key| number(key).map(|port| u16::try_from(port).unwrap());
+                let kind = number("type").unwrap();
+                (kind, port("dataPort").unwrap(), port("controlPort"))
+            })
+            .collect()
+    }
+
+    /// 440 Hz left and 1 kHz right, made for these tests with Apple's encoder.
+    fn tones() -> Vec<&'static [u8]> {
+        let mut rest: &[u8] = include_bytes!("eld_tones.bin");
+        let mut frames = Vec::new();
+        while let Some((size, tail)) = rest.split_first_chunk() {
+            let (frame, tail) = tail.split_at(u16::from_be_bytes(*size).into());
+            frames.push(frame);
+            rest = tail;
+        }
+        frames
+    }
+
+    /// Seals and sends the tones, and checks that their sound comes out.
+    fn play(mirror: &Mirror, port: u16) {
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut sealer = PacketSealer::new(&SOUND_KEY);
+        let mut decoder = EldDecoder::new().unwrap();
+        for (sequence, frame) in (0_u8..).zip(tones()) {
+            let mut header = [0; 12];
+            header[..4].copy_from_slice(&[0x80, 96, 0, sequence]);
+            header[4..8].copy_from_slice(&(u32::from(sequence) * 480).to_be_bytes());
+            let packet = sealer.seal(&header, frame).unwrap();
+            sender.send_to(&packet, ("127.0.0.1", port)).unwrap();
+            let heard = mirror.heard.recv_timeout(WAIT).unwrap();
+            assert!(heard == decoder.decode(frame).unwrap(), "{sequence}");
+        }
     }
 
     impl Mirror {
@@ -402,23 +492,36 @@ mod mirroring {
             self.send(&format!("SETUP {URL}"), body)
         }
 
-        /// The order of requests observed from a Mac, up to the video socket.
-        fn start(&mut self) -> TcpStream {
+        /// Up to the point where a stream can be requested.
+        fn ready(&mut self) {
             self.fairplay();
             let session = body(&self.session());
             assert_eq!(self.setup(&session).0, 200);
+        }
+
+        /// The order of requests observed from a Mac, up to the video socket.
+        fn start(&mut self) -> TcpStream {
+            self.ready();
             assert_eq!(self.send("GET /info", &[]).0, 200);
             let volume = self.send(&format!("GET_PARAMETER {URL}"), b"volume\r\n");
             assert_eq!(volume, (200, b"volume: 0.0\r\n".to_vec()));
             assert_eq!(self.send(&format!("RECORD {URL}"), &[]).0, 200);
-            let (status, reply) = self.setup(&stream(110));
+            let (status, reply) = self.setup(&streams(vec![screen()]));
             assert_eq!(status, 200);
-            let reply: Dictionary = plist::from_bytes(&reply).unwrap();
-            let entry = reply["streams"].as_array().unwrap()[0]
-                .as_dictionary()
-                .unwrap();
-            let port = entry["dataPort"].as_unsigned_integer().unwrap();
-            TcpStream::connect(("127.0.0.1", u16::try_from(port).unwrap())).unwrap()
+            let [(110, port, None)] = ports(&reply)[..] else {
+                panic!("unexpected streams");
+            };
+            TcpStream::connect(("127.0.0.1", port)).unwrap()
+        }
+
+        fn start_sound(&mut self) -> u16 {
+            let (status, reply) = self.setup(&streams(vec![sound()]));
+            assert_eq!(status, 200);
+            let [(96, data, Some(control))] = ports(&reply)[..] else {
+                panic!("unexpected streams");
+            };
+            assert_ne!(data, control);
+            data
         }
 
         fn frame(&self, count: u64, nal: &[u8]) -> Vec<u8> {
@@ -445,6 +548,7 @@ mod mirroring {
             assert_eq!(self.send(line, body).0, expected, "{line}");
             assert!(self.peer.finish().is_err());
             assert!(self.output.try_recv().is_err(), "an output was opened");
+            assert!(self.heard.try_recv().is_err(), "a sound output was opened");
         }
     }
 
@@ -506,7 +610,7 @@ mod mirroring {
 
         let mut mirror = paired(WAIT * 4);
         mirror.fairplay();
-        mirror.refused(&setup, &stream(110), 400);
+        mirror.refused(&setup, &streams(vec![screen()]), 400);
 
         for (key, value) in [
             ("ekey", Value::Data(vec![0; 72])),
@@ -520,12 +624,122 @@ mod mirroring {
             mirror.refused(&setup, &body(&entries), 501);
         }
 
-        // Audio is not built, so it is refused instead of silently dropped.
+        // Without a chosen sound output, sound is refused, not silently dropped.
+        let mut mirror = paired_with(WAIT * 4, |_| None);
+        mirror.ready();
+        mirror.refused(&setup, &streams(vec![screen(), sound()]), 501);
+    }
+
+    #[test]
+    fn plays_sound_alone_with_video_or_added_later() {
+        let mut alone = paired(WAIT * 4);
+        alone.ready();
+        let port = alone.start_sound();
+        play(&alone, port);
+        alone.peer.finish().unwrap();
+        assert_eq!(alone.heard.try_recv(), Ok(Vec::new()));
+
+        let mut together = paired(WAIT * 4);
+        together.ready();
+        let (status, reply) = together.setup(&streams(vec![sound(), screen()]));
+        assert_eq!(status, 200);
+        let [(110, _, None), (96, port, Some(_))] = ports(&reply)[..] else {
+            panic!("unexpected streams");
+        };
+        play(&together, port);
+
+        let mut later = paired(WAIT * 4);
+        let mut video = later.start();
+        let port = later.start_sound();
+        play(&later, port);
+        let frame = later.frame(0, &[0x65, 1]);
+        video.write_all(&frame).unwrap();
+        let shown = later.output.recv_timeout(WAIT).unwrap();
+        assert_eq!(shown, [0, 0, 0, 1, 0x65, 1]);
+    }
+
+    #[test]
+    fn teardown_stops_only_the_named_stream() {
+        let teardown = format!("TEARDOWN {URL}");
+        for (kind, other) in [(96, 110), (110, 96)] {
+            let mut mirror = paired(WAIT * 4);
+            let _video = mirror.start();
+            mirror.start_sound();
+            for kind in [kind, other] {
+                assert_eq!(mirror.send(&teardown, &only(kind)).0, 200);
+                // The worker is joined before the reply. Nothing else has ended.
+                let (ended, running) = match kind {
+                    96 => (&mirror.heard, &mirror.output),
+                    _ => (&mirror.output, &mirror.heard),
+                };
+                assert_eq!(ended.try_recv(), Ok(Vec::new()), "{kind}");
+                assert!(running.try_recv().is_err(), "{kind}");
+            }
+            // The session is still there, so a stream can start again.
+            mirror.start_sound();
+            assert_eq!(mirror.send(&teardown, &[]).0, 200);
+            assert_eq!(mirror.heard.try_recv(), Ok(Vec::new()));
+        }
+    }
+
+    #[test]
+    fn grant_expiry_and_a_failed_output_end_the_sound() {
+        let mut mirror = paired(Duration::from_secs(1));
+        mirror.ready();
+        mirror.start_sound();
+        assert_eq!(mirror.heard.recv_timeout(WAIT), Ok(Vec::new()));
+        assert!(mirror.peer.finish().is_err());
+
+        // Video opens first, so it has to be closed when sound cannot open.
+        let mut mirror = paired_with(WAIT * 4, |_| {
+            Some(Box::new(|| Err(io::ErrorKind::NotFound.into())))
+        });
+        mirror.ready();
+        assert_eq!(mirror.setup(&streams(vec![screen(), sound()])).0, 503);
+        assert_eq!(mirror.output.recv_timeout(WAIT), Ok(Vec::new()));
+        assert!(mirror.peer.finish().is_err());
+    }
+
+    #[test]
+    fn refuses_unsupported_sound_before_opening_any_output() {
+        let setup = format!("SETUP {URL}");
+        let changes: [(&str, Option<Value>, u16); 9] = [
+            ("ct", Some(2.into()), 501),
+            ("spf", Some(352.into()), 501),
+            ("audioFormat", Some(0x40000.into()), 501),
+            ("streamConnections", Some(Dictionary::new().into()), 501),
+            ("ct", None, 400),
+            ("spf", Some("480".into()), 400),
+            ("audioFormat", None, 400),
+            ("shk", None, 400),
+            ("shk", Some(Value::Data(vec![7; 31])), 400),
+        ];
+        for (key, value, status) in changes {
+            let mut changed = sound();
+            match value {
+                Some(value) => changed.insert(key.to_owned(), value),
+                None => changed.remove(key),
+            };
+            let mut mirror = paired(WAIT * 4);
+            mirror.ready();
+            mirror.refused(&setup, &streams(vec![screen(), changed]), status);
+        }
+        for (entries, status) in [
+            (vec![sound(), sound()], 400),
+            (vec![screen(), sound(), screen()], 501),
+            (vec![], 501),
+        ] {
+            let mut mirror = paired(WAIT * 4);
+            mirror.ready();
+            mirror.refused(&setup, &streams(entries), status);
+        }
+
         let mut mirror = paired(WAIT * 4);
-        mirror.fairplay();
-        let session = body(&mirror.session());
-        assert_eq!(mirror.setup(&session).0, 200);
-        mirror.refused(&setup, &stream(96), 501);
+        mirror.ready();
+        mirror.start_sound();
+        assert_eq!(mirror.setup(&streams(vec![sound()])).0, 400);
+        assert_eq!(mirror.heard.recv_timeout(WAIT), Ok(Vec::new()));
+        assert!(mirror.peer.finish().is_err());
     }
 
     #[test]
@@ -537,7 +751,10 @@ mod mirroring {
             show.send(pin.to_owned()).unwrap();
             copy.send(pin.to_owned()).unwrap();
         })
-        .with_mirroring(Box::new(|| Err(io::ErrorKind::Unsupported.into())));
+        .with_mirroring(Outputs {
+            video: Box::new(|| Err(io::ErrorKind::Unsupported.into())),
+            sound: Some(Box::new(|| Err(io::ErrorKind::Unsupported.into()))),
+        });
         let receiver = Arc::new(receiver);
         let mut peer = connect(&receiver);
         let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();

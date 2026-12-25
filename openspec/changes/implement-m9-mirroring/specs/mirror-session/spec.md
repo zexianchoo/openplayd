@@ -15,22 +15,48 @@ The receiver SHALL negotiate only an explicitly enabled native Screen Mirroring 
 - **WHEN** a request lacks a grant, uses another session's grant, exceeds negotiation limits or requests unsupported or protected media
 - **THEN** the request fails without media allocation, output or fallback and leaves unrelated sessions unaffected
 
-### Requirement: Experimental video-only mode
-Until audio and the shared clock are built, the receiver SHALL offer mirroring only through the explicit `--mirror` option, and its help SHALL call the mode silent and experimental. This mode does not meet the two-output and synchronization requirements in this spec and SHALL NOT count as their evidence.
+### Requirement: Experimental mode without synchronization
+Until the shared clock is built, the receiver SHALL offer mirroring only through the explicit `--mirror` option, and its help SHALL call the mode experimental. This mode does not meet the two-output and synchronization requirements in this spec and SHALL NOT count as their evidence.
 
 #### Scenario: Advertised features
 - **WHEN** `--mirror` runs
 - **THEN** it advertises feature bits 7, 14, 30, 40, 46 and 48, and every other mode omits bits 7, 14, 30 and 40
 - **AND** bit 40 (buffered audio) is recorded as an overclaim, needed because without it the tested Mac uses an older session that never paired
+- **AND** `--sound` does not change what is advertised
 
 #### Scenario: Player unavailable or already in use
 - **WHEN** `ffplay` cannot run at startup
 - **THEN** startup fails before listening or advertising
-- **AND** a second stream is refused while one window is open
+- **AND** a second video stream is refused while one window is open, and a second sound stream while one is playing
 
 #### Scenario: Player stalls or closes
 - **WHEN** more than 32 MiB of video waits for the player, or its window is closed
 - **THEN** the session ends without a blocked write and the player process is stopped
+
+### Requirement: Experimental mirrored sound
+The receiver SHALL play mirrored sound only when the operator adds `--sound` to `--mirror`. It SHALL accept one type 96 stream per session, alone or beside video, in the same `SETUP` or a later one. It SHALL NOT log the stream key, audio or sender values. Sound follows neither the sender's clock nor the video, so it does not meet the synchronization requirement in this spec.
+
+#### Scenario: Supported sound request
+- **WHEN** a paired session requests type 96 with `ct` 8, `spf` 480, `audioFormat` 0x1000000 and a 32-byte `shk`
+- **THEN** the reply names a data and a control UDP port, and in-order AAC-ELD frames reach the sound output as 44.1 kHz stereo PCM
+
+#### Scenario: Refused sound request
+- **WHEN** `--sound` is absent, a format value differs, a field is missing or malformed, the newer `streamConnections` layout is used, or a stream of that type is already running or listed twice
+- **THEN** the whole `SETUP` fails before any output opens for it, including video in the same request
+
+#### Scenario: Lost, late, damaged or foreign packets
+- **WHEN** a packet is missing for 100 ms, fails authentication, does not decode or comes from another host
+- **THEN** it is skipped, no more than 32 frames wait behind a gap, and later sound still plays
+- **AND** a decoder panic is contained and counts as a damaged frame
+
+#### Scenario: Sound output stalls or closes
+- **WHEN** more than 64 KiB of sound waits for the player
+- **THEN** later sound is dropped until there is room, without a blocked write
+- **AND** if the player exits, the session ends
+
+#### Scenario: Sound teardown
+- **WHEN** the sender stops the sound stream or the session, disconnects, or its grant expires
+- **THEN** the sound worker is joined and its output closed, and stopping one stream leaves the other running
 
 ### Requirement: Confined FairPlay setup and mirror keys
 The receiver SHALL use FairPlay only to answer `/fp-setup` and unwrap the session key of an authorized screen-mirroring session. It SHALL NOT expose that route or its feature bit outside opt-in mirroring mode, or write handshake or key material to diagnostics.

@@ -25,7 +25,7 @@ With FairPlay answered, the same Mac started mirroring to the temporary probe on
 1. **`/fp-setup` replies.** Two fixed-format answers: one of four constant messages, then an echo of the last 20 request bytes. The Mac required FairPlay to be advertised and used this exchange.
 2. **PlayFair key unwrap.** Needed only when a sender puts a wrapped `ekey` in its session `SETUP`, as UxPlay handles. This Mac sent none. Its video opened with a key derived from the pairing secret (HKDF-SHA512, salt `DataStream-Salt<streamConnectionID>`, ChaCha20-Poly1305 per frame, header as associated data).
 
-So part 1 and the pairing-derived key came first. Both are merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) behind the `mirroring` build feature, but no session uses them yet. Part 2 is not in `main`. Add it only if a tested sender, such as an iPhone, sends `ekey`.
+So part 1 and the pairing-derived key came first. Both are merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) behind the `mirroring` build feature, and `--mirror` uses them. Part 2 is not in `main`. Add it only if a tested sender, such as an iPhone, sends `ekey`.
 
 Limits on the exception:
 
@@ -36,6 +36,22 @@ Limits on the exception:
 - It does not extend to protected (DRM) video, which stays out of scope.
 
 UxPlay's README calls the legal status of the underlying PlayFair library unclear. Anyone distributing a build with it takes on that uncertainty.
+
+### Mirrored sound
+
+No Apple sender has sent this receiver audio. The request fields and packet layout come from open-source senders and receivers, and are tested only against a simulated sender.
+
+- **Decoder.** `rusty_aac` is pinned to 2.3.1 without its `simd` feature, because it parses network input. In review, its 480-sample AAC-ELD path had no `unsafe` code. About 35 million damaged packets caused no panic and no output of the wrong size with overflow checks on. Panics are still contained and output size is still checked. Repeat the review before changing the version.
+- **Output.** A second `ffplay` plays on the system's default audio output. `--sound` is the operator's consent, but it does not select a device, so 10.1's selected audio endpoint is still open.
+- **No synchronization.** Frames play once they are in order. Sender timestamps and the timing replies are not used to align sound with video.
+
+**Feature bits to try with a Mac.** What makes Apple senders request mirrored sound is a guess, so nothing is added to the advertisement yet. Add these one at a time, keeping the earlier ones, and stop at the first type 96 request:
+
+1. Bit 9, audio. The provider crate names it `SupportsAirPlayAudio`, and UxPlay sets it.
+2. Bit 21, AAC-ELD at 44.1 kHz in stereo, by doubletake's naming. It is the one format this receiver decodes.
+3. Bit 20, AAC-LC, then 19, ALAC, then 18, PCM. These would overclaim, because the receiver refuses those formats. Use them only to learn what a sender asks for.
+
+Do not try bit 41 (PTP) or 59 (`streamConnections`): they promise session layouts that are not built.
 
 ### 10.2 Measure the output the user sees and hears
 
