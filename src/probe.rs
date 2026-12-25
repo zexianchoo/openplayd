@@ -7,9 +7,16 @@
 use crate::auth::fairplay::FairPlaySession;
 use crate::control::native::label;
 use crate::transport::native::write_by;
+use chacha20poly1305::{
+    ChaCha20Poly1305, Nonce,
+    aead::{Aead, KeyInit, Payload},
+};
 use cidermill_airplay::{
     cipher::EncryptedTransport,
-    mirror::{MirrorEvent, MirrorKey, MirrorStreamReader, StreamKey, setup::integer},
+    mirror::{
+        HEADER_LEN, MirrorEvent, MirrorKey, MirrorStreamReader, PacketHeader, PayloadKind,
+        StreamKey, avc::split_avcc, setup::integer,
+    },
     pairing::SessionKeys,
 };
 use std::{
@@ -131,6 +138,157 @@ fn ask_time(socket: UdpSocket, sender: SocketAddr, end: Instant) {
     }
 }
 
+/// Video keyed from the pairing alone, for a session `SETUP` without `ekey`.
+/// Each frame is ChaCha20-Poly1305 with its header as associated data and the
+/// frame count as nonce, so opening one proves the key and the framing.
+pub struct PairedVideo {
+    ciphers: Vec<ChaCha20Poly1305>,
+    buffer: Vec<u8>,
+    frames: u64,
+}
+
+pub enum Packet {
+    Frame { idr: bool, nals: usize },
+    Codec { bytes: usize, option: u16 },
+    Other,
+}
+
+impl PairedVideo {
+    pub fn new(keys: &SessionKeys, id: u64) -> Option<Self> {
+        // The id is written as decimal text. Which sign senders use is not yet
+        // known, so the first frame picks. The two agree below 2^63.
+        let mut ids = vec![id.to_string()];
+        if id > i64::MAX as u64 {
+            ids.push(id.cast_signed().to_string());
+        }
+        let ciphers = ids
+            .iter()
+            .map(|id| {
+                let salt = format!("DataStream-Salt{id}");
+                let info = b"DataStream-Output-Encryption-Key";
+                SessionKeys::derive(&keys.shared_secret, salt.as_bytes(), info, info)
+                    .map(|derived| ChaCha20Poly1305::new(&derived.write_key.into()))
+            })
+            .collect::<Result<_, _>>()
+            .ok()?;
+        Some(Self {
+            ciphers,
+            buffer: Vec::new(),
+            frames: 0,
+        })
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    /// The next whole packet, `Ok(None)` if more bytes are needed.
+    pub fn next_packet(&mut self) -> Result<Option<Packet>, &'static str> {
+        if self.buffer.len() < HEADER_LEN {
+            return Ok(None);
+        }
+        let header = PacketHeader::decode(&self.buffer).map_err(|_| "bad header")?;
+        let length = header.payload_len as usize;
+        if length > 4 * 1024 * 1024 {
+            return Err("packet over 4 MiB");
+        }
+        if self.buffer.len() < HEADER_LEN + length {
+            return Ok(None);
+        }
+        let packet: Vec<u8> = self.buffer.drain(..HEADER_LEN + length).collect();
+        let (aad, msg) = packet.split_at(HEADER_LEN);
+        Ok(Some(match header.kind {
+            PayloadKind::Video => {
+                let mut nonce = [0; 12];
+                nonce[4..].copy_from_slice(&self.frames.to_le_bytes());
+                let nonce = Nonce::from(nonce);
+                let (at, plain) = self
+                    .ciphers
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, c)| Some((i, c.decrypt(&nonce, Payload { msg, aad }).ok()?)))
+                    .ok_or("frame did not authenticate")?;
+                self.ciphers = vec![self.ciphers.swap_remove(at)];
+                self.frames += 1;
+                let nals = split_avcc(&plain).map_err(|_| "decrypted, but not whole NAL units")?;
+                Packet::Frame {
+                    idr: header.is_idr(),
+                    nals: nals.len(),
+                }
+            }
+            PayloadKind::CodecConfig => Packet::Codec {
+                bytes: length,
+                option: header.option,
+            },
+            _ => Packet::Other,
+        }))
+    }
+}
+
+fn accept_by(listener: &TcpListener, end: Instant) -> io::Result<TcpStream> {
+    listener.set_nonblocking(true)?;
+    let socket = loop {
+        match listener.accept() {
+            Ok((socket, _)) => break socket,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < end => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    socket.set_nonblocking(false)?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    note("video: the sender connected");
+    Ok(socket)
+}
+
+/// Like [`watch`], for a stream keyed from the pairing.
+fn watch_paired(listener: &TcpListener, mut video: PairedVideo, end: Instant) {
+    let (mut frames, mut idrs, mut units, mut codecs, mut others) =
+        (0u64, 0u64, 0usize, 0u64, 0u64);
+    let mut run = || -> io::Result<&'static str> {
+        let mut socket = accept_by(listener, end)?;
+        let mut chunk = vec![0; LIMIT];
+        while Instant::now() < end {
+            let count = socket.read(&mut chunk)?;
+            if count == 0 {
+                return Ok("the sender closed the stream");
+            }
+            video.push(&chunk[..count]);
+            loop {
+                match video.next_packet() {
+                    Ok(None) => break,
+                    Ok(Some(Packet::Frame { idr, nals })) => {
+                        if frames == 0 {
+                            note("video: FIRST FRAME authenticated and split into NAL units");
+                        }
+                        frames += 1;
+                        idrs += u64::from(idr);
+                        units += nals;
+                    }
+                    Ok(Some(Packet::Codec { bytes, option })) => {
+                        codecs += 1;
+                        note(&format!(
+                            "video: codec record, {bytes} bytes, option {option:#06x}"
+                        ));
+                    }
+                    Ok(Some(Packet::Other)) => others += 1,
+                    Err(why) => {
+                        note(&format!("video: REJECTED after {frames} frames, {why}"));
+                        return Ok("stopped on a rejected packet");
+                    }
+                }
+            }
+        }
+        Ok("test time is up")
+    };
+    let result = run().unwrap_or("connection ended or timed out");
+    note(&format!("video: {result}"));
+    note(&format!(
+        "video: {frames} frames, {idrs} IDR, {units} NAL units, {codecs} codec records, {others} other"
+    ));
+}
+
 /// Reads the video connection and reports only sizes and counts. A wrong key is
 /// caught because every decrypted payload must split into whole NAL units.
 fn watch(listener: &TcpListener, key: &StreamKey, end: Instant) {
@@ -147,19 +305,7 @@ fn read_video(
     end: Instant,
 ) -> io::Result<()> {
     let start = Instant::now();
-    listener.set_nonblocking(true)?;
-    let mut socket = loop {
-        match listener.accept() {
-            Ok((socket, _)) => break socket,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < end => {
-                thread::sleep(Duration::from_millis(50));
-            }
-            Err(e) => return Err(e),
-        }
-    };
-    socket.set_nonblocking(false)?;
-    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-    note("video: the sender connected");
+    let mut socket = accept_by(listener, end)?;
     let mut chunk = vec![0; LIMIT];
     let mut first = true;
     while Instant::now() < end {
@@ -298,12 +444,23 @@ pub fn observe(
                         let mut entry = plist::Dictionary::new();
                         entry.insert("type".into(), kind.into());
                         let id = stream.get("streamConnectionID").and_then(integer);
-                        if let (110, Some(id), Some(base)) = (kind, id, &base) {
+                        for key in ["shk", "shiv", "latencyMs", "supportsDynamicStreamID"] {
+                            if stream.contains_key(key) {
+                                note(&format!("stream SETUP {key}: present"));
+                            }
+                        }
+                        let paired = id.and_then(|id| PairedVideo::new(keys, id));
+                        if let (110, Some(id), Some(paired)) = (kind, id, paired) {
                             let video = TcpListener::bind((local, 0))?;
                             entry.insert("dataPort".into(), video.local_addr()?.port().into());
-                            let key = base.stream(id);
                             let stop = end.min(Instant::now() + Duration::from_secs(15));
-                            thread::spawn(move || watch(&video, &key, stop));
+                            if let Some(base) = &base {
+                                let key = base.stream(id);
+                                thread::spawn(move || watch(&video, &key, stop));
+                            } else {
+                                note("no ekey, so trying the key from the pairing");
+                                thread::spawn(move || watch_paired(&video, paired, stop));
+                            }
                         } else if kind == 96 {
                             // Accepted and ignored, so audio cannot stop the video test.
                             for port in ["dataPort", "controlPort"] {
@@ -388,6 +545,58 @@ pub fn observe(
                     io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
                 ) => {}
             Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Two packets sealed by AirMirror's Python sender (MIT) from a synthetic
+    // secret, bytes 0..32, with stream id 1234567890.
+    const IDR: &str = "18000000001000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007669eed9f2a16623a3e584992bad1e3abad27f46ff0f21cf";
+    const DELTA: &str = "1c00000000000000080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a849abdc1d13fadf47d6dd3180030ce50dbd7bc135a403971278bc23";
+
+    fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn video(id: u64) -> PairedVideo {
+        let secret: Vec<u8> = (0..32).collect();
+        let keys = SessionKeys::derive(&secret, b"s", b"w", b"r").unwrap();
+        PairedVideo::new(&keys, id).unwrap()
+    }
+
+    #[test]
+    fn opens_frames_sealed_by_an_independent_sender() {
+        let mut video = video(1_234_567_890);
+        let wire = [unhex(IDR), unhex(DELTA)].concat();
+        let mut seen = Vec::new();
+        for byte in wire {
+            video.push(&[byte]);
+            if let Some(Packet::Frame { idr, nals }) = video.next_packet().unwrap() {
+                seen.push((idr, nals));
+            }
+        }
+        assert_eq!(seen, [(true, 1), (false, 2)]);
+    }
+
+    #[test]
+    fn refuses_a_wrong_key_a_changed_header_and_a_skipped_frame() {
+        let mut changed = unhex(IDR);
+        changed[9] ^= 1;
+        for (id, wire) in [
+            (1, unhex(IDR)),
+            (1_234_567_890, changed),
+            (1_234_567_890, unhex(DELTA)),
+        ] {
+            let mut video = video(id);
+            video.push(&wire);
+            assert!(video.next_packet().is_err());
         }
     }
 }
