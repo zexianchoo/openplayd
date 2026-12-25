@@ -59,11 +59,11 @@ An endpoint in the log is not proof that a picker lists the receiver or that a s
 | 2–6, 9 | Met |
 | 7. Own limits and deadlines | Met. Review of `541d60e` found that pipelined `/info` requests could outlive the pairing deadline. Fixed, with regressions for pairing deadline, grant expiry and slow readers. At most 32 connections |
 | 8. Predictable keys, upstream reports | Keys refused. Upstream reports not sent |
-| 10. Real iPhone and Mac | Open, task 9.2. One Mac paired with a temporary probe, not with `main` |
+| 10. Real iPhone and Mac | Open, task 9.2. One Mac paired with a temporary probe and with `--mirror`, not with `--native` |
 
 ### Task 9.2
 
-**Open.** The build on `main` has not been shown to pair with an Apple device. A temporary probe on the `m9/probe` branch has paired with one real Mac.
+**Open.** One real Mac has paired with a temporary probe on the `m9/probe` branch and with [`--mirror`](../implement-m9-mirroring/tasks.md#--mirror-with-a-real-mac-december-25-2026). `--native` has not been shown to pair with an Apple device.
 
 All runs below are from December 25, 2026. The Mac reported `AirPlay/1015.8.1`, and the receiver ran on that same Mac. The full notes are on [#20](https://github.com/zexianchoo/openplayd/issues/20), with runs 6, 7, 13 and 14 on [#21](https://github.com/zexianchoo/openplayd/issues/21).
 
@@ -79,7 +79,7 @@ All runs below are from December 25, 2026. The Mac reported `AirPlay/1015.8.1`, 
 
 These runs do not complete 9.2:
 
-- `main` differs from the probe. It advertises only bits 46 and 48, uses 6-digit PINs and answers `OPTIONS *` with 200. The [design](design.md#status-december-25-2026) lists the open questions.
+- `--native` differs from the probe. It advertises only bits 46 and 48, uses 6-digit PINs and answers `OPTIONS *` with 200. The [design](design.md#status-december-25-2026) lists the open questions.
 - No iPhone has paired. The notes record no iPhone run with the features that worked for the Mac.
 - Cancelling, disconnecting, reconnecting, stop times and a comparison with UxPlay are not recorded.
 - The sender and receiver were the same Mac. T2 second-host discovery is still outstanding.

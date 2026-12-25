@@ -2,7 +2,18 @@
 
 **Issue #8: T7 blocked.** No AirPlay sender, media backend or receiver OS is certified. The current [wire contract](openspec/specs/rtsp-control/spec.md) covers local, bodyless RTSP with OPTIONS only. This is a working record for the [release checklist](MAINTAINING.md#m7-release-checklist-issue-8), not a release or a completed sign-off.
 
-No Apple device has been shown to work with `main`. Opt-in PIN pairing and an experimental, silent `--mirror` mode are included, but both have only been tested with simulated senders. A temporary probe has paired with one real Mac and shown its screen, as described next.
+No Apple device is supported yet. One Mac has mirrored its screen to the experimental, silent `--mirror` mode in a single short run, described next. Pairing with `--native` has only been tested with simulated senders.
+
+## `--mirror` with a real Mac
+
+**One run, not support.** On December 25, 2026, the release build of `4a407c2` ran on the same Mac as the sender, on macOS arm64.
+
+| Commit | Observed |
+| --- | --- |
+| `3983bba` | The Mac paired with the 4-digit PIN, then reported that it could not connect. Its log showed that `/info` described no display. |
+| `4a407c2` | With a display described, the Mac paired and mirrored for 33 seconds, until the receiver was stopped. A 960x540 `ffplay` window showed the desktop and a moving test pattern. Ctrl+C (SIGINT) stopped the receiver and closed the window. |
+
+Delay and frame rate were not measured. Sound, rotation, reconnect, long runs, other players and iPhone mirroring were not tested. This is not a T9 pass.
 
 ## Temporary probe with a real Mac
 
@@ -21,8 +32,7 @@ Limits of these results:
 - The screen was static in run 14. Motion and delay were not shown or measured.
 - Sound, rotation, reconnect, long runs and iPhone mirroring were not tested.
 - An iPhone (`AirPlay/1005.13.1`) connected to earlier probe versions over Wi-Fi but never paired. The notes record no iPhone run with the settings that later worked for the Mac.
-- ffplay is a test viewer, not an openplayd output.
-- `main` uses 6-digit PINs and does not advertise the features this Mac needed. This Mac is not expected to pair with `main` as it stands.
+- `--native` uses 6-digit PINs and does not advertise the features this Mac needed, so this Mac is not expected to pair with it. `--mirror` does both.
 - No screenshots are published, because they show a private desktop.
 
 Sources: run notes on [#20](https://github.com/zexianchoo/openplayd/issues/20) for pairing and [#21](https://github.com/zexianchoo/openplayd/issues/21) for mirroring. See also the [M8](openspec/changes/implement-m8-pairing/tasks.md#task-92) and [M9](openspec/changes/implement-m9-mirroring/tasks.md#evidence) records.
