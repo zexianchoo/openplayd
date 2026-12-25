@@ -269,8 +269,11 @@ struct Window(Child);
 impl Window {
     fn open() -> Option<Self> {
         let player = std::env::var_os("OPENPLAYD_PROBE_SHOW")?;
-        let args = "-hide_banner -loglevel error -fflags nobuffer -flags low_delay -framedrop \
-                    -probesize 32768 -x 960 -y 540 -window_title openplayd -f h264 -i -";
+        // Raw H.264 has no timestamps, and without them ffplay shows nothing. A
+        // rate above the sender's makes it draw each frame as soon as it arrives.
+        let args = "-hide_banner -loglevel error -flags low_delay -probesize 32 \
+                    -analyzeduration 0 -framerate 60 -sync video -vf setpts=N/60/TB \
+                    -x 960 -y 540 -window_title openplayd -f h264 -i -";
         let child = Command::new(player)
             .args(args.split_whitespace())
             .stdin(Stdio::piped())
