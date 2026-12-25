@@ -183,6 +183,23 @@ impl<'a> Session<'a> {
     }
 }
 
+/// The one screen that `/info` describes. Without it, a real Mac pairs and then
+/// gives up before asking for video. These are the values that Mac accepted, and
+/// the identifier is the one UxPlay sends.
+pub fn displays() -> Value {
+    let mut display = Dictionary::new();
+    for (key, value) in [
+        ("widthPixels", 1920_u64),
+        ("heightPixels", 1080),
+        ("maxFPS", 30),
+        ("features", 14),
+    ] {
+        display.insert(key.into(), value.into());
+    }
+    display.insert("uuid".into(), "e0ff8a27-6738-3d56-8a16-cc53aacee925".into());
+    Value::Array(vec![display.into()])
+}
+
 fn encode(reply: Dictionary) -> Result<Response, Status> {
     let mut body = Vec::new();
     Value::Dictionary(reply)

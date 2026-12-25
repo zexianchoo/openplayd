@@ -152,7 +152,12 @@ impl Pairing {
 
     /// The `GET /info` body as a binary plist. `txt` is the advertised record,
     /// so a sender sees the same claims on the network and on the connection.
-    pub fn info(&self, txt: &[(&'static str, String)]) -> io::Result<Vec<u8>> {
+    /// `displays` lists the screens a sender may draw on, if there are any.
+    pub fn info(
+        &self,
+        txt: &[(&'static str, String)],
+        displays: Option<plist::Value>,
+    ) -> io::Result<Vec<u8>> {
         let config = ReceiverConfig::builder(self.identity.clone(), 0)
             .resume(false)
             .build();
@@ -167,6 +172,9 @@ impl Pairing {
             wire.extend_from_slice(entry.as_bytes());
         }
         info.insert("txtAirPlay".to_owned(), plist::Value::Data(wire));
+        if let Some(displays) = displays {
+            info.insert("displays".to_owned(), displays);
+        }
         let mut body = Vec::new();
         plist::to_writer_binary(&mut body, &plist::Value::Dictionary(info))
             .map_err(|_| io::ErrorKind::InvalidData)?;

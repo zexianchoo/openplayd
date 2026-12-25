@@ -172,6 +172,7 @@ fn pairs_encrypts_and_refuses_unimplemented_routes() {
         "the connection and the advertisement must agree"
     );
     assert_eq!(info["statusFlags"].as_unsigned_integer(), Some(0x208));
+    assert!(!info.contains_key("displays"));
 
     let credentials = peer.pair(&pins);
     let mut channel = peer.verify(&credentials);
@@ -545,6 +546,12 @@ mod mirroring {
             info["features"].as_unsigned_integer(),
             Some(MIRROR_FEATURES)
         );
+        // A real Mac pairs, then gives up before asking for video without this.
+        let displays = info["displays"].as_array().unwrap();
+        let display = displays[0].as_dictionary().unwrap();
+        assert_eq!(displays.len(), 1);
+        assert_eq!(display["widthPixels"].as_unsigned_integer(), Some(1920));
+        assert_eq!(display["heightPixels"].as_unsigned_integer(), Some(1080));
         let txt = info["txtAirPlay"].as_data().unwrap();
         let claim = b"features=0x40004080,0x14100";
         assert!(txt.windows(claim.len()).any(|part| part == claim));
