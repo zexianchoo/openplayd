@@ -38,13 +38,13 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
 | `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter, pairing-only native TXT record, provider-loss withdrawal and offline registration tests |
 | `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
-| `src/auth/` | Nonblocking per-session policy interface, expiring decisions and the optional `pairing` provider adapter |
+| `src/auth/` | Nonblocking per-session policy interface, expiring decisions, the optional `pairing` provider adapter and fixed FairPlay setup replies behind `mirroring` |
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
 | `tests/pairing.rs` | Simulated T8 pairing against the provider crate's sender, needs `--features pairing` |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
 | `openspec/changes/implement-m3-sessions/` | Session transition and authorization contracts, synthetic T3 evidence and integration limits |
 | `openspec/changes/implement-m8-pairing/` | Native provider review, wire contract, integration and outstanding physical pairing evidence |
-| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout and generation reset |
+| `src/media/` | Audio clock and RTP reordering, clear frame reassembly, bounded paired playout, generation reset and pairing-keyed mirror frame decryption behind `mirroring` |
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
@@ -101,7 +101,7 @@ openspec validate --all --strict --no-interactive
 
 For local `--hls` output changes, also run `python3 scripts/check_hls.py` after the default build with FFmpeg and libx264 available. Keep the input operator-selected, flat, finite and clear. Do not resolve segment URLs or follow segment symlinks.
 
-For native pairing changes, run `cargo test --locked --features discovery,pairing` and `cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings`. Never print a PIN anywhere but the operator's terminal, and never format provider errors or outcomes.
+For native pairing changes, run `cargo test --locked --features discovery,pairing` and `cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings`. For mirroring changes, run both with `discovery,mirroring` as well. Never print a PIN anywhere but the operator's terminal, and never format provider errors or outcomes.
 
 For optional native output changes, run `cargo test --locked --features gstreamer --test gstreamer` and `cargo clippy --locked --features gstreamer --all-targets -- -D warnings` with the GStreamer SDK and base plugins. Supply trusted bounded sinks explicitly and use only in-memory appsinks in tests. Never select a device automatically.
 

@@ -49,3 +49,5 @@ jobs:
       - run: cargo test --locked --features discovery
       - run: cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings
       - run: cargo test --locked --features discovery,pairing
+      - run: cargo clippy --locked --features discovery,mirroring --all-targets -- -D warnings
+      - run: cargo test --locked --features discovery,mirroring
