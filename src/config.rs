@@ -58,7 +58,7 @@ impl Config {
     }
 }
 
-/// Arguments after a leading `--native`: exactly `--bind IP:PORT`. Kept out of
+/// Arguments after a leading `--native` or `--mirror`: exactly `--bind IP:PORT`. Kept out of
 /// `Config` so no probe or plain discovery invocation can select native mode.
 pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<SocketAddr, ()> {
     match (args.next(), args.next(), args.next()) {
@@ -143,6 +143,8 @@ mod tests {
             &["--bind", "192.0.2.5:0", "--native"],
             &["--advertise", "--bind", "192.0.2.5:0", "--native"],
             &["--port", "0", "--native"],
+            &["--mirror", "--bind", "192.0.2.5:0"],
+            &["--bind", "192.0.2.5:0", "--mirror"],
         ] {
             assert!(parse(args).is_err());
         }

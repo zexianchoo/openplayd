@@ -529,6 +529,39 @@ mod mirroring {
     }
 
     #[test]
+    fn describes_mirroring_only_when_enabled_and_draws_fresh_short_pins() {
+        use openplayd::discovery::native::MIRROR_FEATURES;
+        let (show, pins) = mpsc::channel();
+        let (copy, copies) = mpsc::channel();
+        let receiver = Receiver::new(move |pin| {
+            show.send(pin.to_owned()).unwrap();
+            copy.send(pin.to_owned()).unwrap();
+        })
+        .with_mirroring(Box::new(|| Err(io::ErrorKind::Unsupported.into())));
+        let receiver = Arc::new(receiver);
+        let mut peer = connect(&receiver);
+        let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
+        assert_eq!(
+            info["features"].as_unsigned_integer(),
+            Some(MIRROR_FEATURES)
+        );
+        let txt = info["txtAirPlay"].as_data().unwrap();
+        let claim = b"features=0x40004080,0x14100";
+        assert!(txt.windows(claim.len()).any(|part| part == claim));
+        drop(peer);
+
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..8 {
+            // Pairing spends the PIN, so the next connection must draw again.
+            connect(&receiver).pair(&pins);
+            let pin = copies.recv_timeout(WAIT).unwrap();
+            assert!(pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit()));
+            seen.insert(pin);
+        }
+        assert!(seen.len() > 1, "PINs must not repeat for the whole process");
+    }
+
+    #[test]
     fn a_receiver_without_mirroring_refuses_fairplay() {
         let (receiver, pins) = receiver();
         let mut peer = connect(&receiver);

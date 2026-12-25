@@ -177,7 +177,13 @@ fn grant_lifetime_runs_from_completion_and_expires_while_paused() {
 
 #[test]
 fn wrong_pin_denies_only_that_attempt_and_replaces_the_pin() {
-    let (pairing, mut sessions) = setup();
+    let (pairing, sessions) = setup();
+    replaces_a_wrong_pin(pairing, sessions, 6);
+    let (pairing, sessions) = setup();
+    replaces_a_wrong_pin(pairing.with_short_pin(), sessions, 4);
+}
+
+fn replaces_a_wrong_pin(pairing: Pairing, mut sessions: Sessions, digits: usize) {
     let mut owner = admit(&mut sessions, &pairing, 1);
     let mut other = admit(&mut sessions, &pairing, 2);
     let pin = show_pin(&mut owner.requests, START);
@@ -196,6 +202,7 @@ fn wrong_pin_denies_only_that_attempt_and_replaces_the_pin() {
     assert_eq!(error_code(&m4), Some(2));
     let replacement = m4.pin.unwrap().digits().to_owned();
     assert_ne!(replacement, pin);
+    assert_eq!((pin.len(), replacement.len()), (digits, digits));
     // One guess per connection. A correct retry needs a new attempt.
     assert_eq!(
         owner

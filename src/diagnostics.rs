@@ -9,7 +9,7 @@ pub fn information(help: bool) -> io::Result<()> {
     if help {
         writeln!(
             out,
-            "Independent Rust rewrite of UxPlay. No screen mirroring or verified Apple device support.\n"
+            "Independent Rust rewrite of UxPlay. No verified Apple device support.\n"
         )?;
         writeln!(
             out,
@@ -37,6 +37,11 @@ pub fn information(help: bool) -> io::Result<()> {
             out,
             "  openplayd --native --bind IP:PORT         Experimental PIN pairing only, needs a terminal"
         )?;
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        writeln!(
+            out,
+            "  openplayd --mirror --bind IP:PORT         Experimental silent mirroring, needs a terminal and ffplay"
+        )?;
         writeln!(out, "  openplayd -h, --help | -v, --version")?;
         writeln!(
             out,
@@ -58,6 +63,11 @@ pub enum Event {
     SignalFailed,
     NativeUsage,
     NativeUnavailable,
+    MirrorUsage,
+    #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
+    MirrorUnavailable,
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    PlayerMissing,
     #[cfg(feature = "discovery")]
     DiscoveryFailed,
     #[cfg(feature = "discovery")]
@@ -84,6 +94,11 @@ pub fn stderr(event: Event) {
         Event::SignalFailed => "cannot install Ctrl+C handler",
         Event::NativeUsage => "usage: openplayd --native --bind IP:PORT",
         Event::NativeUnavailable => "native pairing unavailable",
+        Event::MirrorUsage => "usage: openplayd --mirror --bind IP:PORT",
+        #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
+        Event::MirrorUnavailable => "screen mirroring unavailable in this build",
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        Event::PlayerMissing => "cannot run ffplay (install FFmpeg)",
         #[cfg(feature = "discovery")]
         Event::DiscoveryFailed => "cannot start advertised listener",
         #[cfg(feature = "discovery")]

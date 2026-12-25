@@ -1,4 +1,5 @@
-//! `_airplay._tcp` TXT for a receiver that pairs and does nothing else yet.
+//! `_airplay._tcp` TXT for a receiver that pairs, and in opt-in mirroring mode
+//! also shows a screen.
 //!
 //! Field meanings were checked against cidermill-airplay 0.10.0
 //! (GPL-3.0-or-later), `receiver/advertisement.rs` and `features.rs`. No code
@@ -17,6 +18,12 @@ use std::io;
 /// Bit 46 (HomeKit pairing) and bit 48 (CoreUtils pairing and encryption).
 /// The provider must report the same word from `GET /info`.
 pub const FEATURES: u64 = 1 << 46 | 1 << 48;
+/// Opt-in mirroring only: adds bit 7 (screen), bit 14 (FairPlay setup), bit 30
+/// (unified advertiser info) and bit 40 (buffered audio). This is the smallest
+/// set a real Mac has mirrored to. Bit 40 overclaims, because there is no sound,
+/// but without it that Mac falls back to an older session that never paired.
+#[cfg(feature = "mirroring")]
+pub const MIRROR_FEATURES: u64 = FEATURES | 1 << 7 | 1 << 14 | 1 << 30 | 1 << 40;
 /// Bit 3 (PIN protected) and bit 9 (pairing required). The provider must
 /// therefore refuse transient pairing.
 pub const STATUS_FLAGS: u32 = 1 << 3 | 1 << 9;
@@ -31,6 +38,7 @@ pub struct NativeIdentity {
     device_id: String,
     pairing_id: String,
     public_key: [u8; 32],
+    features: u64,
 }
 
 impl NativeIdentity {
@@ -51,11 +59,19 @@ impl NativeIdentity {
             device_id: device_id.to_owned(),
             pairing_id: pairing_id.to_owned(),
             public_key,
+            features: FEATURES,
         })
     }
 
+    /// Claims screen mirroring. Only for a receiver that serves it.
+    #[cfg(feature = "mirroring")]
+    pub(crate) fn mirroring(mut self) -> Self {
+        self.features = MIRROR_FEATURES;
+        self
+    }
+
     pub(crate) fn txt(&self) -> Vec<(&'static str, String)> {
-        let (low, high) = (FEATURES & 0xffff_ffff, FEATURES >> 32);
+        let (low, high) = (self.features & 0xffff_ffff, self.features >> 32);
         let key = self.public_key.iter().map(|b| format!("{b:02x}")).collect();
         let txt: &Txt = &[
             ("deviceid", self.device_id.clone()),

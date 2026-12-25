@@ -41,10 +41,14 @@ fn main() -> ExitCode {
     if mode == Some("--receive") {
         return ingress::run(args.skip(1));
     }
-    let result = if mode == Some("--native") {
+    let result = if matches!(mode, Some("--native" | "--mirror")) {
+        let mirror = mode == Some("--mirror");
         native_address(args.skip(1))
-            .map_err(|()| Event::NativeUsage)
-            .and_then(|addr| run_native(addr, diagnostics::stderr))
+            .map_err(|()| match mirror {
+                true => Event::MirrorUsage,
+                false => Event::NativeUsage,
+            })
+            .and_then(|addr| run_native(addr, mirror, diagnostics::stderr))
     } else {
         Config::parse(args)
             .map_err(|_| Event::Usage)
@@ -71,12 +75,15 @@ fn stop_signal() -> Result<mpsc::Receiver<()>, Event> {
 }
 
 #[cfg(not(all(feature = "discovery", feature = "pairing")))]
-fn run_native(_: SocketAddr, _: fn(Event)) -> Result<(), Event> {
-    Err(Event::NativeUnavailable)
+fn run_native(_: SocketAddr, mirror: bool, _: fn(Event)) -> Result<(), Event> {
+    Err(match mirror {
+        true => Event::MirrorUnavailable,
+        false => Event::NativeUnavailable,
+    })
 }
 
 #[cfg(all(feature = "discovery", feature = "pairing"))]
-fn run_native(addr: SocketAddr, log: fn(Event)) -> Result<(), Event> {
+fn run_native(addr: SocketAddr, mirror: bool, log: fn(Event)) -> Result<(), Event> {
     use openplayd::{discovery::AdvertisedListener, native::Receiver};
     use std::io::{IsTerminal, Write};
 
@@ -85,13 +92,32 @@ fn run_native(addr: SocketAddr, log: fn(Event)) -> Result<(), Event> {
         return Err(Event::NativeUnavailable);
     }
     let stopped = stop_signal()?;
-    let receiver = std::sync::Arc::new(Receiver::new(|pin| {
+    let receiver = Receiver::new(|pin| {
         let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
-    }));
+    });
+    let receiver = std::sync::Arc::new(match mirror {
+        true => with_window(receiver)?,
+        false => receiver,
+    });
     let identity = receiver.identity().map_err(|_| Event::NativeUnavailable)?;
     let listener =
         AdvertisedListener::bind_native(addr, Some(identity)).map_err(advertise_error)?;
     run_advertised(listener, log, stopped, move |stream| receiver.serve(stream))
+}
+
+#[cfg(all(feature = "discovery", feature = "mirroring"))]
+fn with_window(
+    receiver: openplayd::native::Receiver,
+) -> Result<openplayd::native::Receiver, Event> {
+    use openplayd::{mirror::Output, output::player::Player};
+
+    let player = Player::find("ffplay").map_err(|_| Event::PlayerMissing)?;
+    Ok(receiver.with_mirroring(Box::new(move || Ok(Box::new(player.open()?) as Output))))
+}
+
+#[cfg(all(feature = "discovery", feature = "pairing", not(feature = "mirroring")))]
+fn with_window(_: openplayd::native::Receiver) -> Result<openplayd::native::Receiver, Event> {
+    Err(Event::MirrorUnavailable)
 }
 
 #[cfg(feature = "discovery")]

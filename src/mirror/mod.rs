@@ -1,8 +1,7 @@
 //! Negotiates screen video on a connection that already holds a pairing grant.
 //!
-//! Video only. Sound, the shared clock and output selection are not built, so
-//! nothing advertises this and the binary has no option for it. The order of
-//! steps was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`,
+//! Video only: sound and the shared clock are not built. `--mirror` is the only
+//! option that enables or advertises this. The order of steps was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`,
 //! then a stream `SETUP`.
 mod plist;
 mod stream;

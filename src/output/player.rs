@@ -1,0 +1,197 @@
+//! Shows mirrored H.264 in an `ffplay` window, one at a time. Writes only
+//! queue, so a stalled player ends its session instead of blocking teardown.
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Sender},
+    },
+    thread::{self, JoinHandle},
+};
+
+/// Video waiting for the player. Dropping part of a stream would corrupt it,
+/// so more than this ends the session.
+const QUEUE_LIMIT: usize = 32 * 1024 * 1024;
+
+/// Raw H.264 has no timestamps, and `ffplay` draws nothing without them. A rate
+/// above the sender's makes it draw each frame as soon as it arrives.
+const ARGS: &str = "-hide_banner -loglevel quiet -flags low_delay -probesize 32 \
+                    -analyzeduration 0 -framerate 60 -sync video -vf setpts=N/60/TB \
+                    -x 960 -y 540 -window_title openplayd -f h264 -i -";
+
+/// A player program that has been found to run.
+pub struct Player {
+    program: OsString,
+    busy: Arc<AtomicBool>,
+}
+
+impl Player {
+    /// Fails unless `program` runs, so a missing player stops startup.
+    pub fn find(program: impl Into<OsString>) -> io::Result<Self> {
+        let program = program.into();
+        let status = Command::new(&program)
+            .arg("-version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        if !status.success() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        Ok(Self {
+            program,
+            busy: Arc::default(),
+        })
+    }
+
+    /// Opens the window. Fails while another one from this player is open.
+    pub fn open(&self) -> io::Result<Window> {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
+        let claim = Claim(self.busy.clone());
+        let mut child = Command::new(&self.program)
+            .args(ARGS.split_ascii_whitespace())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let pipe = child.stdin.take();
+        let mut window = Window {
+            child,
+            queue: None,
+            queued: Arc::default(),
+            worker: None,
+            _claim: claim,
+        };
+        let mut pipe = pipe.ok_or(io::ErrorKind::BrokenPipe)?;
+        let (queue, chunks) = mpsc::channel::<Vec<u8>>();
+        let queued = window.queued.clone();
+        window.worker = Some(thread::Builder::new().spawn(move || {
+            // Ending drops the receiver, which fails the next write.
+            for chunk in chunks {
+                if pipe.write_all(&chunk).is_err() {
+                    return;
+                }
+                queued.fetch_sub(chunk.len(), Ordering::SeqCst);
+            }
+        })?);
+        window.queue = Some(queue);
+        Ok(window)
+    }
+}
+
+struct Claim(Arc<AtomicBool>);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Dropping this closes the window and discards queued video.
+pub struct Window {
+    child: Child,
+    queue: Option<Sender<Vec<u8>>>,
+    queued: Arc<AtomicUsize>,
+    worker: Option<JoinHandle<()>>,
+    /// Last, so another window cannot open before this one has closed.
+    _claim: Claim,
+}
+
+impl Write for Window {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        // This is the only place that adds, so the limit cannot be overrun.
+        if self.queued.load(Ordering::SeqCst) + bytes.len() > QUEUE_LIMIT {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.queued.fetch_add(bytes.len(), Ordering::SeqCst);
+        self.queue
+            .as_ref()
+            .and_then(|queue| queue.send(bytes.to_vec()).ok())
+            .ok_or(io::ErrorKind::BrokenPipe)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.queue = None;
+        // Killing the player also fails a pipe write the worker is stuck in.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+
+    /// A stand-in that passes the version check, then runs `body`.
+    struct Script(PathBuf);
+    impl Script {
+        fn new(name: &str, body: &str) -> Self {
+            let file = format!("openplayd-player-{}-{name}", std::process::id());
+            let path = std::env::temp_dir().join(file);
+            let text = format!("#!/bin/sh\n[ \"$1\" = -version ] && exit 0\n{body}\n");
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Script {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_missing_or_failing_player_is_refused_at_startup() {
+        assert!(Player::find("/nonexistent/openplayd-player").is_err());
+        assert!(Player::find("false").is_err());
+    }
+
+    #[test]
+    fn a_stalled_player_ends_the_stream_and_closes_promptly() {
+        let script = Script::new("stalled", "exec sleep 60");
+        let player = Player::find(&script.0).unwrap();
+        let mut window = player.open().unwrap();
+        assert!(player.open().is_err(), "one window at a time");
+
+        let start = Instant::now();
+        let chunk = vec![0; 1024 * 1024];
+        let accepted = (0..64).take_while(|_| window.write_all(&chunk).is_ok());
+        // The chunk stuck in the pipe still counts against the limit.
+        assert_eq!(accepted.count(), 32);
+        drop(window);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        drop(player.open().unwrap());
+    }
+
+    #[test]
+    fn closing_the_window_fails_later_writes() {
+        let script = Script::new("closed", "exit 0");
+        let mut window = Player::find(&script.0).unwrap().open().unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while window.write_all(&[0; 1024]).is_ok() {
+            assert!(Instant::now() < end, "writes never failed");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
