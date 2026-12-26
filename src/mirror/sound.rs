@@ -37,10 +37,13 @@ const ORDER: Config = Config {
 const RESYNC: u32 = 64;
 /// Most frames waiting for the picture, about 700 ms. More play early.
 const HELD: usize = 64;
-/// A frame that waited and is then this overdue is dropped. That happens when the
-/// first pictures were slow and later ones are not, and playing the backlog would
-/// leave all later sound behind the picture.
+/// Once sound has waited for the picture, a frame this overdue is dropped. That
+/// happens after a network stall, or when pictures start to arrive sooner. Playing
+/// the backlog would leave all later sound behind the picture.
 const OVERDUE: Duration = Duration::from_millis(50);
+/// Sound that stays overdue this long is slower than the picture, not a backlog.
+/// It plays until a frame is early again.
+const CATCH_UP: Duration = Duration::from_secs(1);
 /// Resent packets handled between two reads of the data port.
 const RESENT_BURST: usize = 16;
 
@@ -88,6 +91,8 @@ impl Sound {
             output,
             lineup: Lineup::new(picture),
             held: VecDeque::new(),
+            waits: false,
+            late_since: None,
             frames: 0,
             failure: None,
         };
@@ -135,8 +140,6 @@ impl Clock for Monotonic {
 
 struct Held {
     sample: u32,
-    /// Whether it arrived before it was due.
-    early: bool,
     payload: Box<[u8]>,
 }
 
@@ -146,6 +149,9 @@ struct Speaker {
     output: Output,
     lineup: Lineup,
     held: VecDeque<Held>,
+    /// Whether sound arrives before its picture, so that late frames are dropped.
+    waits: bool,
+    late_since: Option<Instant>,
     /// Frames that reached this point, including damaged ones.
     frames: u64,
     failure: Option<io::ErrorKind>,
@@ -154,9 +160,9 @@ struct Speaker {
 impl AudioSink for Speaker {
     fn write(&mut self, frame: AudioFrame) {
         self.frames = self.frames.wrapping_add(1);
+        self.waits |= self.lineup.is_early(frame.timestamp, Instant::now());
         self.held.push_back(Held {
             sample: frame.timestamp,
-            early: self.lineup.is_early(frame.timestamp, Instant::now()),
             payload: frame.payload,
         });
         self.play();
@@ -171,7 +177,12 @@ impl Speaker {
             if self.held.len() <= HELD && self.lineup.is_early(frame.sample, now) {
                 return;
             }
-            let dropped = frame.early && self.lineup.is_late(frame.sample, OVERDUE, now);
+            if !self.lineup.is_late(frame.sample, OVERDUE, now) {
+                self.late_since = None;
+            } else if now - *self.late_since.get_or_insert(now) > CATCH_UP {
+                self.waits = false;
+            }
+            let dropped = self.waits && self.late_since.is_some();
             // A dropped frame is still decoded, because the next one builds on it.
             if self.failure.is_none()
                 && let Some(pcm) = self.decoder.decode(&frame.payload)
@@ -440,5 +451,91 @@ mod tests {
         // The output is closed by the time the drop returns.
         assert_eq!(idle.heard.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         assert!(idle.failed.try_recv().is_err());
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Frame 0 is due `delay` after the returned time.
+    fn timed(delay: Duration) -> (Rig, Instant) {
+        let rig = rig(Ipv4Addr::LOCALHOST);
+        let now = Instant::now();
+        rig.picture.shown(100 << 32, now + delay);
+        let zero = RtpTimestamp::new(0);
+        let ntp = NtpTimestamp::from_bits(100 << 32);
+        let sync = SyncPacket::new(true, zero, ntp, zero.wrapping_add(7497));
+        rig.deliver(&sync.encode(), rig.sound.control_port());
+        thread::sleep(50 * MS);
+        (rig, now)
+    }
+
+    fn due(sequence: u16) -> Duration {
+        Duration::from_secs_f64(f64::from(sequence) * 480.0 / 44_100.0)
+    }
+
+    /// The player cannot make up time, so playing the late part of a burst would
+    /// leave all later sound behind the picture.
+    #[test]
+    fn a_burst_after_a_network_stall_does_not_delay_later_sound() {
+        // The oldest frame is overdue by about 130 ms, then by over a second.
+        for stall in [400, 1400] {
+            let (mut rig, start) = timed(200 * MS);
+            for sequence in 0..6 {
+                rig.send(sequence);
+            }
+            rig.plays(&[0, 1, 2, 3, 4, 5]);
+            thread::sleep((start + stall * MS).saturating_duration_since(Instant::now()));
+            let last = (0..).find(|at| due(*at) + 200 * MS > (stall + 200) * MS);
+            for sequence in 6..=last.unwrap() {
+                rig.send(sequence);
+            }
+            thread::sleep(500 * MS);
+            // 200 ms of the burst is still to come, and 50 ms may be late.
+            let played = rig.heard.try_iter().count();
+            assert!((1..=24).contains(&played), "{stall} ms: {played} played");
+        }
+    }
+
+    #[test]
+    fn sound_that_is_late_from_now_on_still_plays() {
+        let (mut rig, start) = timed(200 * MS);
+        rig.send(0);
+        rig.plays(&[0]);
+        for sequence in 1..200 {
+            let at = start + 400 * MS + due(sequence);
+            thread::sleep(at.saturating_duration_since(Instant::now()));
+            rig.send(sequence);
+        }
+        thread::sleep(100 * MS);
+        let played = rig.heard.try_iter().count();
+        assert!(played >= 60, "{played} played");
+    }
+
+    #[test]
+    fn frames_past_the_limit_wait_behind_one_that_waits() {
+        let (mut rig, start) = timed(500 * MS);
+        for sequence in 0..60 {
+            rig.send(sequence);
+        }
+        for sequence in 0..60 {
+            rig.heard.recv_timeout(WAIT).unwrap();
+            assert!(start.elapsed() >= 500 * MS + due(sequence), "{sequence}");
+        }
+    }
+
+    #[test]
+    fn stopping_does_not_wait_for_held_frames() {
+        let (mut rig, start) = timed(500 * MS);
+        for sequence in 0..60 {
+            rig.send(sequence);
+        }
+        thread::sleep(100 * MS);
+        drop(rig.sound);
+        // The last frame is due after 1.1 s.
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            rig.heard.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected),
+            "a held frame played"
+        );
     }
 }
