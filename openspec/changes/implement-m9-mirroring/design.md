@@ -39,17 +39,14 @@ UxPlay's README calls the legal status of the underlying PlayFair library unclea
 
 ### Mirrored sound
 
-No Apple sender has sent this receiver audio. The request fields and packet layout come from open-source senders and receivers, and are tested only against a simulated sender.
+The request fields and packet layout come from open-source senders and receivers. One Mac has since sent sound that this receiver decoded ([evidence](tasks.md#--mirror---sound-with-a-real-mac-december-25-2026)).
 
+- **Key.** The Mac's request had no `shk`. Its sound opened with the key that video uses, derived from the pairing secret and that stream's `streamConnectionID`. A sender that does send `shk`, as doubletake does, is still read that way.
 - **Decoder.** `rusty_aac` is pinned to 2.3.1 without its `simd` feature, because it parses network input. In review, its 480-sample AAC-ELD path had no `unsafe` code. About 35 million damaged packets caused no panic and no output of the wrong size with overflow checks on. Panics are still contained and output size is still checked. Repeat the review before changing the version.
 - **Output.** A second `ffplay` plays on the system's default audio output. `--sound` is the operator's consent, but it does not select a device, so 10.1's selected audio endpoint is still open.
 - **No synchronization.** Frames play once they are in order. Sender timestamps and the timing replies are not used to align sound with video.
 
-**Feature bits to try with a Mac.** What makes Apple senders request mirrored sound is a guess, so nothing is added to the advertisement yet. Add these one at a time, keeping the earlier ones, and stop at the first type 96 request:
-
-1. Bit 9, audio. The provider crate names it `SupportsAirPlayAudio`, and UxPlay sets it.
-2. Bit 21, AAC-ELD at 44.1 kHz in stereo, by doubletake's naming. It is the one format this receiver decodes.
-3. Bit 20, AAC-LC, then 19, ALAC, then 18, PCM. These would overclaim, because the receiver refuses those formats. Use them only to learn what a sender asks for.
+**Feature bits.** `--sound` adds bit 9 (audio, `SupportsAirPlayAudio` in the provider crate) and bit 21 (AAC-ELD at 44.1 kHz in stereo, by doubletake's naming). The tested Mac asked for sound with both, and sent only video with either one alone. Bits 18, 19 and 20 (PCM, ALAC and AAC-LC) are not needed and would overclaim, because the receiver refuses those formats.
 
 Do not try bit 41 (PTP) or 59 (`streamConnections`): they promise session layouts that are not built.
 

@@ -2,9 +2,9 @@
 //! pairing grant.
 //!
 //! Sound and video are not synchronized. `--mirror` is the only option that
-//! enables or advertises this, and it never advertises sound. The order of steps
+//! enables or advertises this, and sound also needs `--sound`. The order of steps
 //! was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`, then a
-//! stream `SETUP`. No Apple sender's sound request has been observed.
+//! stream `SETUP` for video and another for sound.
 mod plist;
 mod sound;
 mod stream;
@@ -12,7 +12,7 @@ mod stream;
 use crate::{
     auth::fairplay,
     control::native::{MediaType, Request, Response, Route, Status},
-    media::sealed::SealedVideo,
+    media::sealed::{SealedVideo, stream_keys},
 };
 use ::plist::{Dictionary, Value};
 use cidermill_airplay::pairing::SessionKeys;
@@ -59,7 +59,8 @@ struct Active {
 /// One checked entry of a stream `SETUP`.
 enum Stream {
     Screen(SealedVideo),
-    Sound([u8; 32]),
+    /// The keys it may be sealed with.
+    Sound(Vec<[u8; 32]>),
 }
 
 /// One connection's mirror state. Dropping it stops and joins every worker.
@@ -188,7 +189,7 @@ impl<'a> Session<'a> {
                 Stream::Screen(sealed) => {
                     screen.replace(sealed).is_some() || active.video.is_some()
                 }
-                Stream::Sound(shk) => key.replace(shk).is_some() || active.sound.is_some(),
+                Stream::Sound(keys) => key.replace(keys).is_some() || active.sound.is_some(),
             };
             if taken {
                 return Err(Status::BadRequest);
@@ -243,6 +244,14 @@ impl Active {
     }
 }
 
+fn stream_id(entry: &Dictionary) -> Option<u64> {
+    let Value::Integer(id) = entry.get("streamConnectionID")? else {
+        return None;
+    };
+    id.as_unsigned()
+        .or_else(|| id.as_signed().map(i64::cast_unsigned))
+}
+
 fn unsigned(dict: &Dictionary, key: &str) -> Option<u64> {
     dict.get(key).and_then(Value::as_unsigned_integer)
 }
@@ -251,17 +260,9 @@ fn unsigned(dict: &Dictionary, key: &str) -> Option<u64> {
 /// something this receiver cannot do with 501.
 fn check(entry: &Dictionary, keys: &SessionKeys, outputs: &Outputs) -> Result<Stream, Status> {
     match unsigned(entry, "type") {
-        Some(SCREEN) => {
-            let id = match entry.get("streamConnectionID") {
-                Some(Value::Integer(id)) => id
-                    .as_unsigned()
-                    .or_else(|| id.as_signed().map(i64::cast_unsigned)),
-                _ => None,
-            };
-            SealedVideo::new(keys, id.ok_or(Status::BadRequest)?)
-                .map(Stream::Screen)
-                .ok_or(Status::InternalError)
-        }
+        Some(SCREEN) => SealedVideo::new(keys, stream_id(entry).ok_or(Status::BadRequest)?)
+            .map(Stream::Screen)
+            .ok_or(Status::InternalError),
         // The newer `streamConnections` layout needs a different reply.
         Some(SOUND) if outputs.sound.is_some() && !entry.contains_key("streamConnections") => {
             for (name, supported) in SOUND_FORMAT {
@@ -269,9 +270,15 @@ fn check(entry: &Dictionary, keys: &SessionKeys, outputs: &Outputs) -> Result<St
                     return Err(Status::NotImplemented);
                 }
             }
-            let key = entry.get("shk").and_then(Value::as_data);
-            key.and_then(|key| key.try_into().ok())
-                .map(Stream::Sound)
+            // A Mac sends no `shk`. doubletake's sender does.
+            let Some(key) = entry.get("shk") else {
+                return stream_keys(keys, stream_id(entry).ok_or(Status::BadRequest)?)
+                    .map(Stream::Sound)
+                    .ok_or(Status::InternalError);
+            };
+            key.as_data()
+                .and_then(|key| key.try_into().ok())
+                .map(|key| Stream::Sound(vec![key]))
                 .ok_or(Status::BadRequest)
         }
         _ => Err(Status::NotImplemented),

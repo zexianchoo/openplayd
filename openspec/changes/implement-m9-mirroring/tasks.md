@@ -10,8 +10,9 @@ Progress on 10.1 as of December 25, 2026. The checked parts were merged in [PR #
 - [x] Fixed `/fp-setup` replies (`src/auth/fairplay/`), refusing a wrong length, version or mode.
 - [x] Pairing-derived video key and frame decryption (`src/media/sealed.rs`), stopping on the first frame that fails. Tested against packets from an independent sender.
 - [x] Video-only session negotiation and cleanup (`src/mirror/`) and one bounded `ffplay` window (`src/output/player.rs`). Tested with a simulated sender and [one Mac run](#--mirror-with-a-real-mac-december-25-2026).
-- [x] Opt-in sound with `--sound` (`src/mirror/sound.rs`, `src/media/eld.rs`): one AAC-ELD stream, alone or beside video, with refusals and teardown. Tested with a simulated sender and in-memory outputs only. No audio device was opened, and nothing was heard.
-- [ ] Audio advertisement ([bits to try](design.md#mirrored-sound)), the shared clock, format recovery and a selected audio device.
+- [x] Opt-in sound with `--sound` (`src/mirror/sound.rs`, `src/media/eld.rs`): one AAC-ELD stream, alone or beside video, with refusals and teardown. Tested with a simulated sender and [one Mac](#--mirror---sound-with-a-real-mac-december-25-2026). Nobody has listened to it yet.
+- [x] Sound advertisement with `--sound` only ([bits 9 and 21](design.md#mirrored-sound)).
+- [ ] The shared clock, format recovery and a selected audio device.
 
 Check with `cargo test --locked --features discovery,mirroring`.
 
@@ -30,7 +31,20 @@ The release build ran on the same Mac as the sender.
 | `3983bba` | Pairing, `/fp-setup`, session `SETUP` and `RECORD` succeeded. The Mac then stopped without a stream `SETUP`. Its log said `Display description count: 0`, because `/info` had no `displays` entry. |
 | `4a407c2` | With one 1920x1080 display in `/info`, the Mac started a screen stream. The `ffplay` window showed the desktop and a moving test pattern for 33 seconds. SIGINT ended the session and closed the window. |
 
-Delay and frame rate were not measured. Sound, rotation, reconnect, long runs and iPhone mirroring were not tested.
+Delay and frame rate were not measured. Rotation, reconnect, long runs and iPhone mirroring were not tested.
+
+### `--mirror --sound` with a real Mac, December 25, 2026
+
+Local test builds ran on the same Mac as the sender. They could add feature bits to the ones in `--mirror`, and measured the level and pitch of each second of decoded sound. They are not in `main`. The Mac played a test video with a quiet 1 kHz tone. The receiver's `ffplay` used a dummy audio output, so nothing was heard.
+
+| Added bits | Result |
+| --- | --- |
+| 9 | Video only. The Mac did not ask for sound. |
+| 21 | Video only. The Mac did not ask for sound. |
+| 9 and 21, first try | The Mac asked for one type 96 stream with `ct` 8, `spf` 480, `sr` 44100 and `audioFormat` 0x1000000, but no `shk`. The receiver refused that with 400, and the Mac gave up. |
+| 9 and 21, with the key derived from the pairing | **Sound received.** The Mac mirrored and sent sound. The first second measured about 1036 Hz, and the next 23 were 1000 Hz at a constant level. |
+
+The Mac repeated whole packets, and the repeats were dropped. A real speaker, delay, sound and picture timing, long runs and an iPhone were not tested.
 
 ### Temporary probe with a real Mac, December 25, 2026
 

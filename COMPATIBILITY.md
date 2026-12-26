@@ -2,18 +2,19 @@
 
 **Issue #8: T7 blocked.** No AirPlay sender, media backend or receiver OS is certified. The current [wire contract](openspec/specs/rtsp-control/spec.md) covers local, bodyless RTSP with OPTIONS only. This is a working record for the [release checklist](MAINTAINING.md#m7-release-checklist-issue-8), not a release or a completed sign-off.
 
-No Apple device is supported yet. One Mac has mirrored its screen to the experimental `--mirror` mode in a single short run, without sound, described next. Optional, unsynchronized sound (`--sound`) and pairing with `--native` have only been tested with simulated senders.
+No Apple device is supported yet. One Mac has mirrored its screen to the experimental `--mirror` mode in short runs, and has sent sound to a test build of it, described next. Sound is optional (`--sound`) and unsynchronized. Pairing with `--native` has only been tested with simulated senders.
 
 ## `--mirror` with a real Mac
 
-**One run, not support.** On December 25, 2026, the release build of `4a407c2` ran on the same Mac as the sender, on macOS arm64.
+**Short runs, not support.** On December 25, 2026, release builds ran on the same Mac as the sender, on macOS arm64.
 
 | Commit | Observed |
 | --- | --- |
 | `3983bba` | The Mac paired with the 4-digit PIN, then reported that it could not connect. Its log showed that `/info` described no display. |
 | `4a407c2` | With a display described, the Mac paired and mirrored for 33 seconds, until the receiver was stopped. A 960x540 `ffplay` window showed the desktop and a moving test pattern. Ctrl+C (SIGINT) stopped the receiver and closed the window. |
+| Local test build | With `--sound` and feature bits 9 and 21 added, the Mac mirrored and sent a 1 kHz test tone. After the first second, it decoded to a steady 1000 Hz at one level for 23 seconds. The player's audio output was a dummy, so nobody heard it. |
 
-Delay and frame rate were not measured. Sound, rotation, reconnect, long runs, other players and iPhone mirroring were not tested. This is not a T9 pass.
+Delay and frame rate were not measured. Sound through a speaker, sound and picture timing, rotation, reconnect, long runs, other players and iPhone mirroring were not tested. This is not a T9 pass.
 
 ## Temporary probe with a real Mac
 

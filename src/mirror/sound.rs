@@ -45,12 +45,12 @@ pub struct Sound {
 impl Sound {
     /// Listens beside `control` for packets from the same host. A failure
     /// closes `control`, which ends the whole session.
-    pub fn start(control: &TcpStream, key: &[u8; 32], output: Output) -> io::Result<Self> {
+    pub fn start(control: &TcpStream, keys: &[[u8; 32]], output: Output) -> io::Result<Self> {
         let mut local = control.local_addr()?;
         local.set_port(0);
         let peer = control.peer_addr()?.ip();
         let control = control.try_clone()?;
-        Self::spawn(local, peer, key, output, move || {
+        Self::spawn(local, peer, keys, output, move || {
             let _ = control.shutdown(Shutdown::Both);
         })
     }
@@ -58,7 +58,7 @@ impl Sound {
     fn spawn(
         local: SocketAddr,
         peer: IpAddr,
-        key: &[u8; 32],
+        keys: &[[u8; 32]],
         output: Output,
         failed: impl FnOnce() + Send + 'static,
     ) -> io::Result<Self> {
@@ -73,7 +73,7 @@ impl Sound {
             frames: 0,
             failure: None,
         };
-        let sealed = SealedAudio::new(key);
+        let sealed = SealedAudio::new(keys);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let worker = thread::Builder::new().spawn(move || {
@@ -245,7 +245,7 @@ mod tests {
         let (fail, failed) = mpsc::channel();
         let local = (Ipv4Addr::LOCALHOST, 0).into();
         let output = Box::new(Heard(output));
-        let sound = Sound::spawn(local, peer.into(), &KEY, output, move || {
+        let sound = Sound::spawn(local, peer.into(), &[KEY], output, move || {
             fail.send(()).unwrap();
         });
         Rig {
