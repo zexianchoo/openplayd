@@ -63,6 +63,25 @@ FFmpeg 8.0 and SDL 2.32.10 on one Mac, with silence and no sender. Each run used
 
 Nobody listened, so this does not show which output played. Windows, Linux, unplugging an output and an Apple sender were not tested.
 
+### Video player catch-up, December 25, 2026
+
+`scripts/check_player_delay.py` starts `ffplay` with the arguments in `src/output/player.rs`, unseen and silent, and feeds it numbered frames in real time. SDL's dummy driver saves each picture it is given, which shows when `ffplay` drew it. **The delays leave out the display.** The media is synthetic 1080p H.264, not a device capture, and SDL draws it in software. These runs used FFmpeg 8.0 and SDL 2.32.10.
+
+The old arguments spaced frames 1/60 s apart and never dropped one. After a stall, `ffplay` could draw waiting frames at 60 per second at most, so a 30 fps stream caught up slowly and a 60 fps stream never did. The new ones space frames 1 ms apart and add `-framedrop`. Neither change was enough alone at 60 fps.
+
+Each run lasted 15 s, and `ffplay` was paused for 1 s after 5 s. The four sets of arguments took turns, three runs each. Each cell lists the three runs.
+
+| Input | Arguments | Median delay, ms | Pictures over 200 ms late | Frames drawn |
+| --- | --- | --- | --- | --- |
+| 60 fps | Old | 1343, 1556, 1501 | 98%, 97%, 97% | 885, 874, 879 of 900 |
+| 60 fps | 1 ms spacing only | 1309, 1533, 1369 | 90%, 96%, 93% | 874, 859, 858 of 900 |
+| 60 fps | `-framedrop` only | 1109, 1302, 1101 | 68%, 91%, 67% | 684, 568, 634 of 900 |
+| 60 fps | Both (new) | 687, 34, 712 | 75%, 13%, 72% | 531, 676, 537 of 900 |
+| 30 fps | Old | 606, 49, 48 | 89%, 14%, 21% | 449, 449, 449 of 450 |
+| 30 fps | Both (new) | 51, 48, 47 | 9%, 4%, 6% | 387, 424, 404 of 450 |
+
+The Mac was busy with other builds, with a load average of 8 to 22 on 8 cores, so compare rows rather than trusting single figures. At 60 fps the new arguments still stayed late in two of three runs. The cause of that is not known. No real sender was used.
+
 ### Temporary probe with a real Mac, December 25, 2026
 
 The probe is test code on the `m9/probe` branch, not in `main`. The sender was a Mac that reported `AirPlay/1015.8.1`. The receiver ran on the same Mac. Full notes are on [#21](https://github.com/zexianchoo/openplayd/issues/21).
@@ -77,7 +96,7 @@ The probe is test code on the `m9/probe` branch, not in `main`. The sender was a
 
 What these runs do not show:
 
-- **Motion or delay.** The screen was static in run 14. In a separate offline test, ffplay fell about 0.9 s behind after 300 frames, and the cause is not known.
+- **Motion or delay.** The screen was static in run 14. In a separate offline test, ffplay fell about 0.9 s behind after 300 frames. That test's cause was never confirmed, but [later runs](#video-player-catch-up-december-25-2026) found a likely one.
 - **Sound, rotation, reconnect or long runs.** None were tested.
 - **iPhone mirroring.** An iPhone connected to earlier probe versions but [never paired](../implement-m8-pairing/tasks.md#task-92). Whether it sends `ekey` is unknown.
 - **`--mirror`.** The probe used its own copy of the decryption code. The run above tests `--mirror`.
