@@ -10,7 +10,7 @@ use chacha20poly1305::{
 use cidermill_airplay::{
     mirror::{
         HEADER_LEN, PacketHeader, PayloadKind,
-        avc::{AvcConfig, NAL_IDR, NAL_SPS, START_CODE, nal_type, split_avcc},
+        avc::{AvcConfig, NAL_IDR, NAL_PPS, NAL_SPS, START_CODE, nal_type, split_avcc},
     },
     pairing::SessionKeys,
 };
@@ -42,6 +42,8 @@ pub enum Packet {
         idr: bool,
         /// A sequence set sent inside the frame.
         sps: Option<Vec<u8>>,
+        /// Only the parameter sets inside the frame, for when its picture is dropped.
+        sets: Vec<u8>,
         annex_b: Vec<u8>,
     },
     /// Parameter sets. These arrive in the clear and are not authenticated.
@@ -161,7 +163,7 @@ impl SealedVideo {
 
 fn frame(timestamp: u64, avcc: &[u8]) -> Result<Packet, Error> {
     let mut annex_b = Vec::with_capacity(avcc.len());
-    let (mut idr, mut sps) = (false, None);
+    let (mut idr, mut sps, mut sets) = (false, None, Vec::new());
     for nal in split_avcc(avcc).map_err(|_| Error::Format)? {
         annex_b.extend_from_slice(&START_CODE);
         annex_b.extend_from_slice(nal);
@@ -170,11 +172,16 @@ fn frame(timestamp: u64, avcc: &[u8]) -> Result<Packet, Error> {
             Some(NAL_SPS) => sps = Some(nal.to_vec()),
             _ => {}
         }
+        if matches!(nal_type(nal), Some(NAL_SPS | NAL_PPS)) {
+            sets.extend_from_slice(&START_CODE);
+            sets.extend_from_slice(nal);
+        }
     }
     Ok(Packet::Frame {
         timestamp,
         idr,
         sps,
+        sets,
         annex_b,
     })
 }

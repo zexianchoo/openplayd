@@ -631,40 +631,60 @@ mod mirroring {
         const FULL: &[u8] = &[0x65, 1];
         const NEXT: &[u8] = &[0x41, 2];
         const INSIDE: &[u8] = &[0x67, 66, 0, 40];
+        const PPS: &[u8] = &[0x68, 3];
         let mut mirror = paired(WAIT * 4);
         let mut video = mirror.start();
         let mut count = 0;
-        // Parameter sets, then frames and whether each must be shown.
-        type Step<'a> = (u8, u8, &'a [(&'a [&'a [u8]], bool)]);
+        // Parameter sets, then frames and what the player must get from each.
+        type Nals<'a> = &'a [&'a [u8]];
+        type Step<'a> = (u8, u8, &'a [(Nals<'a>, Nals<'a>)]);
         let steps: [Step; 7] = [
-            (30, 1, &[(&[FULL], true), (&[NEXT], true)]),
-            (30, 1, &[(&[NEXT], true)]),
-            (30, 2, &[(&[NEXT], true)]),
-            (31, 2, &[(&[NEXT], false), (&[FULL], true), (&[NEXT], true)]),
-            // Sets for the next full picture can arrive inside an earlier frame.
+            (30, 1, &[(&[FULL], &[FULL]), (&[NEXT], &[NEXT])]),
+            (30, 1, &[(&[NEXT], &[NEXT])]),
+            (30, 2, &[(&[NEXT], &[NEXT])]),
+            // Sets for later pictures can arrive inside a frame that is dropped.
+            (
+                31,
+                2,
+                &[
+                    (&[NEXT], &[]),
+                    (&[PPS], &[PPS]),
+                    (&[PPS, NEXT], &[PPS]),
+                    (&[FULL], &[FULL]),
+                    (&[NEXT], &[NEXT]),
+                ],
+            ),
             (
                 32,
                 2,
-                &[(&[NEXT, INSIDE], true), (&[NEXT], false), (&[FULL], true)],
+                &[
+                    (&[NEXT, INSIDE, PPS], &[INSIDE, PPS]),
+                    (&[NEXT], &[]),
+                    (&[FULL], &[FULL]),
+                ],
             ),
             // Those are now current, so repeating them changes nothing.
-            (40, 2, &[(&[NEXT], true)]),
+            (40, 2, &[(&[NEXT], &[NEXT])]),
             (
                 30,
                 2,
-                &[(&[NEXT], false), (&[INSIDE, FULL], true), (&[NEXT], true)],
+                &[
+                    (&[NEXT], &[]),
+                    (&[INSIDE, FULL], &[INSIDE, FULL]),
+                    (&[NEXT], &[NEXT]),
+                ],
             ),
         ];
         for (level, pps, frames) in steps {
             let (packet, shown) = codec(level, pps);
             video.write_all(&packet).unwrap();
             assert_eq!(mirror.output.recv_timeout(WAIT).unwrap(), shown);
-            for (nals, visible) in frames {
-                video.write_all(&mirror.frame_of(count, nals)).unwrap();
+            for (sent, passed) in frames {
+                video.write_all(&mirror.frame_of(count, sent)).unwrap();
                 count += 1;
-                if *visible {
+                if !passed.is_empty() {
                     let shown = mirror.output.recv_timeout(WAIT).unwrap();
-                    assert_eq!(shown, annex_b(nals), "frame {count}");
+                    assert_eq!(shown, annex_b(passed), "frame {count}");
                 }
             }
         }
