@@ -1,10 +1,11 @@
-//! Mirrored audio sealed with the stream key from its own `SETUP`.
+//! Mirrored audio sealed with the key from its own `SETUP`, or from the pairing.
 //!
 //! For a sender that supplies no wrapped session key. Each datagram is RTP,
-//! sealed with ChaCha20-Poly1305 under the 32-byte `shk`. The timestamp and
+//! sealed with ChaCha20-Poly1305 under a 32-byte key. The timestamp and
 //! SSRC are the associated data, and the nonce trails the tag. The format
 //! follows doubletake 3c768321 (LGPL-3.0) and cidermill-airplay 0.10.0, which
-//! agree. No Apple sender has been observed. This is a new implementation.
+//! agree. A Mac used it with a key from the pairing, and repeated whole packets.
+//! This is a new implementation.
 //!
 //! The sequence number and redundancy headers are not authenticated. Changing
 //! them in transit can drop or misplace audio, but not forge it.
@@ -73,16 +74,20 @@ impl Frame {
 
 /// Opens one stream's datagrams in any order.
 pub struct SealedAudio {
-    cipher: ChaCha20Poly1305,
+    ciphers: Vec<ChaCha20Poly1305>,
     nonces: Window,
     recent: VecDeque<(u16, u32)>,
 }
 
 impl SealedAudio {
-    /// `key` is `shk` from the type 96 stream `SETUP`.
-    pub fn new(key: &[u8; 32]) -> Self {
+    /// `keys` are the possible keys of a type 96 stream: `shk` from its `SETUP`,
+    /// or those from the pairing. The first packet that opens picks one.
+    pub fn new(keys: &[[u8; 32]]) -> Self {
         Self {
-            cipher: ChaCha20Poly1305::new(key.into()),
+            ciphers: keys
+                .iter()
+                .map(|key| ChaCha20Poly1305::new(key.into()))
+                .collect(),
             nonces: Window::default(),
             recent: VecDeque::with_capacity(REMEMBERED),
         }
@@ -121,10 +126,16 @@ impl SealedAudio {
         let mut nonce = [0; 12];
         nonce[4..].copy_from_slice(counter);
         let aad = &datagram[4..HEADER];
-        let plain = self
-            .cipher
-            .decrypt(&Nonce::from(nonce), Payload { msg, aad })
-            .map_err(|_| Error::Unauthenticated)?;
+        let nonce = Nonce::from(nonce);
+        let (at, plain) = self
+            .ciphers
+            .iter()
+            .enumerate()
+            .find_map(|(at, c)| Some((at, c.decrypt(&nonce, Payload { msg, aad }).ok()?)))
+            .ok_or(Error::Unauthenticated)?;
+        if self.ciphers.len() > 1 {
+            self.ciphers = vec![self.ciphers.swap_remove(at)];
+        }
         self.nonces.mark(count);
 
         let mut plain = Reader::new(&plain);
@@ -269,7 +280,7 @@ mod tests {
     }
 
     fn stream() -> SealedAudio {
-        SealedAudio::new(&key())
+        SealedAudio::new(&[key()])
     }
 
     fn encoded(n: u8) -> Vec<u8> {
@@ -343,7 +354,7 @@ mod tests {
 
     #[test]
     fn a_wrong_key_or_changed_byte_fails_without_ending_the_stream() {
-        let mut other = SealedAudio::new(&[9; 32]);
+        let mut other = SealedAudio::new(&[[9; 32]]);
         assert_eq!(
             other.open(&unhex(FIRST)).err(),
             Some(Error::Unauthenticated)

@@ -22,7 +22,7 @@ Until the shared clock is built, the receiver SHALL offer mirroring only through
 - **WHEN** `--mirror` runs
 - **THEN** it advertises feature bits 7, 14, 30, 40, 46 and 48, and every other mode omits bits 7, 14, 30 and 40
 - **AND** bit 40 (buffered audio) is recorded as an overclaim, needed because without it the tested Mac uses an older session that never paired
-- **AND** `--sound` does not change what is advertised
+- **AND** `--sound` adds bits 9 and 21, because the tested Mac asks for sound only with both, and no other mode advertises them
 
 #### Scenario: Described display
 - **WHEN** a sender requests `/info`
@@ -41,8 +41,9 @@ Until the shared clock is built, the receiver SHALL offer mirroring only through
 The receiver SHALL play mirrored sound only when the operator adds `--sound` to `--mirror`. It SHALL accept one type 96 stream per session, alone or beside video, in the same `SETUP` or a later one. It SHALL NOT log the stream key, audio or sender values. Sound follows neither the sender's clock nor the video, so it does not meet the synchronization requirement in this spec.
 
 #### Scenario: Supported sound request
-- **WHEN** a paired session requests type 96 with `ct` 8, `spf` 480, `audioFormat` 0x1000000 and a 32-byte `shk`
+- **WHEN** a paired session requests type 96 with `ct` 8, `spf` 480, `audioFormat` 0x1000000 and either a 32-byte `shk` or, without one, a `streamConnectionID`
 - **THEN** the reply names a data and a control UDP port, and in-order AAC-ELD frames reach the sound output as 44.1 kHz stereo PCM
+- **AND** without `shk`, the key is derived from that connection's pairing secret and stream ID, as for video
 
 #### Scenario: Refused sound request
 - **WHEN** `--sound` is absent, a format value differs, a field is missing or malformed, the newer `streamConnections` layout is used, or a stream of that type is already running or listed twice

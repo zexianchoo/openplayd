@@ -453,8 +453,12 @@ mod mirroring {
 
     /// Seals and sends the tones, and checks that their sound comes out.
     fn play(mirror: &Mirror, port: u16) {
+        play_sealed(mirror, port, &SOUND_KEY);
+    }
+
+    fn play_sealed(mirror: &Mirror, port: u16, key: &[u8; 32]) {
         let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let mut sealer = PacketSealer::new(&SOUND_KEY);
+        let mut sealer = PacketSealer::new(key);
         let mut decoder = EldDecoder::new().unwrap();
         for (sequence, frame) in (0_u8..).zip(tones()) {
             let mut header = [0; 12];
@@ -525,11 +529,17 @@ mod mirroring {
             data
         }
 
-        fn frame(&self, count: u64, nal: &[u8]) -> Vec<u8> {
+        /// The key made from the pairing, for a stream id as the sender prints it.
+        fn stream_key(&self, id: &str) -> [u8; 32] {
             let info = b"DataStream-Output-Encryption-Key";
-            let salt = format!("DataStream-Salt{STREAM_ID}");
+            let salt = format!("DataStream-Salt{id}");
             let secret = &self.keys.shared_secret;
-            let key = SessionKeys::derive(secret, salt.as_bytes(), info, info).unwrap();
+            let keys = SessionKeys::derive(secret, salt.as_bytes(), info, info);
+            keys.unwrap().write_key
+        }
+
+        fn frame(&self, count: u64, nal: &[u8]) -> Vec<u8> {
+            let key = self.stream_key(&STREAM_ID.to_string());
             let plain = [&u32::try_from(nal.len()).unwrap().to_be_bytes(), nal].concat();
             let mut header = [0; 128];
             header[..4].copy_from_slice(&(plain.len() as u32 + 16).to_le_bytes());
@@ -539,7 +549,7 @@ mod mirroring {
                 msg: &plain,
                 aad: &header,
             };
-            let sealed = ChaCha20Poly1305::new(&key.write_key.into())
+            let sealed = ChaCha20Poly1305::new(&key.into())
                 .encrypt(&Nonce::from(nonce), payload)
                 .unwrap();
             [&header[..], &sealed].concat()
@@ -659,6 +669,28 @@ mod mirroring {
         assert_eq!(shown, [0, 0, 0, 1, 0x65, 1]);
     }
 
+    /// A Mac's request had these fields and no `shk`.
+    #[test]
+    fn plays_sound_sealed_with_the_pairing_key_when_none_is_sent() {
+        for (id, printed) in [
+            (Value::from(STREAM_ID), STREAM_ID.to_string()),
+            (u64::MAX.into(), u64::MAX.to_string()),
+            (u64::MAX.into(), "-1".to_owned()),
+        ] {
+            let mut mirror = paired(WAIT * 4);
+            mirror.ready();
+            let mut keyless = sound();
+            keyless.remove("shk");
+            keyless.insert("streamConnectionID".into(), id);
+            let (status, reply) = mirror.setup(&streams(vec![keyless]));
+            assert_eq!(status, 200);
+            let [(96, port, Some(_))] = ports(&reply)[..] else {
+                panic!("unexpected streams");
+            };
+            play_sealed(&mirror, port, &mirror.stream_key(&printed));
+        }
+    }
+
     #[test]
     fn teardown_stops_only_the_named_stream() {
         let teardown = format!("TEARDOWN {URL}");
@@ -744,8 +776,29 @@ mod mirroring {
     }
 
     #[test]
-    fn describes_mirroring_only_when_enabled_and_draws_fresh_short_pins() {
-        use openplayd::discovery::native::MIRROR_FEATURES;
+    fn advertises_sound_only_with_a_sound_output() {
+        let none = || -> OpenOutput { Box::new(|| Err(io::ErrorKind::Unsupported.into())) };
+        for (sound, features, claim) in [
+            (None, 0x1_4100_4000_4080_u64, "features=0x40004080,0x14100"),
+            (
+                Some(none()),
+                0x1_4100_4020_4280,
+                "features=0x40204280,0x14100",
+            ),
+        ] {
+            let video = none();
+            let receiver = Receiver::new(|_| {}).with_mirroring(Outputs { video, sound });
+            let mut peer = connect(&Arc::new(receiver));
+            let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
+            assert_eq!(info["features"].as_unsigned_integer(), Some(features));
+            let txt = info["txtAirPlay"].as_data().unwrap();
+            let mut parts = txt.windows(claim.len());
+            assert!(parts.any(|part| part == claim.as_bytes()), "{claim}");
+        }
+    }
+
+    #[test]
+    fn describes_a_display_and_draws_fresh_short_pins() {
         let (show, pins) = mpsc::channel();
         let (copy, copies) = mpsc::channel();
         let receiver = Receiver::new(move |pin| {
@@ -759,19 +812,12 @@ mod mirroring {
         let receiver = Arc::new(receiver);
         let mut peer = connect(&receiver);
         let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
-        assert_eq!(
-            info["features"].as_unsigned_integer(),
-            Some(MIRROR_FEATURES)
-        );
         // A real Mac pairs, then gives up before asking for video without this.
         let displays = info["displays"].as_array().unwrap();
         let display = displays[0].as_dictionary().unwrap();
         assert_eq!(displays.len(), 1);
         assert_eq!(display["widthPixels"].as_unsigned_integer(), Some(1920));
         assert_eq!(display["heightPixels"].as_unsigned_integer(), Some(1080));
-        let txt = info["txtAirPlay"].as_data().unwrap();
-        let claim = b"features=0x40004080,0x14100";
-        assert!(txt.windows(claim.len()).any(|part| part == claim));
         drop(peer);
 
         let mut seen = std::collections::HashSet::new();

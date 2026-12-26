@@ -46,6 +46,24 @@ pub enum Packet {
     Other,
 }
 
+/// The keys a sender may use for a stream whose `SETUP` carries none. The id is
+/// salted as decimal text. Senders may print it signed, which differs from 2^63
+/// up, so the first packet picks the key that opens it.
+pub fn stream_keys(keys: &SessionKeys, stream_id: u64) -> Option<Vec<[u8; 32]>> {
+    let mut ids = vec![stream_id.to_string()];
+    if stream_id > i64::MAX as u64 {
+        ids.push(stream_id.cast_signed().to_string());
+    }
+    ids.iter()
+        .map(|id| {
+            let salt = format!("DataStream-Salt{id}");
+            SessionKeys::derive(&keys.shared_secret, salt.as_bytes(), INFO, INFO)
+                .map(|derived| derived.write_key)
+        })
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
 /// Opens one stream in order. Push at most one socket read between calls to
 /// `next_packet` that return `Ok(None)`, so the buffer stays bounded.
 pub struct SealedVideo {
@@ -58,21 +76,10 @@ pub struct SealedVideo {
 impl SealedVideo {
     /// `None` if the key cannot be derived.
     pub fn new(keys: &SessionKeys, stream_id: u64) -> Option<Self> {
-        // The id is salted as decimal text. Senders may print it signed, which
-        // differs from 2^63 up, so the first frame picks the key that opens it.
-        let mut ids = vec![stream_id.to_string()];
-        if stream_id > i64::MAX as u64 {
-            ids.push(stream_id.cast_signed().to_string());
-        }
-        let ciphers = ids
+        let ciphers = stream_keys(keys, stream_id)?
             .iter()
-            .map(|id| {
-                let salt = format!("DataStream-Salt{id}");
-                SessionKeys::derive(&keys.shared_secret, salt.as_bytes(), INFO, INFO)
-                    .map(|derived| ChaCha20Poly1305::new(&derived.write_key.into()))
-            })
-            .collect::<Result<_, _>>()
-            .ok()?;
+            .map(|key| ChaCha20Poly1305::new(key.into()))
+            .collect();
         Some(Self {
             ciphers,
             buffer: Vec::new(),

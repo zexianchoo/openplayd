@@ -6,7 +6,7 @@
 //! was copied. Differences from its audio receiver, all deliberate:
 //!
 //! - No `_raop._tcp` record. Its keys (`cn`, `et`, `md`, `tp`) describe an
-//!   audio service, and native sessions have no audio path.
+//!   audio service, and native sessions offer sound only inside mirroring.
 //! - No `gid`, `gcgl` or `igl`, which describe multiroom groups, and no `acl`.
 //! - `flags` omits "audio cable attached" and `model` names no Apple product.
 //!
@@ -24,6 +24,10 @@ pub const FEATURES: u64 = 1 << 46 | 1 << 48;
 /// not built, but without it that Mac falls back to an older session that never paired.
 #[cfg(feature = "mirroring")]
 pub const MIRROR_FEATURES: u64 = FEATURES | 1 << 7 | 1 << 14 | 1 << 30 | 1 << 40;
+/// Added only with a sound output: bit 9 (audio) and bit 21 (AAC-ELD at 44.1 kHz
+/// in stereo). A real Mac asked for sound with both, and with neither one alone.
+#[cfg(feature = "mirroring")]
+pub const SOUND_FEATURES: u64 = 1 << 9 | 1 << 21;
 /// Bit 3 (PIN protected) and bit 9 (pairing required). The provider must
 /// therefore refuse transient pairing.
 pub const STATUS_FLAGS: u32 = 1 << 3 | 1 << 9;
@@ -63,10 +67,10 @@ impl NativeIdentity {
         })
     }
 
-    /// Claims screen mirroring. Only for a receiver that serves it.
+    /// Claims what `features` says. Only for a receiver that serves it.
     #[cfg(feature = "mirroring")]
-    pub(crate) fn mirroring(mut self) -> Self {
-        self.features = MIRROR_FEATURES;
+    pub(crate) fn claiming(mut self, features: u64) -> Self {
+        self.features = features;
         self
     }
 

@@ -74,14 +74,11 @@ impl Receiver {
     }
 
     /// Lets a paired sender start screen video, and sound if that has an output.
-    /// Experimental. Advertises mirroring, but not sound, and shortens PINs.
+    /// Experimental. Advertises exactly those, and shortens PINs.
     #[cfg(feature = "mirroring")]
     pub fn with_mirroring(mut self, outputs: crate::mirror::Outputs) -> Self {
-        use crate::discovery::native::MIRROR_FEATURES;
-        self.pairing = self
-            .pairing
-            .describe(MIRROR_FEATURES, MODEL)
-            .with_short_pin();
+        let features = mirror_features(&outputs);
+        self.pairing = self.pairing.describe(features, MODEL).with_short_pin();
         self.mirror = Some(outputs);
         self
     }
@@ -94,8 +91,8 @@ impl Receiver {
             self.pairing.public_key(),
         )?;
         #[cfg(feature = "mirroring")]
-        if self.mirror.is_some() {
-            return Ok(identity.mirroring());
+        if let Some(outputs) = &self.mirror {
+            return Ok(identity.claiming(mirror_features(outputs)));
         }
         Ok(identity)
     }
@@ -312,4 +309,14 @@ impl Receiver {
 
 fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
+}
+
+/// Claims sound only when there is an output for it.
+#[cfg(feature = "mirroring")]
+fn mirror_features(outputs: &crate::mirror::Outputs) -> u64 {
+    use crate::discovery::native::{MIRROR_FEATURES, SOUND_FEATURES};
+    match outputs.sound {
+        Some(_) => MIRROR_FEATURES | SOUND_FEATURES,
+        None => MIRROR_FEATURES,
+    }
 }
