@@ -50,7 +50,7 @@ The request fields and packet layout come from open-source senders and receivers
   - A wait over 500 ms is not believable, so that sound plays at once, as it does before the first picture or sync packet. Once sound has waited, frames that are 50 ms to 5 s overdue are dropped, or later sound would stay behind. This happens after a network stall. If overdue frames recur for more than a second with gaps of at most 200 ms, sound plays anyway. This tolerates jitter around the 50 ms threshold without counting a long stall as continuous lateness. An early frame starts a new wait.
   - If picture times go back by more than 500 ms, the sender's clock restarted or the last time was wrong, and the known delay is forgotten. A delay that rises for good, or a smaller step back, is followed within 20 s, and sound is early until then.
   - Sync packets are not encrypted. A forged one, which must appear to come from the sender's address, can shift sound by up to 500 ms or remove it for a time.
-  - Delay inside `ffplay`, the display and the speakers is not measured or corrected.
+  - The two `ffplay` processes hold media for about the same time, so nothing corrects for it. [Measured](tasks.md#difference-between-the-players-december-25-2026), sound left its player 2 to 7 ms after the matching picture. Delay in the display and the speakers is not measured or corrected.
 
 **Feature bits.** `--sound` adds bit 9 (audio, `SupportsAirPlayAudio` in the provider crate) and bit 21 (AAC-ELD at 44.1 kHz in stereo, by doubletake's naming). The tested Mac asked for sound with both, and sent only video with either one alone. Bits 18, 19 and 20 (PCM, ALAC and AAC-LC) are not needed and would overclaim, because the receiver refuses those formats.
 
