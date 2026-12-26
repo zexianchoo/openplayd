@@ -1,0 +1,356 @@
+//! Bounded HTTP reads that contact only permitted addresses.
+use super::{
+    Reason,
+    target::{Policy, Scheme, Target},
+};
+use std::{
+    io::{self, Read},
+    time::{Duration, Instant},
+};
+use ureq::{
+    Agent, Error,
+    config::Config,
+    http::{StatusCode, Uri, header},
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{DefaultConnector, NextTimeout},
+    },
+};
+
+const MAX_REDIRECTS: usize = 5;
+/// Longest wait for a name, a connection, or the next bytes.
+const QUIET: Duration = Duration::from_secs(3);
+/// How long a resource may keep failing.
+const GIVE_UP: Duration = Duration::from_secs(10);
+const LONGEST_PAUSE: Duration = Duration::from_secs(1);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Trying again cannot help.
+    Final(Reason),
+    Temporary,
+}
+
+/// Decides how long to wait after each failure of one resource.
+#[derive(Default)]
+pub struct Retry {
+    since: Option<Instant>,
+    failures: u32,
+}
+
+impl Retry {
+    /// The pause before the next attempt, or `None` to give up.
+    pub fn pause(&mut self) -> Option<Duration> {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        let pause = Duration::from_millis(100 << self.failures.min(4)).min(LONGEST_PAUSE);
+        self.failures += 1;
+        (since.elapsed() + pause < GIVE_UP).then_some(pause)
+    }
+}
+
+/// Resolves a name and refuses it if any address is not permitted. The checked
+/// addresses are the ones that get connected, so a second answer cannot differ.
+#[derive(Debug)]
+struct Guard {
+    policy: Policy,
+    names: DefaultResolver,
+}
+
+impl Resolver for Guard {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, Error> {
+        let found = self.names.resolve(uri, config, timeout)?;
+        if found.iter().all(|address| self.policy.permits(*address)) {
+            return Ok(found);
+        }
+        Err(Error::Io(io::ErrorKind::PermissionDenied.into()))
+    }
+}
+
+pub struct Fetcher(Agent);
+
+pub struct Opened {
+    /// Where redirects ended.
+    pub target: Target,
+    /// First byte and whole size, if the server honored a range.
+    pub partial: Option<(u64, u64)>,
+    pub body: Box<dyn Read + Send>,
+}
+
+impl Fetcher {
+    pub fn new(policy: Policy) -> Self {
+        let config = Config::builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            // Never from the environment: a proxy would resolve names itself.
+            .proxy(None)
+            .user_agent(concat!("openplayd/", env!("CARGO_PKG_VERSION")))
+            .max_response_header_size(32 * 1024)
+            .timeout_resolve(Some(QUIET))
+            .timeout_connect(Some(QUIET))
+            .timeout_per_read(Some(QUIET))
+            .timeout_per_write(Some(QUIET))
+            .build();
+        let guard = Guard {
+            policy,
+            names: DefaultResolver::default(),
+        };
+        Self(Agent::with_parts(config, DefaultConnector::new(), guard))
+    }
+
+    /// Fails every request in progress and every later one.
+    pub fn shutdown(&self) {
+        self.0.clone().shutdown();
+    }
+
+    /// Requests `target`, or its bytes from `offset` on, at most `length`.
+    pub fn open(
+        &self,
+        target: &Target,
+        range: Option<(u64, Option<u64>)>,
+    ) -> Result<Opened, Failure> {
+        let mut target = target.clone();
+        for _ in 0..=MAX_REDIRECTS {
+            if matches!(target.scheme(), Scheme::Sender(_)) {
+                return Err(Failure::Final(Reason::Denied));
+            }
+            let mut request = self.0.get(target.to_string());
+            if let Some((offset, length)) = range {
+                let last = length.map(|length| (offset + length - 1).to_string());
+                let value = format!("bytes={offset}-{}", last.unwrap_or_default());
+                request = request.header(header::RANGE, value);
+            }
+            let response = request.call().map_err(failure)?;
+            let status = response.status();
+            let field = |name| response.headers().get(name)?.to_str().ok();
+            if status.is_redirection() {
+                let next = field(header::LOCATION)
+                    .and_then(|place| target.join(place))
+                    .ok_or(Failure::Final(Reason::Denied))?;
+                if *target.scheme() == Scheme::Https && *next.scheme() != Scheme::Https {
+                    return Err(Failure::Final(Reason::Denied));
+                }
+                target = next;
+                continue;
+            }
+            let partial = match status {
+                StatusCode::OK => None,
+                StatusCode::PARTIAL_CONTENT if range.is_some() => Some(
+                    field(header::CONTENT_RANGE)
+                        .and_then(content_range)
+                        .ok_or(Failure::Final(Reason::Unsupported))?,
+                ),
+                // A missing segment can appear a moment later.
+                StatusCode::NOT_FOUND
+                | StatusCode::REQUEST_TIMEOUT
+                | StatusCode::TOO_EARLY
+                | StatusCode::TOO_MANY_REQUESTS => return Err(Failure::Temporary),
+                status if status.is_server_error() => return Err(Failure::Temporary),
+                _ => return Err(Failure::Final(Reason::Unavailable)),
+            };
+            return Ok(Opened {
+                target,
+                partial,
+                body: Box::new(response.into_body().into_reader()),
+            });
+        }
+        Err(Failure::Final(Reason::Denied))
+    }
+
+    /// Reads all of `target`, or exactly the given range of it.
+    pub fn read(
+        &self,
+        target: &Target,
+        range: Option<(u64, u64)>,
+        limit: usize,
+    ) -> Result<(Target, Vec<u8>), Failure> {
+        let too_large = Failure::Final(Reason::TooLarge);
+        if range.is_some_and(|(_, length)| length > limit as u64) {
+            return Err(too_large);
+        }
+        let opened = self.open(target, range.map(|(offset, length)| (offset, Some(length))))?;
+        if let Some((offset, _)) = range
+            && opened.partial.is_none_or(|(first, _)| first != offset)
+        {
+            return Err(Failure::Final(Reason::Unsupported));
+        }
+        let mut bytes = Vec::new();
+        opened
+            .body
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Failure::Temporary)?;
+        if bytes.len() > limit {
+            return Err(too_large);
+        }
+        if range.is_some_and(|(_, length)| length != bytes.len() as u64) {
+            return Err(Failure::Temporary);
+        }
+        Ok((opened.target, bytes))
+    }
+}
+
+/// Never keeps the error, because its text can contain the URL.
+fn failure(error: Error) -> Failure {
+    match error {
+        Error::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            Failure::Final(Reason::Denied)
+        }
+        Error::Io(_)
+        | Error::Timeout(_)
+        | Error::HostNotFound
+        | Error::ConnectionFailed
+        | Error::BodyStalled => Failure::Temporary,
+        _ => Failure::Final(Reason::Unavailable),
+    }
+}
+
+/// First byte and whole size from `bytes first-last/size`.
+fn content_range(value: &str) -> Option<(u64, u64)> {
+    let (range, size) = value.strip_prefix("bytes ")?.split_once('/')?;
+    let (first, last) = range.split_once('-')?;
+    let (first, last, size): (u64, u64, u64) =
+        (first.parse().ok()?, last.parse().ok()?, size.parse().ok()?);
+    (first <= last && last < size).then_some((first, size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::direct::testing::{Origin, Reply};
+    use std::{sync::Arc, thread};
+
+    fn fetcher(origin: &Origin) -> Fetcher {
+        Fetcher::new(Policy::public().allowing([origin.address]))
+    }
+
+    fn get(fetcher: &Fetcher, target: &Target) -> Result<Vec<u8>, Failure> {
+        fetcher.read(target, None, 1000).map(|(_, bytes)| bytes)
+    }
+
+    #[test]
+    fn a_denied_address_is_never_contacted() {
+        let origin = Origin::new(|_, _| Reply::ok(b"secret"));
+        let denied = Fetcher::new(Policy::public());
+        let port = origin.address.port();
+        for host in [
+            "127.0.0.1",
+            "localhost",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+            "2130706433",
+        ] {
+            let target = Target::parse(&format!("http://{host}:{port}/a")).unwrap();
+            let error = get(&denied, &target).unwrap_err();
+            assert!(
+                matches!(error, Failure::Final(_) | Failure::Temporary) && origin.hits().is_empty(),
+                "{host}"
+            );
+        }
+        let error = get(&denied, &origin.target("/a")).unwrap_err();
+        assert_eq!(error, Failure::Final(Reason::Denied));
+        assert!(origin.hits().is_empty());
+        assert_eq!(
+            get(&fetcher(&origin), &origin.target("/a")).unwrap(),
+            b"secret"
+        );
+    }
+
+    #[test]
+    fn redirects_are_checked_and_counted() {
+        let private = Origin::new(|_, _| Reply::ok(b"secret"));
+        let hidden = private.target("/x").to_string();
+        let origin = Origin::new(move |path, _| match path {
+            "/ok" => Reply::redirect("/dir/end?x=1"),
+            "/loop" => Reply::redirect("/loop"),
+            "/private" => Reply::redirect(&hidden),
+            "/scheme" => Reply::redirect("mlhls://localhost/a"),
+            "/file" => Reply::redirect("file:///etc/passwd"),
+            "/none" => Reply::status(302),
+            _ => Reply::ok(b"end"),
+        });
+        let fetcher = fetcher(&origin);
+        let (end, body) = fetcher.read(&origin.target("/ok"), None, 9).unwrap();
+        assert_eq!(
+            (end, body.as_slice()),
+            (origin.target("/dir/end?x=1"), &b"end"[..])
+        );
+        for path in ["/loop", "/private", "/scheme", "/file", "/none"] {
+            let error = get(&fetcher, &origin.target(path)).unwrap_err();
+            assert_eq!(error, Failure::Final(Reason::Denied), "{path}");
+        }
+        assert!(private.hits().is_empty());
+        let looped = origin.hits().iter().filter(|hit| *hit == "/loop").count();
+        assert_eq!(looped, MAX_REDIRECTS + 1);
+    }
+
+    #[test]
+    fn sizes_ranges_and_statuses_are_enforced() {
+        let origin = Origin::new(|path, range| match path {
+            "/404" => Reply::status(404),
+            "/403" => Reply::status(403),
+            "/500" => Reply::status(500),
+            "/short" => Reply::cut(b"0123456789", 4),
+            "/plain" => Reply::ok(b"0123456789"),
+            _ => Reply::ranged(b"0123456789", range),
+        });
+        let fetcher = fetcher(&origin);
+        let read = |path, range, limit| {
+            let result = fetcher.read(&origin.target(path), range, limit);
+            result.map(|(_, bytes)| bytes)
+        };
+        assert_eq!(read("/r", None, 10).unwrap(), b"0123456789");
+        assert_eq!(read("/r", Some((3, 4)), 4).unwrap(), b"3456");
+        let last = |reason| Err(Failure::Final(reason));
+        assert_eq!(read("/r", None, 9), last(Reason::TooLarge));
+        assert_eq!(read("/r", Some((0, 5)), 4), last(Reason::TooLarge));
+        assert_eq!(read("/plain", Some((3, 4)), 4), last(Reason::Unsupported));
+        assert_eq!(read("/403", None, 9), last(Reason::Unavailable));
+        for path in ["/404", "/500", "/short"] {
+            assert_eq!(read(path, None, 100), Err(Failure::Temporary), "{path}");
+        }
+    }
+
+    #[test]
+    fn shutdown_ends_a_stalled_read_at_once() {
+        let origin = Origin::new(|_, _| Reply::hang());
+        let fetcher = Arc::new(fetcher(&origin));
+        let target = origin.target("/a");
+        let start = Instant::now();
+        let reader = {
+            let fetcher = fetcher.clone();
+            thread::spawn(move || get(&fetcher, &target))
+        };
+        while origin.hits().is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        fetcher.shutdown();
+        assert!(reader.join().unwrap().is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(get(&fetcher, &origin.target("/b")).is_err());
+        assert_eq!(origin.hits().len(), 1);
+    }
+
+    #[test]
+    fn retries_end_before_the_deadline() {
+        let mut retry = Retry::default();
+        let pauses: Vec<_> = (0..6).map_while(|_| retry.pause()).collect();
+        assert_eq!(pauses.first(), Some(&Duration::from_millis(100)));
+        assert_eq!(pauses.last(), Some(&LONGEST_PAUSE));
+        retry.since = Instant::now().checked_sub(GIVE_UP - LONGEST_PAUSE);
+        assert_eq!(retry.pause(), None);
+    }
+
+    #[test]
+    fn content_ranges_are_strict() {
+        assert_eq!(content_range("bytes 2-5/10"), Some((2, 10)));
+        for value in ["bytes 2-5/*", "bytes 5-2/10", "bytes 2-10/10", "2-5/10", ""] {
+            assert_eq!(content_range(value), None, "{value}");
+        }
+    }
+}

@@ -5,7 +5,7 @@
 //! option that enables or advertises this, and sound also needs `--sound`. The
 //! order of steps was observed from a Mac: `/fp-setup` twice, session `SETUP`,
 //! `RECORD`, then a stream `SETUP` for video and another for sound.
-mod plist;
+pub(crate) mod plist;
 mod sound;
 mod stream;
 mod sync;
@@ -84,6 +84,12 @@ impl<'a> Session<'a> {
             handshake: Handshake::Setup,
             active: None,
         }
+    }
+
+    /// Whether the sender has begun the handshake that only mirroring needs.
+    #[cfg(feature = "direct")]
+    pub fn is_engaged(&self) -> bool {
+        self.handshake != Handshake::Setup
     }
 
     /// Any `Err` status must close the connection after it is sent.

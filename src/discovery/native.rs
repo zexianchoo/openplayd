@@ -28,6 +28,13 @@ pub const MIRROR_FEATURES: u64 = FEATURES | 1 << 7 | 1 << 14 | 1 << 30 | 1 << 40
 /// in stereo). A real Mac asked for sound with both, and with neither one alone.
 #[cfg(feature = "mirroring")]
 pub const SOUND_FEATURES: u64 = 1 << 9 | 1 << 21;
+/// Opt-in direct playback only: bit 0 (video by URL) and bit 4 (HLS). What an
+/// Apple sender needs to offer it was never tested.
+#[cfg(feature = "direct")]
+pub const DIRECT_FEATURES: u64 = 1 | 1 << 4;
+/// Added to those only with a sound output: bit 9 (audio).
+#[cfg(feature = "direct")]
+pub const DIRECT_SOUND: u64 = 1 << 9;
 /// Bit 3 (PIN protected) and bit 9 (pairing required). The provider must
 /// therefore refuse transient pairing.
 pub const STATUS_FLAGS: u32 = 1 << 3 | 1 << 9;

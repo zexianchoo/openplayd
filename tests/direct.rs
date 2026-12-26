@@ -1,0 +1,709 @@
+//! Videos by URL through the real control path, relay and FFmpeg, into outputs in
+//! memory. The sender is the provider crate's, so this shows self-consistency,
+//! not Apple interoperability. Needs `ffmpeg` with libx264.
+#[path = "../src/direct/testing.rs"]
+mod testing;
+
+use cidermill_airplay::{
+    OsRng,
+    cipher::EncryptedTransport,
+    client::{ControlChannel, PinKind},
+    pairing::HapCredentials,
+    play::PlaybackInfo,
+    rtsp::{Protocol, Request},
+};
+use openplayd::{
+    direct::{Notice, Outputs, Picture, Policy, Reason},
+    mirror::Output,
+    native::Receiver,
+};
+use plist::{Dictionary, Value};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    net::{Shutdown, SocketAddr, TcpListener},
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use testing::{Origin, Range, Reply};
+
+const RATE: usize = 30;
+const BITS: usize = 12;
+const BLOCK: usize = 16;
+const WIDTH: usize = BITS * BLOCK;
+const HEIGHT: usize = 32;
+const SECONDS: usize = 24;
+
+/// A film whose pictures show their number in blocks, with a beep each second.
+struct Film {
+    folder: PathBuf,
+    mp4: Vec<u8>,
+}
+
+fn film() -> &'static Film {
+    static FILM: OnceLock<Film> = OnceLock::new();
+    FILM.get_or_init(|| {
+        let folder = std::env::temp_dir().join(format!("openplayd-direct-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let run = |args: &str, input: &[u8]| {
+            let mut child = Command::new("ffmpeg")
+                .args(["-nostdin", "-v", "error", "-y"])
+                .args(args.split_ascii_whitespace())
+                .current_dir(&folder)
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("these tests need ffmpeg");
+            child.stdin.take().unwrap().write_all(input).unwrap();
+            assert!(child.wait().unwrap().success());
+        };
+        let rows: Vec<u8> = (0..SECONDS * RATE)
+            .flat_map(|n| (0..BITS).map(move |bit| if n >> bit & 1 == 1 { 235 } else { 16 }))
+            .collect();
+        run(
+            &format!(
+                "-f rawvideo -pix_fmt gray -s {BITS}x1 -r {RATE} -i - -f lavfi -i \
+                 aevalsrc=if(lt(mod(t\\,1)\\,0.1)\\,0.8*sin(6283*t)\\,0):s=44100:d={SECONDS} \
+                 -vf scale={WIDTH}:{HEIGHT}:flags=neighbor,format=yuv420p -c:v libx264 -g 30 \
+                 -c:a aac -movflags +faststart film.mp4"
+            ),
+            &rows,
+        );
+        run(
+            "-i film.mp4 -c copy -hls_time 2 -hls_playlist_type vod film.m3u8",
+            b"",
+        );
+        Film {
+            mp4: fs::read(folder.join("film.mp4")).unwrap(),
+            folder,
+        }
+    })
+}
+
+/// The film as a file and as a playlist.
+fn healthy(path: &str, range: Range) -> Reply {
+    let film = film();
+    match path {
+        "/film.mp4" => Reply::ranged(&film.mp4, range),
+        _ => match fs::read(film.folder.join(&path[1..])) {
+            Ok(bytes) => Reply::ok(&bytes),
+            Err(_) => Reply::status(404),
+        },
+    }
+}
+
+/// Everything the outputs got.
+#[derive(Default)]
+struct Room {
+    shown: Mutex<Vec<(Instant, usize)>>,
+    beeps: Mutex<Vec<Instant>>,
+    samples: AtomicUsize,
+    open: AtomicUsize,
+    blocked: AtomicBool,
+    notices: Mutex<Vec<Notice>>,
+}
+
+struct Screen(Arc<Room>);
+struct Speaker {
+    room: Arc<Room>,
+    quiet: usize,
+}
+
+impl Write for Screen {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        assert_eq!(bytes.len(), WIDTH * HEIGHT * 3 / 2);
+        if self.0.blocked.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let bit = |bit| bytes[HEIGHT / 2 * WIDTH + bit * BLOCK + BLOCK / 2] > 128;
+        let number = (0..BITS).filter(|b| bit(*b)).map(|bit| 1 << bit).sum();
+        self.0.shown.lock().unwrap().push((Instant::now(), number));
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Write for Speaker {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let now = Instant::now();
+        assert_eq!(bytes.len() % 4, 0);
+        for (index, sample) in bytes.chunks_exact(4).enumerate() {
+            let loud = i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() > 6000;
+            if loud && self.quiet > 8820 {
+                let later = Duration::from_micros(index as u64 * 1_000_000 / 44_100);
+                self.room.beeps.lock().unwrap().push(now + later);
+            }
+            self.quiet = if loud { 0 } else { self.quiet + 1 };
+        }
+        self.room
+            .samples
+            .fetch_add(bytes.len() / 4, Ordering::SeqCst);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.0.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+impl Drop for Speaker {
+    fn drop(&mut self) {
+        self.room.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Room {
+    fn count(&self) -> usize {
+        self.shown.lock().unwrap().len()
+    }
+    /// Numbers of the pictures shown after the first `from`.
+    fn since(&self, from: usize) -> Vec<usize> {
+        let shown = self.shown.lock().unwrap();
+        shown[from.min(shown.len())..].iter().map(|s| s.1).collect()
+    }
+    fn failed(&self) -> Option<Reason> {
+        self.notices.lock().unwrap().iter().find_map(|n| match n {
+            Notice::Failed(reason) => Some(*reason),
+            _ => None,
+        })
+    }
+    /// Waits for `count` more pictures and returns their numbers.
+    #[track_caller]
+    fn expect(&self, from: usize, count: usize) -> Vec<usize> {
+        eventually(Duration::from_secs(6), || self.count() >= from + count);
+        self.since(from)
+    }
+}
+
+#[track_caller]
+fn eventually(limit: Duration, done: impl Fn() -> bool) {
+    let end = Instant::now() + limit;
+    while !done() {
+        assert!(Instant::now() < end, "not within {limit:?}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[track_caller]
+fn consecutive(numbers: &[usize]) {
+    let steps = numbers.windows(2).all(|pair| pair[1] == pair[0] + 1);
+    assert!(steps, "{numbers:?}");
+}
+
+struct Home {
+    address: SocketAddr,
+    pins: Mutex<mpsc::Receiver<String>>,
+    room: Arc<Room>,
+}
+
+/// A receiver that may only reach `origins`.
+fn home(origins: &[&Origin]) -> Home {
+    let room = Arc::new(Room::default());
+    let (show, pins) = mpsc::channel();
+    let (screen, speaker, notices) = (room.clone(), room.clone(), room.clone());
+    let receiver =
+        Receiver::new(move |pin| show.send(pin.to_owned()).unwrap()).with_direct(Outputs {
+            decoder: "ffmpeg".into(),
+            picture: Picture {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+                rate: RATE as u32,
+            },
+            video: Box::new(move || {
+                screen.open.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(Screen(screen.clone())) as Output)
+            }),
+            sound: Some(Box::new(move || {
+                speaker.open.fetch_add(1, Ordering::SeqCst);
+                let room = speaker.clone();
+                Ok(Box::new(Speaker {
+                    room,
+                    quiet: 44_100,
+                }) as Output)
+            })),
+            policy: Policy::public().allowing(origins.iter().map(|o| o.address)),
+            notice: Box::new(move |notice| notices.notices.lock().unwrap().push(notice)),
+        });
+    let receiver = Arc::new(receiver);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let receiver = receiver.clone();
+            thread::spawn(move || receiver.serve(stream));
+        }
+    });
+    Home {
+        address,
+        pins: Mutex::new(pins),
+        room,
+    }
+}
+
+struct Phone {
+    channel: ControlChannel,
+    credentials: HapCredentials,
+}
+
+impl Home {
+    fn connect(&self) -> ControlChannel {
+        ControlChannel::builder("127.0.0.1")
+            .port(self.address.port())
+            .timeout(Duration::from_secs(5))
+            .connect()
+            .unwrap()
+    }
+
+    /// Pairs a new sender with the PIN.
+    fn phone(&self) -> Phone {
+        let mut channel = self.connect();
+        channel.show_pin(PinKind::Hap).unwrap();
+        let pin = self.pins.lock().unwrap().recv().unwrap();
+        let credentials = channel.pair_hap(&pin, &mut OsRng).unwrap();
+        let keys = channel.verify_stored(&credentials, &mut OsRng).unwrap();
+        channel.enable_encryption(&keys).unwrap();
+        Phone {
+            channel,
+            credentials,
+        }
+    }
+
+    /// Another connection of the same sender, without a PIN.
+    fn again(&self, phone: &Phone) -> Phone {
+        let mut channel = self.connect();
+        let keys = channel
+            .verify_stored(&phone.credentials, &mut OsRng)
+            .unwrap();
+        channel.enable_encryption(&keys).unwrap();
+        Phone {
+            channel,
+            credentials: phone.credentials.clone(),
+        }
+    }
+}
+
+impl Phone {
+    fn post(&mut self, path: &str, body: Vec<u8>) -> u16 {
+        let request = Request::new("POST", path, Protocol::Http, body);
+        self.channel.request(request).unwrap().status
+    }
+
+    fn play(&mut self, url: &str, start: f64) -> u16 {
+        self.post(
+            "/play",
+            binary([
+                ("Content-Location", url.into()),
+                ("Start-Position-Seconds", start.into()),
+            ]),
+        )
+    }
+
+    fn info(&mut self) -> PlaybackInfo {
+        self.channel.playback_info().unwrap()
+    }
+
+    fn raw_info(&mut self) -> Dictionary {
+        let request = Request::new("GET", "/playback-info", Protocol::Http, Vec::new());
+        plist::from_bytes(&self.channel.request(request).unwrap().body).unwrap()
+    }
+}
+
+fn binary<const N: usize>(fields: [(&str, Value); N]) -> Vec<u8> {
+    let dict: Dictionary = fields.map(|(k, v)| (k.to_owned(), v)).into_iter().collect();
+    let mut body = Vec::new();
+    Value::Dictionary(dict).to_writer_binary(&mut body).unwrap();
+    body
+}
+
+#[test]
+fn a_file_plays_in_step_to_its_end() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let mut phone = home.phone();
+    // The whole modern sequence, which also opens the event port.
+    let start = (SECONDS - 4) as f64;
+    let _media = phone
+        .channel
+        .start_url_playback(&origin.url("/film.mp4"), start)
+        .unwrap();
+    let first = home.room.expect(0, RATE)[0];
+    assert!(first.abs_diff((SECONDS - 4) * RATE) <= 1, "{first}");
+    let info = phone.info();
+    assert_eq!(info.rate, Some(1.0));
+    assert!((info.duration_seconds.unwrap() - SECONDS as f64).abs() < 0.2);
+    assert!((info.position_seconds.unwrap() - start - 1.0).abs() < 0.5);
+
+    eventually(Duration::from_secs(6), || {
+        home.room.notices.lock().unwrap().contains(&Notice::Ended)
+    });
+    let shown = home.room.shown.lock().unwrap().clone();
+    consecutive(&shown.iter().map(|s| s.1).collect::<Vec<_>>());
+    assert!(shown.last().unwrap().1 >= SECONDS * RATE - 2);
+    let beeps = home.room.beeps.lock().unwrap().clone();
+    assert!(beeps.len() >= 3, "{}", beeps.len());
+    for beep in beeps {
+        let nearest = shown.iter().filter(|s| s.1 % RATE == 0);
+        let offset = nearest
+            .map(|s| s.0.max(beep) - s.0.min(beep))
+            .min()
+            .unwrap();
+        assert!(offset < Duration::from_millis(100), "{offset:?}");
+    }
+    let info = phone.info();
+    assert_eq!(info.rate, Some(0.0));
+    assert_eq!(info.position_seconds, info.duration_seconds);
+    // Going back works after the end too.
+    let from = home.room.count();
+    phone.channel.scrub(2.0).unwrap();
+    assert!(home.room.expect(from, 5)[0].abs_diff(60) <= 1);
+
+    phone.channel.stop_playback().unwrap();
+    assert_eq!(home.room.open.load(Ordering::SeqCst), 0);
+    assert!(phone.info().is_idle);
+}
+
+fn seeks(path: &str) {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url(path), 0.0), 200);
+    // In a playlist, sound starts just before the first picture, which is repeated.
+    consecutive(&room.expect(0, 20)[1..]);
+
+    // Within a segment, forward and backward, then several at once.
+    for target in [13.5, 3.0, 20.2] {
+        let begun = Instant::now();
+        phone.channel.scrub(target).unwrap();
+        let from = room.count();
+        let shown = room.expect(from, 20);
+        assert!(
+            shown[0].abs_diff((target * RATE as f64) as usize) <= 2,
+            "{target}: {shown:?}"
+        );
+        consecutive(&shown[1..]);
+        assert!(begun.elapsed() < Duration::from_secs(3));
+    }
+    for target in [2.0, 18.0, 6.0, 15.0, 9.0] {
+        phone.channel.scrub(target).unwrap();
+    }
+    let from = room.count();
+    let shown = room.expect(from, 20);
+    assert!(shown[0].abs_diff(270) <= 2, "only the last one: {shown:?}");
+    assert_eq!(phone.info().rate, Some(1.0));
+
+    // Out of range changes nothing.
+    assert_eq!(phone.post("/scrub?position=99", vec![]), 400);
+    assert_eq!(phone.post("/scrub?position=-1", vec![]), 400);
+    assert_eq!(phone.post("/scrub?position=nan", vec![]), 400);
+    assert_eq!(phone.post("/rate?value=2", vec![]), 501);
+    let from = room.count();
+    consecutive(&room.expect(from, 10));
+
+    // A paused seek shows its picture and stays there.
+    phone.channel.set_rate(0.0).unwrap();
+    let (from, samples) = (room.count(), room.samples.load(Ordering::SeqCst));
+    phone.channel.scrub(5.0).unwrap();
+    room.expect(from, 1);
+    thread::sleep(Duration::from_millis(500));
+    let shown = room.since(from);
+    assert!(shown.len() == 1 && shown[0].abs_diff(150) <= 2, "{shown:?}");
+    assert_eq!(room.samples.load(Ordering::SeqCst), samples);
+    let info = phone.info();
+    assert_eq!(info.rate, Some(0.0));
+    assert!((info.position_seconds.unwrap() - 5.0).abs() < 0.1);
+    phone.channel.set_rate(1.0).unwrap();
+    let shown = room.expect(from, 20);
+    assert!(shown[0] <= shown[1] && shown[1] <= shown[0] + 1);
+    consecutive(&shown[1..]);
+}
+
+#[test]
+fn seeks_in_a_file_land_on_the_last_target() {
+    seeks("/film.mp4");
+}
+
+#[test]
+fn seeks_in_a_playlist_land_on_the_last_target() {
+    seeks("/film.m3u8");
+}
+
+#[test]
+fn a_brief_outage_is_survived_and_a_lasting_one_ends_playback() {
+    let missing = Arc::new(AtomicUsize::new(0));
+    let count = missing.clone();
+    let origin = Origin::new(move |path, range| match path {
+        "/film2.ts" if count.fetch_add(1, Ordering::SeqCst) < 4 => Reply::status(404),
+        "/film6.ts" => Reply::hang(),
+        _ => healthy(path, range),
+    });
+    let home = home(&[&origin]);
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.m3u8"), 3.0), 200);
+    // Past the segment that was missing at first, without losing a picture.
+    eventually(Duration::from_secs(10), || home.room.count() >= 100);
+    let shown = home.room.since(1);
+    assert!(missing.load(Ordering::SeqCst) >= 5);
+    consecutive(&shown);
+
+    // Segment 6 never comes: 12 to 14 s.
+    phone.channel.scrub(11.0).unwrap();
+    let begun = Instant::now();
+    eventually(Duration::from_secs(17), || home.room.failed().is_some());
+    let last = home.room.shown.lock().unwrap().last().unwrap().0;
+    assert!(
+        last.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        last.elapsed()
+    );
+    assert!(begun.elapsed() > Duration::from_secs(8));
+    assert_eq!(
+        home.room.open.load(Ordering::SeqCst),
+        0,
+        "no frozen picture"
+    );
+    let info = phone.raw_info();
+    assert_eq!(info["readyToPlay"].as_boolean(), Some(false));
+    assert!(info.contains_key("error") && !info.contains_key("rate"));
+
+    // The same connection can play something else.
+    let from = home.room.count();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 1.0), 200);
+    consecutive(&home.room.expect(from, 10));
+}
+
+#[test]
+fn a_failed_replacement_and_a_stop_while_loading_leave_nothing_behind() {
+    let origin = Origin::new(|path, range| match path {
+        "/gone.m3u8" => Reply::status(403),
+        "/slow.m3u8" => Reply::hang(),
+        _ => healthy(path, range),
+    });
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 0.0), 200);
+    room.expect(0, 10);
+    assert_eq!(phone.play(&origin.url("/gone.m3u8"), 0.0), 200);
+    let from = room.count();
+    eventually(Duration::from_secs(3), || {
+        room.failed() == Some(Reason::Unavailable)
+    });
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(room.count(), from, "nothing of the old video");
+    assert_eq!(room.open.load(Ordering::SeqCst), 0);
+
+    assert_eq!(phone.play(&origin.url("/slow.m3u8"), 0.0), 200);
+    eventually(Duration::from_secs(3), || {
+        origin.hits().contains(&"/slow.m3u8".to_owned())
+    });
+    assert!(!phone.info().ready_to_play);
+    let begun = Instant::now();
+    phone.channel.stop_playback().unwrap();
+    assert!(begun.elapsed() < Duration::from_secs(2));
+
+    assert_eq!(phone.play(&origin.url("/film.m3u8"), 4.0), 200);
+    assert!(room.expect(from, 10)[0].abs_diff(120) <= 2);
+}
+
+#[test]
+fn only_the_sender_that_started_a_video_controls_it() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let url = origin.url("/film.mp4");
+    let mut owner = home.phone();
+    let mut other = home.phone();
+    assert_eq!(
+        other.post("/rate?value=1", vec![]),
+        400,
+        "nothing to control"
+    );
+    assert_eq!(owner.play(&url, 0.0), 200);
+    room.expect(0, 5);
+    for (path, status) in [
+        ("/rate?value=0", 403),
+        ("/scrub?position=9", 403),
+        ("/stop", 403),
+    ] {
+        assert_eq!(other.post(path, vec![]), status, "{path}");
+    }
+    assert_eq!(other.play(&url, 9.0), 503);
+    assert!(other.info().is_idle, "nothing about another sender's video");
+
+    // A second connection of the owner controls the video but does not end it.
+    let mut second = home.again(&owner);
+    assert_eq!(second.post("/rate?value=0", vec![]), 200);
+    assert_eq!(second.post("/rate?value=1", vec![]), 200);
+    drop(second);
+    drop(other);
+    let from = room.count();
+    consecutive(&room.expect(from, 20));
+
+    owner.channel.get_ref().shutdown(Shutdown::Both).unwrap();
+    eventually(Duration::from_secs(2), || {
+        room.open.load(Ordering::SeqCst) == 0
+    });
+    let mut next = home.phone();
+    let from = room.count();
+    assert_eq!(next.play(&url, 9.0), 200);
+    assert!(room.expect(from, 5)[0].abs_diff(270) <= 1);
+}
+
+#[test]
+fn unsafe_sources_are_refused_without_being_contacted() {
+    let private = Origin::new(|_, _| Reply::ok(b"secret"));
+    let hidden = private.url("/x.m3u8");
+    let list = format!("#EXTM3U\n#EXTINF:2,\n{hidden}\n#EXT-X-ENDLIST\n");
+    let redirect = hidden.clone();
+    let origin = Origin::new(move |path, range| match path {
+        "/moved.m3u8" => Reply::redirect(&redirect),
+        "/inside.m3u8" => Reply::ok(list.as_bytes()),
+        "/locked.m3u8" => {
+            Reply::ok(b"#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"\n#EXTINF:2,\na.ts\n")
+        }
+        "/huge.m3u8" => Reply::ok(&vec![b'\n'; 3 * 1024 * 1024]),
+        _ => healthy(path, range),
+    });
+    let home = home(&[&origin]);
+    let mut phone = home.phone();
+    for (url, status) in [
+        (hidden.as_str(), 403),
+        ("http://169.254.169.254/latest", 403),
+        ("http://[::ffff:127.0.0.1]:80/", 403),
+        ("file:///etc/passwd", 400),
+        ("http://user@example.com/", 400),
+    ] {
+        assert_eq!(phone.play(url, 0.0), status, "{url}");
+    }
+    assert_eq!(phone.play(&origin.url("/film.mp4"), -1.0), 400);
+    for (path, reason) in [
+        ("/moved.m3u8", Reason::Denied),
+        ("/inside.m3u8", Reason::Denied),
+        ("/locked.m3u8", Reason::Protected),
+        ("/huge.m3u8", Reason::TooLarge),
+    ] {
+        home.room.notices.lock().unwrap().clear();
+        assert_eq!(phone.play(&origin.url(path), 0.0), 200, "{path}");
+        eventually(Duration::from_secs(5), || home.room.failed().is_some());
+        assert_eq!(home.room.failed(), Some(reason), "{path}");
+        let code = phone.raw_info()["error"].as_dictionary().unwrap()["code"].clone();
+        assert_eq!(code.as_signed_integer(), Some(reason as i64));
+    }
+    assert!(private.hits().is_empty());
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 0.0), 200);
+    home.room.expect(0, 5);
+}
+
+#[test]
+fn a_blocked_display_is_no_progress() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 0.0), 200);
+    room.expect(0, 10);
+    room.blocked.store(true, Ordering::SeqCst);
+    let from = room.count();
+    thread::sleep(Duration::from_millis(600));
+    let info = phone.info();
+    assert_eq!((info.rate, info.ready_to_play), (Some(0.0), true));
+    room.blocked.store(false, Ordering::SeqCst);
+    let shown = room.expect(from, 10);
+    assert_eq!(shown[0], from, "none was lost");
+    consecutive(&shown);
+    // A pause as long as this is no stall.
+    room.blocked.store(true, Ordering::SeqCst);
+    eventually(Duration::from_secs(15), || room.failed().is_some());
+    assert_eq!(room.failed(), Some(Reason::Stalled));
+}
+
+#[test]
+fn the_sender_supplies_playlists_that_only_it_can_read() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let mut phone = home.phone();
+    let list = fs::read_to_string(film().folder.join("film.m3u8")).unwrap();
+    let list: String = list
+        .lines()
+        .map(|line| match line.starts_with('#') {
+            true => format!("{line}\n"),
+            false => format!("{}\n", origin.url(&format!("/{line}"))),
+        })
+        .collect();
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmlhls://localhost/media.m3u8\n";
+
+    // The reverse connection speaks HTTP, as older senders do.
+    let mut channel = home.connect();
+    let keys = channel
+        .verify_stored(&phone.credentials, &mut OsRng)
+        .unwrap();
+    let mut sealed = EncryptedTransport::new(&keys);
+    let (mut socket, _) = channel.into_parts();
+    let hello = "POST /reverse HTTP/1.1\r\nUpgrade: PTTH/1.0\r\nConnection: Upgrade\r\n\
+                 X-Apple-Purpose: event\r\nContent-Length: 0\r\n\r\n";
+    socket
+        .write_all(&sealed.seal(hello.as_bytes()).unwrap())
+        .unwrap();
+    let mut read = move |end: &str| {
+        let (mut text, mut chunk) = (String::new(), [0; 4096]);
+        while !text.trim_end().ends_with(end) {
+            let count = socket.read(&mut chunk).unwrap();
+            assert_ne!(count, 0);
+            sealed.push(&chunk[..count]);
+            while let Some(plain) = sealed.open_next().unwrap() {
+                text += std::str::from_utf8(&plain).unwrap();
+            }
+        }
+        text
+    };
+    assert!(read("PTTH/1.0").starts_with("HTTP/1.1 101 "));
+
+    assert_eq!(phone.play("mlhls://localhost/master.m3u8", 0.0), 200);
+    for (url, text) in [
+        ("mlhls://localhost/master.m3u8", master),
+        ("mlhls://localhost/media.m3u8", list.as_str()),
+    ] {
+        let event = read("</plist>");
+        assert!(event.starts_with("POST /event HTTP/1.1\r\n"));
+        let body = event.split_once("\r\n\r\n").unwrap().1;
+        let event: Dictionary = plist::from_bytes(body.as_bytes()).unwrap();
+        assert_eq!(event["type"].as_string(), Some("unhandledURLRequest"));
+        let request = event["request"].as_dictionary().unwrap();
+        assert_eq!(request["FCUP_Response_URL"].as_string(), Some(url));
+        let id = request["FCUP_Response_RequestID"].clone();
+        let answer = |id: Value| {
+            let params: Dictionary = [
+                ("FCUP_Response_URL".to_owned(), Value::from(url)),
+                ("FCUP_Response_RequestID".to_owned(), id),
+                ("FCUP_Response_StatusCode".to_owned(), 0.into()),
+                (
+                    "FCUP_Response_Data".to_owned(),
+                    Value::Data(text.as_bytes().to_vec()),
+                ),
+            ]
+            .into_iter()
+            .collect();
+            binary([
+                ("type", "unhandledURLResponse".into()),
+                ("params", params.into()),
+            ])
+        };
+        assert_eq!(phone.post("/action", answer(9999.into())), 400);
+        assert_eq!(phone.post("/action", answer(id.clone())), 200);
+        assert_eq!(phone.post("/action", answer(id)), 400, "only once");
+    }
+    consecutive(&home.room.expect(0, 10)[1..]);
+}
