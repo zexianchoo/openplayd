@@ -5,7 +5,7 @@
 - [ ] 10.1 Implement [mirror-session](specs/mirror-session/spec.md): opt-in native negotiation after M8 authorization, selected physical outputs, bounded shared-clock A/V, format recovery, failure and interruption cleanup. Verify the offline success and rejection cases before physical trials.
 - [ ] 10.2 Qualify [mirror-device](specs/mirror-device/spec.md): run T9 independently on a physical iPhone and Mac for each claimed receiver and backend. Record physical synchronization, format changes, interruption, stop and reconnect. Separate YouTube routes and attach sanitized evidence to #21 for [#8](https://github.com/zexianchoo/openplayd/issues/8).
 
-Progress on 10.1 as of December 25, 2026. The checked parts were merged in [PR #30](https://github.com/zexianchoo/openplayd/pull/30) (`5ce8454`) behind the `mirroring` build feature. The opt-in `--mirror` mode uses them:
+Progress on 10.1 as of December 25, 2026. The checked parts are in `main` behind the `mirroring` build feature, and the opt-in `--mirror` mode uses them. They were merged in [#30](https://github.com/zexianchoo/openplayd/pull/30) (setup replies and video decryption), [#32](https://github.com/zexianchoo/openplayd/pull/32) (video session), [#33](https://github.com/zexianchoo/openplayd/pull/33) and [#35](https://github.com/zexianchoo/openplayd/pull/35) (sound), and [#34](https://github.com/zexianchoo/openplayd/pull/34) and [#36](https://github.com/zexianchoo/openplayd/pull/36) (`--mirror` and its player):
 
 - [x] Fixed `/fp-setup` replies (`src/auth/fairplay/`), refusing a wrong length, version or mode.
 - [x] Pairing-derived video key and frame decryption (`src/media/sealed.rs`), stopping on the first frame that fails. Tested against packets from an independent sender.

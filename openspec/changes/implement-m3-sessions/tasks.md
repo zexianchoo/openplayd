@@ -9,5 +9,5 @@
 
 ## Integration blockers
 
-- The isolated model is not wired to transport. Wait for [#2](https://github.com/zexianchoo/openplayd/issues/2) before adapting connection ownership, clocks and cancellation.
-- No real provider is enabled. Review provenance and rerun T3 before any activation. Reference and device results remain unverified.
+- Resolved: the registry was wired to transport in [#18](https://github.com/zexianchoo/openplayd/pull/18), after [#2](https://github.com/zexianchoo/openplayd/issues/2).
+- Resolved for opt-in builds: [#23](https://github.com/zexianchoo/openplayd/pull/23) added a [reviewed pairing provider](../implement-m8-pairing/provider-review.md). The default build enables none. Reference and device results remain unverified.
