@@ -2,7 +2,7 @@
 
 Use stable Rust via RUSTUP_TOOLCHAIN and build before tests so a test harness cannot stand in for the daemon. Use Bash on each host to check a regular file with the native suffix. Keep matrix fail-fast disabled for independent platform results. Bound each job to ten minutes.
 
-Keep one workflow. Linux handles formatting and the tracked-path map. Filter on PR base and push branch, group by workflow and full ref so unrelated PRs cannot cancel each other. Do not persist checkout credentials or upload binaries.
+Keep one workflow. Linux handles formatting and the tracked-path map. Filter on PR base and push branch, group by workflow and full ref so unrelated PRs cannot cancel each other. Do not persist checkout credentials. The only upload is the [Debian 13 trial build](../implement-m9-mirroring/specs/debian-trial/spec.md) from the Linux job. PRs targeting `m9/**` also run, so changes stacked on an open PR are checked.
 
 ## Risks and rollback
 
