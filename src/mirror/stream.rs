@@ -131,18 +131,24 @@ fn receive(
                         wait_for_idr = true;
                     }
                 }
-                // This depends on the old format. The player still has to be open.
                 Packet::Frame {
-                    idr: false,
-                    sps: None,
-                    ..
-                } if wait_for_idr => output.flush()?,
-                Packet::Frame { idr, sps, annex_b } => {
+                    idr,
+                    sps,
+                    sets,
+                    annex_b,
+                } => {
                     if let Some(sps) = sps {
                         format = sps;
                     }
                     wait_for_idr &= !idr;
-                    output.write_all(&annex_b)?;
+                    if wait_for_idr {
+                        // The picture depends on the old format, but later ones may
+                        // need its sets. The player still has to be open.
+                        output.write_all(&sets)?;
+                        output.flush()?;
+                    } else {
+                        output.write_all(&annex_b)?;
+                    }
                 }
                 Packet::Other => {}
             }
