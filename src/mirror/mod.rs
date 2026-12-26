@@ -1,13 +1,14 @@
 //! Negotiates screen video and sound on a connection that already holds a
 //! pairing grant.
 //!
-//! Sound and video are not synchronized. `--mirror` is the only option that
-//! enables or advertises this, and sound also needs `--sound`. The order of steps
-//! was observed from a Mac: `/fp-setup` twice, session `SETUP`, `RECORD`, then a
-//! stream `SETUP` for video and another for sound.
+//! Sound waits for the picture from the same moment. `--mirror` is the only
+//! option that enables or advertises this, and sound also needs `--sound`. The
+//! order of steps was observed from a Mac: `/fp-setup` twice, session `SETUP`,
+//! `RECORD`, then a stream `SETUP` for video and another for sound.
 mod plist;
 mod sound;
 mod stream;
+mod sync;
 
 use crate::{
     auth::fairplay,
@@ -22,6 +23,7 @@ use std::{
     net::{TcpListener, TcpStream},
 };
 use stream::{Timing, Video};
+use sync::Picture;
 
 /// Receives Annex B H.264, or the PCM of [`crate::media::eld`]. A write must not
 /// block for long, because ending the session waits for it. An error ends the
@@ -52,6 +54,7 @@ enum Handshake {
 struct Active {
     _events: TcpListener,
     timing: Timing,
+    picture: Picture,
     video: Option<Video>,
     sound: Option<Sound>,
 }
@@ -160,6 +163,7 @@ impl<'a> Session<'a> {
             let active = Active {
                 _events: events,
                 timing: Timing::start(&self.control, port)?,
+                picture: Picture::new(),
                 video: None,
                 sound: None,
             };
@@ -197,12 +201,15 @@ impl<'a> Session<'a> {
         }
 
         let video = screen
-            .map(|sealed| Video::start(&self.control, sealed, (self.outputs.video)()?))
+            .map(|sealed| {
+                let output = (self.outputs.video)()?;
+                Video::start(&self.control, sealed, output, active.picture.clone())
+            })
             .transpose()
             .map_err(|_| Status::Unavailable)?;
         let sound = key
             .zip(self.outputs.sound.as_ref())
-            .map(|(key, open)| Sound::start(&self.control, &key, open()?))
+            .map(|(key, open)| Sound::start(&self.control, &key, open()?, active.picture.clone()))
             .transpose()
             .map_err(|_| Status::Unavailable)?;
 

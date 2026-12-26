@@ -36,6 +36,8 @@ pub enum Error {
 /// One packet, with H.264 rewritten to Annex B. Not `Debug`: it is screen content.
 pub enum Packet {
     Frame {
+        /// The sender's clock: seconds with a 32-bit fraction.
+        timestamp: u64,
         /// Whether the picture itself can be decoded alone, whatever its header says.
         idr: bool,
         /// A sequence set sent inside the frame.
@@ -129,7 +131,7 @@ impl SealedVideo {
         let packet: Vec<u8> = self.buffer.drain(..HEADER_LEN + length).collect();
         let (aad, msg) = packet.split_at(HEADER_LEN);
         Ok(Some(match header.kind {
-            PayloadKind::Video => frame(&self.open(aad, msg)?)?,
+            PayloadKind::Video => frame(header.timestamp, &self.open(aad, msg)?)?,
             PayloadKind::CodecConfig => {
                 let config = AvcConfig::parse(msg).map_err(|_| Error::Format)?;
                 Packet::Codec {
@@ -159,7 +161,7 @@ impl SealedVideo {
     }
 }
 
-fn frame(avcc: &[u8]) -> Result<Packet, Error> {
+fn frame(timestamp: u64, avcc: &[u8]) -> Result<Packet, Error> {
     let mut annex_b = Vec::with_capacity(avcc.len());
     let (mut idr, mut sps, mut sets) = (false, None, Vec::new());
     for nal in split_avcc(avcc).map_err(|_| Error::Format)? {
@@ -176,6 +178,7 @@ fn frame(avcc: &[u8]) -> Result<Packet, Error> {
         }
     }
     Ok(Packet::Frame {
+        timestamp,
         idr,
         sps,
         sets,

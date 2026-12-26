@@ -2,7 +2,7 @@
 
 **Issue #8: T7 blocked.** No AirPlay sender, media backend or receiver OS is certified. The current [wire contract](openspec/specs/rtsp-control/spec.md) covers local, bodyless RTSP with OPTIONS only. This is a working record for the [release checklist](MAINTAINING.md#m7-release-checklist-issue-8), not a release or a completed sign-off.
 
-No Apple device is supported yet. One Mac has mirrored its screen to the experimental `--mirror` mode in short runs, and has sent sound to a test build of it, described next. Sound is optional (`--sound`) and unsynchronized. Pairing with `--native` has only been tested with simulated senders.
+No Apple device is supported yet. One Mac has mirrored its screen to the experimental `--mirror` mode in short runs, and has sent sound to a test build of it, described next. Sound is optional (`--sound`), and its timing against the picture was only tested with a simulated sender. Pairing with `--native` has only been tested with simulated senders.
 
 ## `--mirror` with a real Mac
 

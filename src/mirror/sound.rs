@@ -1,12 +1,16 @@
-//! Receives one mirrored audio stream. It is played as soon as it is in order,
-//! without following the sender's clock or the video.
-use super::Output;
+//! Receives one mirrored audio stream. Each frame plays once it is in order and
+//! the picture from the same moment is on screen.
+use super::{
+    Output,
+    sync::{Lineup, Picture},
+};
 use crate::media::{
     Audio, AudioFrame, AudioSink, Clock, Config,
     eld::{self, EldDecoder},
     sealed_audio::SealedAudio,
 };
 use std::{
+    collections::VecDeque,
     io,
     net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket},
     sync::{
@@ -31,6 +35,17 @@ const ORDER: Config = Config {
 /// Frames in a row that play nothing before starting again from the next one.
 /// Without this, a jump in sequence numbers could mean minutes of silence.
 const RESYNC: u32 = 64;
+/// Most frames waiting for the picture, about 700 ms. More play early.
+const HELD: usize = 64;
+/// Once sound has waited for the picture, a frame this overdue is dropped. That
+/// happens after a network stall, or when pictures start to arrive sooner. Playing
+/// the backlog would leave all later sound behind the picture.
+const OVERDUE: Duration = Duration::from_millis(50);
+/// Sound that stays overdue this long is slower than the picture, not a backlog.
+/// It plays until a frame is early again.
+const CATCH_UP: Duration = Duration::from_secs(1);
+/// Allow brief jitter around the overdue threshold, but not a second stall.
+const LATE_GAP: Duration = Duration::from_millis(200);
 /// Resent packets handled between two reads of the data port.
 const RESENT_BURST: usize = 16;
 
@@ -45,12 +60,17 @@ pub struct Sound {
 impl Sound {
     /// Listens beside `control` for packets from the same host. A failure
     /// closes `control`, which ends the whole session.
-    pub fn start(control: &TcpStream, keys: &[[u8; 32]], output: Output) -> io::Result<Self> {
+    pub fn start(
+        control: &TcpStream,
+        keys: &[[u8; 32]],
+        output: Output,
+        picture: Picture,
+    ) -> io::Result<Self> {
         let mut local = control.local_addr()?;
         local.set_port(0);
         let peer = control.peer_addr()?.ip();
         let control = control.try_clone()?;
-        Self::spawn(local, peer, keys, output, move || {
+        Self::spawn(local, peer, keys, output, picture, move || {
             let _ = control.shutdown(Shutdown::Both);
         })
     }
@@ -60,6 +80,7 @@ impl Sound {
         peer: IpAddr,
         keys: &[[u8; 32]],
         output: Output,
+        picture: Picture,
         failed: impl FnOnce() + Send + 'static,
     ) -> io::Result<Self> {
         let data = UdpSocket::bind(local)?;
@@ -70,6 +91,11 @@ impl Sound {
         let speaker = Speaker {
             decoder: EldDecoder::new().ok_or(io::ErrorKind::Unsupported)?,
             output,
+            lineup: Lineup::new(picture),
+            held: VecDeque::new(),
+            waits: false,
+            late_since: None,
+            last_late: None,
             frames: 0,
             failure: None,
         };
@@ -115,10 +141,21 @@ impl Clock for Monotonic {
     }
 }
 
-/// Decodes frames in playing order.
+struct Held {
+    sample: u32,
+    payload: Box<[u8]>,
+}
+
+/// Holds frames in playing order until they are due, then decodes them.
 struct Speaker {
     decoder: EldDecoder,
     output: Output,
+    lineup: Lineup,
+    held: VecDeque<Held>,
+    /// Whether sound arrives before its picture, so that late frames are dropped.
+    waits: bool,
+    late_since: Option<Instant>,
+    last_late: Option<Instant>,
     /// Frames that reached this point, including damaged ones.
     frames: u64,
     failure: Option<io::ErrorKind>,
@@ -127,11 +164,47 @@ struct Speaker {
 impl AudioSink for Speaker {
     fn write(&mut self, frame: AudioFrame) {
         self.frames = self.frames.wrapping_add(1);
-        if self.failure.is_none()
-            && let Some(pcm) = self.decoder.decode(&frame.payload)
-            && let Err(e) = self.output.write_all(&pcm)
-        {
-            self.failure = Some(e.kind());
+        if self.lineup.is_early(frame.timestamp, Instant::now()) {
+            self.waits = true;
+            self.late_since = None;
+        }
+        self.held.push_back(Held {
+            sample: frame.timestamp,
+            payload: frame.payload,
+        });
+        self.play();
+    }
+}
+
+impl Speaker {
+    /// Plays what is due. Call often, because frames also fall due between packets.
+    fn play(&mut self) {
+        while let Some(frame) = self.held.front() {
+            let now = Instant::now();
+            if self.held.len() <= HELD && self.lineup.is_early(frame.sample, now) {
+                return;
+            }
+            let late = self.lineup.is_late(frame.sample, OVERDUE, now);
+            if late {
+                // Time without any late frame was a stall, not slow sound.
+                if self.last_late.is_none_or(|last| now - last > LATE_GAP) {
+                    self.late_since = None;
+                }
+                self.last_late = Some(now);
+                if now - *self.late_since.get_or_insert(now) > CATCH_UP {
+                    self.waits = false;
+                }
+            }
+            let dropped = self.waits && late;
+            // A dropped frame is still decoded, because the next one builds on it.
+            if self.failure.is_none()
+                && let Some(pcm) = self.decoder.decode(&frame.payload)
+                && !dropped
+                && let Err(e) = self.output.write_all(&pcm)
+            {
+                self.failure = Some(e.kind());
+            }
+            self.held.pop_front();
         }
     }
 }
@@ -159,6 +232,9 @@ fn receive(
             let Some(packet) = next(&resent, peer, &mut buffer)? else {
                 break;
             };
+            if audio.sink_mut().lineup.sync(packet) {
+                continue;
+            }
             frames.extend(sealed.open_resent(packet).unwrap_or_default());
         }
         for frame in frames {
@@ -175,6 +251,7 @@ fn receive(
             }
         }
         audio.poll();
+        audio.sink_mut().play();
         if let Some(kind) = audio.sink().failure {
             return Err(kind.into());
         }
@@ -210,7 +287,10 @@ fn next<'a>(
 mod tests {
     use super::*;
     use crate::media::eld::tests::tones;
-    use cidermill_airplay::audio::rtp::PacketSealer;
+    use cidermill_airplay::{
+        audio::rtp::{PacketSealer, SyncPacket},
+        time::{NtpTimestamp, RtpTimestamp},
+    };
     use std::{
         io::Write,
         net::Ipv4Addr,
@@ -233,6 +313,7 @@ mod tests {
     }
 
     struct Rig {
+        picture: Picture,
         sound: Sound,
         sender: UdpSocket,
         sealer: PacketSealer,
@@ -245,10 +326,13 @@ mod tests {
         let (fail, failed) = mpsc::channel();
         let local = (Ipv4Addr::LOCALHOST, 0).into();
         let output = Box::new(Heard(output));
-        let sound = Sound::spawn(local, peer.into(), &[KEY], output, move || {
+        let picture = Picture::new();
+        let shown = picture.clone();
+        let sound = Sound::spawn(local, peer.into(), &[KEY], output, shown, move || {
             fail.send(()).unwrap();
         });
         Rig {
+            picture,
             sound: sound.unwrap(),
             sender: UdpSocket::bind(local).unwrap(),
             sealer: PacketSealer::new(&KEY),
@@ -336,6 +420,43 @@ mod tests {
         assert_eq!(heard, Err(RecvTimeoutError::Timeout));
     }
 
+    /// Without the drop, the backlog would play and all later sound would lag.
+    #[test]
+    fn sound_catches_up_when_the_first_picture_was_slow() {
+        let mut rig = rig(Ipv4Addr::LOCALHOST);
+        let now = Instant::now();
+        let stamp = |ms: u64| ((100_000 + ms) << 32) / 1000;
+        // The first picture took 400 ms longer than the one that follows.
+        rig.picture
+            .shown(stamp(0), now + Duration::from_millis(400));
+        let zero = RtpTimestamp::new(0);
+        let ntp = NtpTimestamp::from_bits(stamp(0));
+        let sync = SyncPacket::new(true, zero, ntp, zero.wrapping_add(7497));
+        rig.deliver(&sync.encode(), rig.sound.control_port());
+        thread::sleep(Duration::from_millis(50));
+        for sequence in 0..12 {
+            rig.send(sequence);
+        }
+        thread::sleep(Duration::from_millis(150));
+        assert!(rig.heard.try_recv().is_err(), "sound did not wait");
+        rig.picture.shown(stamp(0), now);
+        thread::sleep(Duration::from_millis(100));
+        // These cover the first 130 ms from `now`, so most are now overdue.
+        let backlog = rig.heard.try_iter().count();
+        assert!(backlog < 6, "{backlog} old frames played");
+        // Frame 40 is due 435 ms after `now`. Those before it were never sent. Each is
+        // sent 200 ms early. On a slow machine, the first ones may be dropped.
+        let mut heard = false;
+        for sequence in 40..80 {
+            let at = now + due(sequence) - 200 * MS;
+            thread::sleep(at.saturating_duration_since(Instant::now()));
+            rig.send(sequence);
+            heard |= rig.heard.try_recv().is_ok();
+            assert!(!heard || now.elapsed() >= 430 * MS, "sound did not wait");
+        }
+        assert!(heard || rig.heard.recv_timeout(WAIT).is_ok());
+    }
+
     #[test]
     fn a_failed_output_is_reported_and_stopping_is_prompt() {
         let mut rig = rig(Ipv4Addr::LOCALHOST);
@@ -350,5 +471,142 @@ mod tests {
         // The output is closed by the time the drop returns.
         assert_eq!(idle.heard.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         assert!(idle.failed.try_recv().is_err());
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Frame 0 is due `delay` after the returned time.
+    fn timed(delay: Duration) -> (Rig, Instant) {
+        let rig = rig(Ipv4Addr::LOCALHOST);
+        let now = Instant::now();
+        rig.picture.shown(100 << 32, now + delay);
+        let zero = RtpTimestamp::new(0);
+        let ntp = NtpTimestamp::from_bits(100 << 32);
+        let sync = SyncPacket::new(true, zero, ntp, zero.wrapping_add(7497));
+        rig.deliver(&sync.encode(), rig.sound.control_port());
+        thread::sleep(50 * MS);
+        (rig, now)
+    }
+
+    fn due(sequence: u16) -> Duration {
+        Duration::from_secs_f64(f64::from(sequence) * 480.0 / 44_100.0)
+    }
+
+    /// The player cannot make up time, so playing the late part of a burst would
+    /// leave all later sound behind the picture.
+    #[test]
+    fn a_burst_after_a_network_stall_does_not_delay_later_sound() {
+        // The oldest frame is overdue by about 130 ms, then by over a second.
+        for stall in [400, 1400] {
+            let (mut rig, start) = timed(200 * MS);
+            for sequence in 0..6 {
+                rig.send(sequence);
+            }
+            rig.heard.recv_timeout(WAIT).unwrap();
+            thread::sleep((start + stall * MS).saturating_duration_since(Instant::now()));
+            while rig.heard.try_recv().is_ok() {}
+            let last = (0..).find(|at| due(*at) > stall * MS).unwrap();
+            // The burst, then 40 frames on time. A slow test build can take so long
+            // to decode the burst that only the later ones play.
+            for sequence in 6..=last + 40 {
+                let at = start + due(sequence);
+                thread::sleep(at.saturating_duration_since(Instant::now()));
+                rig.send(sequence);
+            }
+            thread::sleep(500 * MS);
+            // 200 ms of the burst is still to come, and 50 ms may be late.
+            let played = rig.heard.try_iter().count();
+            assert!((1..=64).contains(&played), "{stall} ms: {played} played");
+        }
+    }
+
+    #[test]
+    fn sound_that_is_late_from_now_on_still_plays() {
+        let (mut rig, start) = timed(200 * MS);
+        rig.send(0);
+        rig.plays(&[0]);
+        for sequence in 1..200 {
+            let at = start + 400 * MS + due(sequence);
+            thread::sleep(at.saturating_duration_since(Instant::now()));
+            rig.send(sequence);
+        }
+        thread::sleep(100 * MS);
+        let played = rig.heard.try_iter().count();
+        assert!(played >= 60, "{played} played");
+    }
+
+    #[test]
+    fn frames_past_the_limit_wait_behind_one_that_waits() {
+        let (mut rig, start) = timed(500 * MS);
+        for sequence in 0..60 {
+            rig.send(sequence);
+        }
+        let mut heard = 0;
+        while heard < 60 && rig.heard.recv_timeout(Duration::from_secs(2)).is_ok() {
+            // A slow machine may drop some, which only makes the rest later.
+            assert!(start.elapsed() >= 500 * MS + due(heard), "{heard}");
+            heard += 1;
+        }
+        assert!(heard >= 30, "{heard} played");
+    }
+
+    #[test]
+    fn stopping_does_not_wait_for_held_frames() {
+        let (mut rig, start) = timed(500 * MS);
+        for sequence in 0..60 {
+            rig.send(sequence);
+        }
+        thread::sleep(100 * MS);
+        drop(rig.sound);
+        // The last frame is due after 1.1 s.
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            rig.heard.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected),
+            "a held frame played"
+        );
+    }
+
+    /// Time without sound counted as slow sound, so a second stall
+    /// played its whole backlog, and all later sound stayed behind.
+    #[test]
+    fn a_second_stall_does_not_play_its_backlog() {
+        let (mut rig, start) = timed(200 * MS);
+        for sequence in 0..6 {
+            rig.send(sequence);
+        }
+        rig.plays(&[0, 1, 2, 3, 4, 5]);
+        // One overdue frame gets through between two stalls.
+        thread::sleep((start + 600 * MS).saturating_duration_since(Instant::now()));
+        rig.send(6);
+        thread::sleep(1100 * MS);
+        // All of these were due by 600 ms.
+        for sequence in 7..37 {
+            rig.send(sequence);
+        }
+        thread::sleep(300 * MS);
+        let played = rig.heard.try_iter().count();
+        assert_eq!(played, 0, "old frames played");
+    }
+
+    /// Each frame under the limit restarted the wait, so sound that
+    /// hovered around it lost about half its frames for good.
+    #[test]
+    fn sound_that_hovers_around_the_limit_still_plays() {
+        let (mut rig, start) = timed(200 * MS);
+        rig.send(0);
+        rig.plays(&[0]);
+        for sequence in 1..260 {
+            let late = if sequence / 8 % 2 == 0 { 30 } else { 80 };
+            let at = start + (200 + late) * MS + due(sequence);
+            thread::sleep(at.saturating_duration_since(Instant::now()));
+            if sequence == 160 {
+                rig.heard.try_iter().for_each(drop);
+            }
+            rig.send(sequence);
+        }
+        thread::sleep(300 * MS);
+        let played = rig.heard.try_iter().count();
+        assert!(played >= 90, "{played} of the last 100 played");
     }
 }

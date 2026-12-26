@@ -15,8 +15,8 @@ The receiver SHALL negotiate only an explicitly enabled native Screen Mirroring 
 - **WHEN** a request lacks a grant, uses another session's grant, exceeds negotiation limits or requests unsupported or protected media
 - **THEN** the request fails without media allocation, output or fallback and leaves unrelated sessions unaffected
 
-### Requirement: Experimental mode without synchronization
-Until the shared clock is built, the receiver SHALL offer mirroring only through the explicit `--mirror` option, and its help SHALL call the mode experimental. This mode does not meet the two-output and synchronization requirements in this spec and SHALL NOT count as their evidence.
+### Requirement: Experimental mode
+Until the two-output and synchronization requirements in this spec are met, the receiver SHALL offer mirroring only through the explicit `--mirror` option, and its help SHALL call the mode experimental. This mode SHALL NOT count as their evidence.
 
 #### Scenario: Advertised features
 - **WHEN** `--mirror` runs
@@ -38,7 +38,7 @@ Until the shared clock is built, the receiver SHALL offer mirroring only through
 - **THEN** the session ends without a blocked write and the player process is stopped
 
 ### Requirement: Experimental mirrored sound
-The receiver SHALL play mirrored sound only when the operator adds `--sound` to `--mirror`. It SHALL accept one type 96 stream per session, alone or beside video, in the same `SETUP` or a later one. It SHALL NOT log the stream key, audio or sender values. Sound follows neither the sender's clock nor the video, so it does not meet the synchronization requirement in this spec.
+The receiver SHALL play mirrored sound only when the operator adds `--sound` to `--mirror`. It SHALL accept one type 96 stream per session, alone or beside video, in the same `SETUP` or a later one. It SHALL NOT log the stream key, audio or sender values. Sound SHALL follow the video by the sender's clock where that is known. Delay in the players and devices is not corrected, so this does not meet the synchronization requirement in this spec.
 
 #### Scenario: Selected sound output
 - **WHEN** the operator starts `--mirror` with `--sound DEVICE`
@@ -49,6 +49,24 @@ The receiver SHALL play mirrored sound only when the operator adds `--sound` to 
 - **WHEN** a paired session requests type 96 with `ct` 8, `spf` 480, `audioFormat` 0x1000000 and either a 32-byte `shk` or, without one, a `streamConnectionID`
 - **THEN** the reply names a data and a control UDP port, and in-order AAC-ELD frames reach the sound output as 44.1 kHz stereo PCM
 - **AND** without `shk`, the key is derived from that connection's pairing secret and stream ID, as for video
+
+#### Scenario: Sound that is ahead of the picture
+- **WHEN** a sync packet and a video frame show that a sound frame is due up to 500 ms later than now
+- **THEN** it plays when a picture from the same sender time would be shown, and at most 64 frames wait
+
+#### Scenario: Sound that falls behind the picture
+- **WHEN** sound has waited for the picture, and frames are then 50 ms to 5 s overdue after a network stall or because pictures arrive sooner
+- **THEN** they are dropped, so that later sound stays with the picture
+- **AND** if overdue frames recur for more than a second with at most 200 ms between them and no early frame, it plays as soon as it is in order until a frame is early again
+- **AND** while dropping overdue sound, a gap longer than 200 ms between overdue frames restarts the one-second timer
+
+#### Scenario: Sender clock restarts
+- **WHEN** a video frame's time is more than 500 ms before that of the previous frame
+- **THEN** the earlier picture delay is forgotten, and sound follows the new clock from its next sync packet
+
+#### Scenario: No believable timing
+- **WHEN** there is no sync packet or no video, or the two clocks differ by more than 500 ms, also after allowing for years counted from 1900 or 1970
+- **THEN** sound plays as soon as it is in order
 
 #### Scenario: Refused sound request
 - **WHEN** `--sound` is absent, a format value differs, a field is missing or malformed, the newer `streamConnections` layout is used, or a stream of that type is already running or listed twice

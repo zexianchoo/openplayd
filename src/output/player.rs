@@ -23,20 +23,24 @@ const QUEUE_LIMIT: usize = 32 * 1024 * 1024;
 /// is room, so a stall cannot build up a growing delay.
 const SOUND_LIMIT: usize = 64 * 1024;
 
-/// Raw H.264 has no timestamps, and `ffplay` draws nothing without them. A rate
-/// above the sender's makes it draw each frame as soon as it arrives. `-autoexit`
-/// closes the window if this process dies without cleaning up.
+/// Raw H.264 has no timestamps, and `ffplay` draws nothing without them. Frames
+/// 1 ms apart are always due, so each is drawn as soon as it is decoded, and
+/// `-framedrop` skips to the newest one after a stall. `-autoexit` closes the
+/// window if this process dies without cleaning up.
 const ARGS: &str = "-hide_banner -loglevel quiet -autoexit -flags low_delay -probesize 32 \
-                    -analyzeduration 0 -framerate 60 -sync video -vf setpts=N/60/TB \
-                    -x 960 -y 540 -window_title openplayd -f h264 -i -";
+                    -analyzeduration 0 -framerate 60 -sync video -framedrop \
+                    -vf setpts=N/1000/TB -x 960 -y 540 -window_title openplayd -f h264 -i -";
 
-/// The sample format is in the WAV header, because the options that set it
-/// differ between FFmpeg versions.
+/// Skips the 44-byte WAV header and names its format instead. FFmpeg's WAV reader
+/// holds back the first 64 KiB, which would delay all sound by about 260 ms.
+/// `-ch_layout` needs FFmpeg 5.1, and [`Player::check_sound`] fails without it.
 const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -nodisp -fflags nobuffer -probesize 32 \
-                          -analyzeduration 0 -f wav -i -";
+                          -analyzeduration 0 -f s16le -sample_rate 44100 -ch_layout stereo \
+                          -skip_initial_bytes 44 -i -";
 
 /// As [`SOUND_ARGS`], but reports errors.
-const CHECK_ARGS: &str = "-hide_banner -loglevel error -autoexit -nodisp -f wav -i -";
+const CHECK_ARGS: &str = "-hide_banner -loglevel error -autoexit -nodisp -f s16le -sample_rate 44100 \
+                          -ch_layout stereo -skip_initial_bytes 44 -i -";
 
 /// `ffplay` has no option for the output device. SDL, which it plays through,
 /// reads the name from here and fails if no device has it.

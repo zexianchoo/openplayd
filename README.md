@@ -15,7 +15,7 @@ Credit for the original receiver goes to [antimof](https://github.com/antimof/Ux
 | Local HLS recording to a player | Works for simple, unprotected recordings. |
 | PIN pairing | Experimental and opt-in. One Mac has paired, using `--mirror`. The pairing-only mode, `--native`, has not paired with an Apple device. |
 | Screen mirroring | Experimental and opt-in. One Mac has mirrored to it in short runs. No iPhone has. |
-| Sound while mirroring | Experimental. Add `--sound`. A test build received one Mac's sound, but nobody has listened to it yet. It is not synchronized with the picture. You can [choose the output](#choose-where-sound-plays). |
+| Sound while mirroring | Experimental. Add `--sound`. A test build received one Mac's sound, but nobody has listened to it yet. It is timed to the picture, but only tested with a simulated sender. You can [choose the output](#choose-where-sound-plays). |
 | Playing a song or video over AirPlay, without mirroring | Not built yet. AirPlay uses different requests for this than for mirroring, and openplayd does not handle them. DRM-protected content is not planned. |
 
 **One real Mac has mirrored its screen.** On December 25, 2026, it paired with `--mirror` and showed its desktop, including a moving test pattern, for 33 seconds. The receiver ran on the same Mac. Delay was not measured. In a later run with a test build, the Mac also sent sound: a test tone arrived at the right pitch. It was checked by measurement, not by ear. Screen rotation, reconnecting, long runs and iPhone mirroring are untested. See the [compatibility report](COMPATIBILITY.md#--mirror-with-a-real-mac) for details.
@@ -101,7 +101,7 @@ On a trusted LAN, run `cargo run --release --locked --features discovery,pairing
 
 Experimental. It has worked in short runs with one Mac, and has not been tried with an iPhone. Install FFmpeg, which includes `ffplay`. On a trusted LAN, run `cargo run --release --locked --features discovery,mirroring -- --mirror --bind <local-ip>:7000` in a terminal. Type the four-digit PIN from that terminal on the sender. The screen should open in an `ffplay` window, one at a time. Closing the window ends the session.
 
-Add `--sound` at the end to also play sound, if the sender asks for it, on the system's default audio output. Without the flag, a request for sound is refused. One Mac has sent sound to a test build with the same settings, and no iPhone has been tried. Sound is not synchronized with the picture.
+Add `--sound` at the end to also play sound, if the sender asks for it, on the system's default audio output. Without the flag, a request for sound is refused. One Mac has sent sound to a test build with the same settings, and no iPhone has been tried. Sound waits for the matching picture, up to half a second. This was only tested with a simulated sender, and delay inside the players and speakers is not corrected.
 
 #### Choose where sound plays
 

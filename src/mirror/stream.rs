@@ -1,5 +1,5 @@
 //! Workers of one mirror session. Dropping either stops and joins its thread.
-use super::Output;
+use super::{Output, sync::Picture};
 use crate::media::sealed::{Packet, SealedVideo};
 use std::{
     io::{self, Read},
@@ -40,7 +40,12 @@ pub struct Video {
 impl Video {
     /// Listens beside `control` for one connection from the same host. A failure
     /// closes `control`, which ends the whole session.
-    pub fn start(control: &TcpStream, video: SealedVideo, output: Output) -> io::Result<Self> {
+    pub fn start(
+        control: &TcpStream,
+        video: SealedVideo,
+        output: Output,
+        picture: Picture,
+    ) -> io::Result<Self> {
         let mut local = control.local_addr()?;
         local.set_port(0);
         let listener = TcpListener::bind(local)?;
@@ -51,7 +56,7 @@ impl Video {
         let shared = Arc::new(Shared::default());
         let state = shared.clone();
         let worker = thread::Builder::new().spawn(move || {
-            if receive(listener, peer, video, output, &state).is_err() {
+            if receive(listener, peer, video, output, &picture, &state).is_err() {
                 let _ = control.shutdown(Shutdown::Both);
             }
         })?;
@@ -85,6 +90,7 @@ fn receive(
     peer: SocketAddr,
     mut video: SealedVideo,
     mut output: Output,
+    picture: &Picture,
     shared: &Shared,
 ) -> io::Result<()> {
     let Some(mut socket) = accept(&listener, peer, shared)? else {
@@ -132,6 +138,7 @@ fn receive(
                     }
                 }
                 Packet::Frame {
+                    timestamp,
                     idr,
                     sps,
                     sets,
@@ -148,6 +155,7 @@ fn receive(
                         output.flush()?;
                     } else {
                         output.write_all(&annex_b)?;
+                        picture.shown(timestamp, Instant::now());
                     }
                 }
                 Packet::Other => {}
@@ -192,7 +200,8 @@ fn accept(
 }
 
 /// Asks the sender for its clock every two seconds, which senders expect from a
-/// receiver. The answers are not used until audio shares a clock with video.
+/// receiver. The answers are not used: sound is lined up with the picture, and
+/// both carry the sender's own clock.
 pub struct Timing {
     port: u16,
     stop: Option<Sender<()>>,
