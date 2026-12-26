@@ -40,6 +40,11 @@ Until the shared clock is built, the receiver SHALL offer mirroring only through
 ### Requirement: Experimental mirrored sound
 The receiver SHALL play mirrored sound only when the operator adds `--sound` to `--mirror`. It SHALL accept one type 96 stream per session, alone or beside video, in the same `SETUP` or a later one. It SHALL NOT log the stream key, audio or sender values. Sound follows neither the sender's clock nor the video, so it does not meet the synchronization requirement in this spec.
 
+#### Scenario: Selected sound output
+- **WHEN** the operator starts `--mirror` with `--sound DEVICE`
+- **THEN** sound plays only on the output with exactly that name, and `--sound` alone uses the system's default output
+- **AND** if the output does not open, or the player ignores the choice, startup fails before listening or advertising and no other output is used
+
 #### Scenario: Supported sound request
 - **WHEN** a paired session requests type 96 with `ct` 8, `spf` 480, `audioFormat` 0x1000000 and either a 32-byte `shk` or, without one, a `streamConnectionID`
 - **THEN** the reply names a data and a control UDP port, and in-order AAC-ELD frames reach the sound output as 44.1 kHz stereo PCM

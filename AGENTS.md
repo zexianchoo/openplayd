@@ -50,7 +50,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
-| `src/output/` | Paired audio and video contracts, null counters, optional bounded GStreamer PCM and RGBA adapters and bounded `ffplay` processes for one window and one sound stream behind `mirroring` |
+| `src/output/` | Paired audio and video contracts, null counters, optional bounded GStreamer PCM and RGBA adapters and bounded `ffplay` processes for one window and one sound stream, on the default or a named sound output that is checked at startup, behind `mirroring` |
 | `tests/gstreamer.rs` | Headless native PCM and video timing, backpressure, session control, failure and cleanup tests |
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
