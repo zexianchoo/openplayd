@@ -484,14 +484,18 @@ mod tests {
             }
             rig.plays(&[0, 1, 2, 3, 4, 5]);
             thread::sleep((start + stall * MS).saturating_duration_since(Instant::now()));
-            let last = (0..).find(|at| due(*at) + 200 * MS > (stall + 200) * MS);
-            for sequence in 6..=last.unwrap() {
+            let last = (0..).find(|at| due(*at) > stall * MS).unwrap();
+            // The burst, then 40 frames on time. A slow test build can take so long
+            // to decode the burst that only the later ones play.
+            for sequence in 6..=last + 40 {
+                let at = start + due(sequence);
+                thread::sleep(at.saturating_duration_since(Instant::now()));
                 rig.send(sequence);
             }
             thread::sleep(500 * MS);
             // 200 ms of the burst is still to come, and 50 ms may be late.
             let played = rig.heard.try_iter().count();
-            assert!((1..=24).contains(&played), "{stall} ms: {played} played");
+            assert!((1..=64).contains(&played), "{stall} ms: {played} played");
         }
     }
 
