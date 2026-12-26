@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Limit hosted work
-The single Rust workflow SHALL use only three standard hosted jobs per run, ten minutes each, read-only contents access and no publishing. It SHALL run only for PRs targeting main and pushes to main, cancelling superseded runs per ref.
+The single Rust workflow SHALL use only three standard hosted jobs per run, ten minutes each, read-only contents access and no publishing. The Linux job MAY upload one trial build as a workflow artifact that expires after 30 days. It SHALL run only for PRs targeting main or `m9/**` and pushes to main, cancelling superseded runs per ref.
 
 #### Scenario: Eligible event
-- **WHEN** a PR targets main or main receives a push
-- **THEN** one job each runs on ubuntu-latest, macos-latest and windows-latest, with only Linux running format and the repository map.
+- **WHEN** a PR targets main or `m9/**`, or main receives a push
+- **THEN** one job each runs on ubuntu-latest, macos-latest and windows-latest, with only Linux running format, the repository map and the Debian 13 build.
 
 #### Scenario: Ineligible work
 - **WHEN** a feature branch receives a push or a PR targets another branch

@@ -12,6 +12,7 @@
 
 ### New Capabilities
 - `mirror-session`: [10.1](specs/mirror-session/spec.md), native route negotiation, bounded paired output and interruption handling.
+- `debian-trial`: [10.3](specs/debian-trial/spec.md), a downloadable Debian 13 build and a start script for a manual trial.
 - `mirror-device`: [10.2](specs/mirror-device/spec.md), manual iPhone and Mac verification, physical timing and route-specific evidence.
 
 ### Modified Capabilities

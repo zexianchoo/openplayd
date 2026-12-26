@@ -117,6 +117,45 @@ Choosing an output has been tried with real devices on one Mac, using silence. T
 
 This mode always advertises buffered audio, which it cannot play, because the one Mac we tested would not pair without it. It advertises mirrored sound only with `--sound`. The [M9 tasks](openspec/changes/implement-m9-mirroring/tasks.md) list what is left.
 
+### Try it on a Debian 13 TV computer
+
+**Untested on a real TV computer.** CI runs this build in a Debian 13 container with a simulated screen and sound output. No Mac or iPhone has connected to openplayd on Linux. Picture and sound on a TV, delay, dropped frames, long runs, PipeWire and Wi-Fi are untested.
+
+You need an x86_64 computer with a Wayland desktop that is already running, and `ffplay` (`sudo apt install ffmpeg`). Use a trusted LAN.
+
+1. **Copy.** Open the latest passing [Rust workflow run](https://github.com/zexianchoo/openplayd/actions/workflows/test.yml), note the number in its URL, and run this on your own computer. Artifacts expire after 30 days.
+
+   ```sh
+   gh run download <run-number> -R zexianchoo/openplayd -n openplayd-debian13-x86_64
+   scp openplayd-debian13-x86_64.tar.gz <user>@<tv-computer>:
+   ```
+
+2. **Check.** Log in as the desktop user. The check starts no receiver and leaves UxPlay alone. It opens the sound output for a moment of silence and does not change the volume.
+
+   ```sh
+   ssh -t <user>@<tv-computer>
+   tar xzf openplayd-debian13-x86_64.tar.gz && cd openplayd-debian13-x86_64
+   ./try_mirror.sh check
+   ```
+
+3. **Start.** If UxPlay runs, stop its service yourself. The script refuses to start beside it. Then choose `openplayd` under Screen Mirroring on the sender and type the PIN from this terminal. The picture fills the TV.
+
+   ```sh
+   systemctl --user stop <uxplay-service>
+   ./try_mirror.sh start
+   ```
+
+4. **Stop.** Press Ctrl+C in that terminal.
+5. **Go back to UxPlay.** Run this from your own computer. It also works if openplayd crashed or the connection dropped, because it first stops any openplayd and players left running. It does not change whether UxPlay starts at boot.
+
+   ```sh
+   ssh <user>@<tv-computer> openplayd-debian13-x86_64/try_mirror.sh back
+   ```
+
+The TV needs no keyboard. Everything is in that one folder, and nothing starts by itself. To remove it, delete the folder and the archive.
+
+If the check picks the wrong network, port or sound output, set them: `ADDRESS=<ip> PORT=<port> OUTPUT="<name>" ./try_mirror.sh check`, and the same before `start`.
+
 ### Check the native adapters
 
 With GStreamer development libraries and the app and video conversion plugins installed, run `cargo test --locked --all-features --test gstreamer --test av`. The library accepts caller-provided sinks for signed 16-bit **little-endian** PCM and RGBA. This is separate from the **big-endian** L16 wire stream. There is no automatic output-device selection. Use `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture` for the 30-minute headless timing test plus 10 seconds of warm-up. It is excluded from normal tests and hosted CI.

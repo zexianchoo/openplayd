@@ -4,6 +4,7 @@
 
 - [ ] 10.1 Implement [mirror-session](specs/mirror-session/spec.md): opt-in native negotiation after M8 authorization, selected physical outputs, bounded shared-clock A/V, format recovery, failure and interruption cleanup. Verify the offline success and rejection cases before physical trials.
 - [ ] 10.2 Qualify [mirror-device](specs/mirror-device/spec.md): run T9 independently on a physical iPhone and Mac for each claimed receiver and backend. Record physical synchronization, format changes, interruption, stop and reconnect. Separate YouTube routes and attach sanitized evidence to #21 for [#8](https://github.com/zexianchoo/openplayd/issues/8).
+- [ ] 10.3 Prepare a [Debian trial](specs/debian-trial/spec.md): a CI build for Debian 13 and a script that checks the machine and starts `--mirror --sound` without touching UxPlay. CI checks both in a container. Stays open until it has run on a real machine.
 
 Progress on 10.1 as of December 25, 2026. The checked parts are in `main` behind the `mirroring` build feature, and the opt-in `--mirror` mode uses them. They were merged in [#30](https://github.com/zexianchoo/openplayd/pull/30) (setup replies and video decryption), [#32](https://github.com/zexianchoo/openplayd/pull/32) (video session), [#33](https://github.com/zexianchoo/openplayd/pull/33) and [#35](https://github.com/zexianchoo/openplayd/pull/35) (sound), and [#34](https://github.com/zexianchoo/openplayd/pull/34) and [#36](https://github.com/zexianchoo/openplayd/pull/36) (`--mirror` and its player). A Mac's sound needed [#38](https://github.com/zexianchoo/openplayd/pull/38):
 
@@ -25,6 +26,16 @@ Check with `cargo test --locked --features discovery,mirroring`.
 ### Merged code, simulated only
 
 [PR #30](https://github.com/zexianchoo/openplayd/pull/30) reports 156 passing tests with `discovery,mirroring` on macOS. The frame tests use synthetic secrets and an independent sender, not device captures.
+
+### Debian 13 trial build in a container, December 25, 2026
+
+[CI run 51913817773](https://github.com/zexianchoo/openplayd/actions/runs/51913817773) on `3c836f7` built the artifact and ran `scripts/check_debian_bundle.sh`. The container had a headless labwc session, a silent PulseAudio output and a stand-in for systemd.
+
+- The packed build started, listened and stopped with exit code 0. Every refusal in the [spec](specs/debian-trial/spec.md) that the script tests appeared.
+- `back` started the stand-in service after a hangup, a kill and no stop, each time with a leftover player that ignored the first signal.
+- Debian's `ffplay` drew a full-screen Wayland window. Its peak memory was 237 MB for 1080p video and 52 MB for sound.
+
+No sender connected. A TV, a speaker, PipeWire and a real systemd were not tested.
 
 ### `--mirror` with a real Mac, December 25, 2026
 

@@ -4,7 +4,8 @@ name: Rust
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # Changes that build on an open M9 pull request target its branch.
+    branches: [main, 'm9/**']
 
 permissions:
   contents: read
@@ -51,3 +52,29 @@ jobs:
       - run: cargo test --locked --features discovery,pairing
       - run: cargo clippy --locked --features discovery,mirroring --all-targets -- -D warnings
       - run: cargo test --locked --features discovery,mirroring
+      # Built in Debian 13, because the runner's newer glibc would not run there.
+      - name: Build for Debian 13
+        if: runner.os == 'Linux'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/debian \
+            rust:1-trixie \
+            cargo build --release --locked --features discovery,mirroring --bin openplayd
+          name=openplayd-debian13-x86_64
+          mkdir -p "$name/bin"
+          cp scripts/ffplay_fullscreen.sh "$name/bin/ffplay"
+          cp target/debian/release/openplayd scripts/try_mirror.sh LICENSE "$name/"
+          cp src/auth/fairplay/NOTICE.md "$name/FAIRPLAY-NOTICE.md"
+          echo "https://github.com/$GITHUB_REPOSITORY/tree/$HEAD_SHA (built as $GITHUB_SHA)" > "$name/SOURCE"
+          tar czf "$name.tar.gz" "$name"
+      - name: Check the Debian 13 build
+        if: runner.os == 'Linux'
+        run: scripts/check_debian_bundle.sh openplayd-debian13-x86_64.tar.gz
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: openplayd-debian13-x86_64
+          path: openplayd-debian13-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
