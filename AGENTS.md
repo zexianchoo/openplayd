@@ -12,7 +12,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
 | `scripts/check_youtube.py` | Manual anonymous YouTube player to local audio/video relay check |
 | `scripts/check_continuity.py` | Seek, rebuffer and freeze cases on generated clips, judged from the pictures and sound that come out. `--self-test` needs only Python |
-| `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the not yet run receiver player for that check |
+| `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the player that drives the receiver for that check |
+| `tests/continuity.rs` | Driver for that check, not a test by itself. Joins the direct receiver to a simulated paired sender on loopback and reports every picture and sound, needs `--features direct` |
 | `scripts/check_youtube_playback.py` | Manual anonymous seek, scrub, outage and next-film check inside the YouTube web player, never in CI and never evidence for the receiver |
 | `openspec/changes/implement-direct-airplay-playback/` | Proposed direct video receiver and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
