@@ -40,8 +40,9 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         writeln!(
             out,
-            "  openplayd --mirror --bind IP:PORT [--sound]  Experimental mirroring, needs a terminal and ffplay\n\
-             \x20                                           --sound also plays sound. A test build has received it from one Mac"
+            "  openplayd --mirror --bind IP:PORT [--sound [DEVICE]]  Experimental mirroring, needs a terminal and ffplay\n\
+             \x20                                           --sound also plays sound, on the default output or the one with\n\
+             \x20                                           exactly this name. A test build has received it from one Mac"
         )?;
         writeln!(out, "  openplayd -h, --help | -v, --version")?;
         writeln!(
@@ -71,6 +72,10 @@ pub enum Event {
     MirrorUnavailable,
     #[cfg(all(feature = "discovery", feature = "mirroring"))]
     PlayerMissing,
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    SoundUnavailable,
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    SoundNotSelectable,
     #[cfg(feature = "discovery")]
     DiscoveryFailed,
     #[cfg(feature = "discovery")]
@@ -99,11 +104,17 @@ pub fn stderr(event: Event) {
         Event::NativeUnavailable => "native pairing unavailable",
         #[cfg(all(feature = "discovery", feature = "pairing"))]
         Event::NeedsTerminal => "run this in a terminal, which is where it shows the pairing PIN",
-        Event::MirrorUsage => "usage: openplayd --mirror --bind IP:PORT [--sound]",
+        Event::MirrorUsage => "usage: openplayd --mirror --bind IP:PORT [--sound [DEVICE]]",
         #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
         Event::MirrorUnavailable => "screen mirroring unavailable in this build",
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         Event::PlayerMissing => "cannot run ffplay (install FFmpeg)",
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        Event::SoundUnavailable => {
+            "cannot open that sound output (a device name must match exactly)"
+        }
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        Event::SoundNotSelectable => "this ffplay ignores the chosen sound output",
         #[cfg(feature = "discovery")]
         Event::DiscoveryFailed => "cannot start advertised listener",
         #[cfg(feature = "discovery")]

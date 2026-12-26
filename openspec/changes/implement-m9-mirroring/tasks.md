@@ -13,7 +13,8 @@ Progress on 10.1 as of December 25, 2026. The checked parts are in `main` behind
 - [x] Opt-in sound with `--sound` (`src/mirror/sound.rs`, `src/media/eld.rs`): one AAC-ELD stream, alone or beside video, with refusals and teardown. Tested with a simulated sender, and a test build received sound from [one Mac](#--mirror---sound-with-a-real-mac-december-25-2026). Nobody has listened to it yet.
 - [x] Sound advertisement with `--sound` only ([bits 9 and 21](design.md#mirrored-sound)).
 - [x] Picture format changes: when the sequence set changes, frames that depend on the old one are dropped until the next full picture (`src/mirror/stream.rs`). This includes the start of a stream, so if no full picture follows, none is shown. Tested with a simulated sender only. QA separately decoded all 180 frames of a landscape, portrait, landscape stream with `ffmpeg`. No Mac or iPhone has been tried with this change.
-- [ ] The shared clock and a selected audio device.
+- [x] A selected sound output with `--sound DEVICE`, checked at startup (`src/output/player.rs`). Unit tests use stand-in players. [Checked with silence](#--sound-device-with-real-outputs-december-25-2026) on one Mac's outputs, not on Windows or Linux, and not with an Apple sender.
+- [ ] The shared clock.
 
 Check with `cargo test --locked --features discovery,mirroring`.
 
@@ -46,6 +47,19 @@ Local test builds ran on the same Mac as the sender. They could add feature bits
 | 9 and 21, with the key derived from the pairing | **Sound received.** The Mac mirrored and sent sound. The first second measured about 1036 Hz, and the next 23 were 1000 Hz at a constant level. |
 
 The Mac repeated whole packets, and the repeats were dropped. A real speaker, delay, sound and picture timing, long runs and an iPhone were not tested.
+
+### `--sound DEVICE` with real outputs, December 25, 2026
+
+FFmpeg 8.0 and SDL 2.32.8 on one Mac, with silence and no sender. Each run used an address this Mac does not have, so a run that passed the sound check stopped at the listener and advertised nothing.
+
+| Option | Result |
+| --- | --- |
+| `--sound` with each of three output names: built-in speakers, a DisplayPort monitor and a Bluetooth device | Passed the sound check |
+| `--sound` alone | Passed the sound check |
+| The speakers' name in lower case | Refused at startup |
+| The name of a microphone | Refused at startup |
+
+Nobody listened, so this does not show which output played. Windows, Linux, unplugging an output and an Apple sender were not tested.
 
 ### Temporary probe with a real Mac, December 25, 2026
 

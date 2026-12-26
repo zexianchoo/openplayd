@@ -2,7 +2,9 @@ mod config;
 mod diagnostics;
 mod ingress;
 
-use config::{Capabilities, Config, Endpoint, MAX_CONNECTIONS, mirror_options, native_address};
+use config::{
+    Capabilities, Config, Endpoint, MAX_CONNECTIONS, Sound, mirror_options, native_address,
+};
 use diagnostics::Event;
 use std::{
     env,
@@ -82,7 +84,7 @@ struct Mirror {
         not(all(feature = "discovery", feature = "mirroring")),
         expect(dead_code, reason = "refused in this build")
     )]
-    sound: bool,
+    sound: Sound,
 }
 
 #[cfg(not(all(feature = "discovery", feature = "pairing")))]
@@ -127,10 +129,21 @@ fn with_players(
     };
 
     let player = Player::find("ffplay").map_err(|_| Event::PlayerMissing)?;
+    let sound = match mirror.sound {
+        Sound::Off => None,
+        Sound::Default => Some(player.for_sound(None)),
+        Sound::Device(name) => Some(player.for_sound(Some(name))),
+    };
+    if let Some(sound) = &sound {
+        sound.check_sound().map_err(|e| match e.kind() {
+            ErrorKind::Unsupported => Event::SoundNotSelectable,
+            _ => Event::SoundUnavailable,
+        })?;
+    }
     let opens =
         |player: Player| -> OpenOutput { Box::new(move || Ok(Box::new(player.open()?) as Output)) };
     Ok(receiver.with_mirroring(Outputs {
-        sound: mirror.sound.then(|| opens(player.for_sound())),
+        sound: sound.map(opens),
         video: opens(player),
     }))
 }

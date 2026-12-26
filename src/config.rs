@@ -69,10 +69,30 @@ pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<Socket
     }
 }
 
-/// As [`native_address`], then an optional `--sound` that asks for a sound output.
-pub fn mirror_options(args: impl Iterator<Item = OsString>) -> Result<(SocketAddr, bool), ()> {
+/// Where `--mirror` plays sound.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Sound {
+    Off,
+    /// The system's default output.
+    Default,
+    /// The output with exactly this name.
+    Device(OsString),
+}
+
+/// As [`native_address`], then an optional `--sound` or `--sound DEVICE`.
+pub fn mirror_options(args: impl Iterator<Item = OsString>) -> Result<(SocketAddr, Sound), ()> {
     let mut args: Vec<_> = args.collect();
-    let sound = args.pop_if(|last| last == "--sound").is_some();
+    // `--bind IP:PORT` comes first, so its value is never taken for the flag.
+    let sound = match args.get(2) {
+        Some(flag) if flag == "--sound" => match args.split_off(2).as_slice() {
+            [_] => Sound::Default,
+            [_, name] if !name.is_empty() && !name.as_encoded_bytes().starts_with(b"-") => {
+                Sound::Device(name.clone())
+            }
+            _ => return Err(()),
+        },
+        _ => Sound::Off,
+    };
     Ok((native_address(args.into_iter())?, sound))
 }
 
@@ -147,13 +167,25 @@ mod tests {
         let mirror = |args: &[&str]| mirror_options(args.iter().map(OsString::from));
         let addr = "192.0.2.5:0";
         let parsed = addr.parse().unwrap();
-        assert_eq!(mirror(&["--bind", addr]), Ok((parsed, false)));
-        assert_eq!(mirror(&["--bind", addr, "--sound"]), Ok((parsed, true)));
+        assert_eq!(mirror(&["--bind", addr]), Ok((parsed, Sound::Off)));
+        assert_eq!(
+            mirror(&["--bind", addr, "--sound"]),
+            Ok((parsed, Sound::Default))
+        );
+        let name = "Speakers (Realtek(R) Audio)";
+        assert_eq!(
+            mirror(&["--bind", addr, "--sound", name]),
+            Ok((parsed, Sound::Device(name.into())))
+        );
         for args in [
             &["--sound"][..],
             &["--bind", "--sound"],
             &["--sound", "--bind", addr],
             &["--bind", addr, "--sound", "--sound"],
+            &["--bind", addr, "--sound", ""],
+            &["--bind", addr, "--sound", "-1"],
+            &["--bind", addr, "--sound", "Built-in", "Output"],
+            &["--bind", addr, "Built-in"],
         ] {
             assert!(mirror(args).is_err());
         }
