@@ -87,9 +87,11 @@ class Origin:
                     return
                 data = page or file.read_bytes()
                 size, first, last = len(data), 0, len(data) - 1
-                span = re.fullmatch(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
-                if span:
+                span = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', ''))
+                if span and span[1]:
                     first, last = int(span[1]), min(int(span[2] or last), last)
+                elif span and span[2]:
+                    first = max(0, size - int(span[2]))
                 if first > last:
                     entry['status'] = 416
                     self.send_response(416)

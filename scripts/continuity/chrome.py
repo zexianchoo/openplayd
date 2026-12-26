@@ -62,7 +62,9 @@ TAP = r"""({selector, columns, rows, top, part, rate}) => {
 
 class Chrome:
     name = 'chrome (reference, not the receiver)'
-    limits = {}  # (format, case): how its failure starts
+    # (format, case): how its failure starts. Chrome asks once, reports an error on the 404
+    # within milliseconds and never asks again. The receiver has no such excuse.
+    limits = {(form, 'missing-once'): 'no picture at the target in time' for form in ('mp4', 'hls')}
 
     def __init__(self, playwright, origin):
         self.origin, self.trace, self.events, self.state = origin, Trace(), [], {}
@@ -96,6 +98,9 @@ class Chrome:
     def stop(self):
         return self._do("v.pause(); v.removeAttribute('src'); v.load();")
 
+    def open_outputs(self):
+        return 0  # The page always owns them.
+
     def status(self):
         state = self.state
         return ('failed' if state['error'] else 'ended' if state['ended'] else
@@ -105,11 +110,11 @@ class Chrome:
         taken = self.page.evaluate('tap.take()')
         for t, _, blocks in taken['video']:
             if found := read_marker(sum((block > 127) << bit for bit, block in enumerate(blocks))):
-                self.trace.video.append((t, *found))
+                self.trace.add('video', t, *found)
         for t, pcm in taken['pcm']:
             for at, found in read_sound(base64.b64decode(pcm)):
                 if found:
-                    self.trace.audio.append((t + at, *found))
+                    self.trace.add('audio', t + at, *found)
         self.events += taken['events']
         self.state = taken['state']
         return self.state

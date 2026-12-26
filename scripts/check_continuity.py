@@ -20,6 +20,7 @@ from continuity.detector import (AFTER, FROZEN, SETTLE, Failure, check_paused, c
 from continuity.fixtures import PLANT, PLANT_SECONDS, PLANTS, SECONDS
 from continuity.origin import Fault, Origin
 
+ROOT = Path(__file__).resolve().parents[1]
 RECOVER = 5
 TERMINAL = 15
 STOPPED = 2
@@ -30,6 +31,7 @@ class Case:
 
     def __init__(self, player, origin, form):
         self.player, self.origin, self.form, self.measured = player, origin, form, []
+        self.note = ''
 
     def path(self, name):
         return f'{name}.mp4' if self.form == 'mp4' else f'{name}/master.m3u8'
@@ -72,6 +74,8 @@ class Case:
         for kind in ('video', 'audio'):
             if late := self.player.trace.window(kind, asked + .5, end):
                 fail(f'{kind} after stop', count=len(late))
+        if outputs := self.player.open_outputs():
+            fail('outputs still open after stop', count=outputs)
 
 
 # Healthy network
@@ -287,7 +291,7 @@ def self_test():
         try:
             assert get() == (200, data)
             assert get('bytes=5-9') == (206, data[5:10])
-            assert get('bytes=99990-') == (206, data[-10:])
+            assert get('bytes=99990-') == (206, data[-10:]) == get('bytes=-10')
             assert get('bytes=100000-')[0] == 416
             origin.set(Fault('missing', count=2))
             assert [get()[0] for _ in range(3)] == [404, 404, 200]
@@ -313,46 +317,50 @@ def self_test():
     print('PASS self-test: markers, detector and origin. No player was used')
 
 
-def run(options, folder):
+def attempt(case, name):
+    """Returns the outcome. Anything but a Failure is a defect in the harness itself."""
+    try:
+        CASES[name](case)
+        case.finish()
+    except Failure as failure:
+        return f'FAIL {failure}'
+    return 'PASS'
+
+
+def run(options, folder, start_player):
     for clip in SECONDS:
         fixtures.build(folder, clip)
     for plant in PLANTS:
         fixtures.build(folder, 'a', plant)
-    from playwright.sync_api import sync_playwright
-    from continuity.chrome import Chrome
-    wrong = 0
-    with sync_playwright() as playwright:
-        for turn in range(options.runs):
-            for form in options.formats:
-                for name in options.cases:
-                    origin = Origin(folder)
-                    player = Chrome(playwright, origin)
-                    if not turn + wrong and name == options.cases[0]:
-                        print(f'{player.name}, {player.version}', flush=True)
-                    case = Case(player, origin, form)
-                    case.note, start = '', time.time()
-                    try:
-                        CASES[name](case)
-                        case.finish()
-                        outcome = 'PASS'
-                    except Failure as failure:
-                        outcome = f'FAIL {failure}'
-                    finally:
-                        player.close()
-                        origin.close()
-                    known = player.limits.get((form, name))
-                    if known and outcome.startswith(f'FAIL {known}'):
-                        outcome = f'KNOWN LIMIT of the reference: {outcome[5:]}'
-                    elif known or outcome != 'PASS':
-                        wrong += 1
-                        if known:
-                            outcome += ' but a known limit was expected'
-                    worst = {key: max((abs(m[key]) for m in case.measured if key in m), default=None)
-                             for key in ('latency', 'video_gap', 'audio_gap', 'worst_offset')}
-                    shown = ', '.join(f'{k} {1000 * v:.0f}' for k, v in worst.items() if v is not None)
-                    print(f'{form:4} {name:20} {time.time() - start:4.0f} s  {outcome}'
-                          + (f'\n     found: {case.note}' if case.note else '')
-                          + (f'\n     worst ms: {shown}' if shown else ''), flush=True)
+    wrong, named = 0, False
+    for _ in range(options.runs):
+        for form in options.formats:
+            for name in options.cases:
+                origin = Origin(folder)
+                player = start_player(origin)
+                if not named:
+                    print(f'{player.name}, {player.version}', flush=True)
+                    named = True
+                case, start = Case(player, origin, form), time.time()
+                try:
+                    outcome = attempt(case, name)
+                finally:
+                    took = time.time() - start
+                    player.close()
+                    origin.close()
+                known = player.limits.get((form, name))
+                if known and outcome.startswith(f'FAIL {known}'):
+                    outcome = f'KNOWN LIMIT of the reference: {outcome[5:]}'
+                elif known or outcome != 'PASS':
+                    wrong += 1
+                    if known:
+                        outcome += ' but a known limit was expected'
+                worst = {key: max((abs(m[key]) for m in case.measured if key in m), default=None)
+                         for key in ('latency', 'video_gap', 'audio_gap', 'worst_offset')}
+                shown = ', '.join(f'{k} {1000 * v:.0f}' for k, v in worst.items() if v is not None)
+                print(f'{form:4} {name:20} {took:4.0f} s  {outcome}'
+                      + (f'\n     found: {case.note}' if case.note else '')
+                      + (f'\n     worst ms: {shown}' if shown else ''), flush=True)
     return wrong
 
 
@@ -366,12 +374,21 @@ def main():
     options = parser.parse_args()
     if options.self_test:
         return self_test()
-    if options.player == 'receiver':
-        print('BLOCKED: this build of openplayd has no direct playback mode to test')
+    if options.player == 'receiver' and not (ROOT / 'tests/continuity.rs').exists():
+        print('BLOCKED: this tree has no direct playback receiver to test')
         sys.exit(2)
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as folder:
-        wrong = run(options, folder)
-    print('Reference player only. This is no evidence for openplayd, AirPlay or a device.')
+        if options.player == 'receiver':
+            from continuity.receiver import Receiver, build
+            program = build()
+            wrong = run(options, folder, lambda origin: Receiver(program, origin))
+            print('Simulated sender on loopback. This is no evidence for an Apple device.')
+        else:
+            from playwright.sync_api import sync_playwright
+            from continuity.chrome import Chrome
+            with sync_playwright() as playwright:
+                wrong = run(options, folder, lambda origin: Chrome(playwright, origin))
+            print('Reference player only. This is no evidence for openplayd, AirPlay or a device.')
     sys.exit(1 if wrong else 0)
 
 

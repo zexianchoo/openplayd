@@ -32,6 +32,12 @@ class Trace:
     def __init__(self):
         self.video, self.audio = [], []
 
+    def add(self, kind, t, clip, media):
+        """In order of output. A player can stamp two pictures alike, or the later one
+        slightly earlier, which must not make the first look stale."""
+        points = getattr(self, kind)
+        points.append((max(t, points[-1][0] + 1e-5) if points else t, clip, media))
+
     def window(self, kind, start, end):
         points = getattr(self, kind)
         return points[bisect_left(points, start, key=lambda p: p[0]):
@@ -159,9 +165,9 @@ def self_test():
         made = Trace()
         for i in range(seconds * 25):
             t = i / 25
-            for points, media in ((made.video, video(t)), (made.audio, audio(t))):
+            for kind, media in (('video', video(t)), ('audio', audio(t))):
                 if media is not None:
-                    points.append((100 + t, clip, media))
+                    made.add(kind, 100 + t, clip, media)
         return made
 
     def held(t):
@@ -203,6 +209,13 @@ def self_test():
     fails('no sound at the target in time',
           lambda: judge(trace(lambda t: max(0, t - 3.4), lambda t: t - 3.4 if t > 3.4 else None)))
     quiet = lambda t: None
+    # The old picture and the one at the target carry the same time. Not stale.
+    alike = Trace()
+    alike.add('video', 100., 'a', 6.5)
+    for i in range(500):
+        for kind in ('video', 'audio'):
+            alike.add(kind, 100 + i / 25, 'a', 30 + i / 25)
+    judge(alike, 30.)
     check_paused(trace(lambda t: 8., quiet), 'a', 101, 119, 8)
     check_paused(trace(lambda t: 60. if t < 2 else 8., quiet), 'a', 101, 119, 8)
     fails('video moved while paused', lambda: check_paused(trace(), 'a', 101, 119))
