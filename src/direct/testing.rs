@@ -1,5 +1,5 @@
-//! A loopback web server for tests.
-use super::target::Target;
+//! A loopback web server for tests, here and in `tests/direct.rs`.
+#![allow(dead_code, reason = "each user needs only a part")]
 use std::{
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -89,8 +89,8 @@ impl Origin {
         Self { address, hits }
     }
 
-    pub fn target(&self, path: &str) -> Target {
-        Target::parse(&format!("http://{}{path}", self.address)).unwrap()
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
     }
 
     pub fn hits(&self) -> Vec<String> {

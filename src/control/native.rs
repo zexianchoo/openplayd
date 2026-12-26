@@ -21,6 +21,28 @@ pub enum Route {
     SetParameter,
     Feedback,
     Teardown,
+    /// This and every later route need [`Accepts::direct`].
+    ServerInfo,
+    Reverse,
+    Play,
+    Rate,
+    Scrub,
+    Position,
+    PlaybackInfo,
+    Stop,
+    Action,
+    SetProperty,
+}
+
+/// What a connection may ask for beyond pairing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Accepts {
+    /// The routes of a media session. Only for an authorized connection.
+    pub media: bool,
+    /// Also videos by URL. Only for an authorized connection.
+    pub direct: bool,
+    /// `HTTP/1.1` requests, which need no CSeq.
+    pub http: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,18 +54,34 @@ pub enum MediaType {
         allow(dead_code, reason = "only mirroring replies use it")
     )]
     Parameters,
+    #[cfg_attr(
+        not(feature = "direct"),
+        allow(dead_code, reason = "only direct playback replies use it")
+    )]
+    XmlPlist,
 }
 
 /// Validated decimal digits, echoed as received.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CSeq(String);
 
+/// What a reply repeats from its request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Echo {
+    pub http: bool,
+    pub cseq: Option<CSeq>,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     pub route: Route,
     /// Present only for a pairing route whose body is not empty.
     pub content_type: Option<MediaType>,
-    pub cseq: CSeq,
+    pub echo: Echo,
+    /// What follows `?` in the path of a direct playback route.
+    pub query: String,
+    /// `X-Apple-Session-ID`
+    pub session: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -59,8 +97,18 @@ impl fmt::Debug for Request {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    #[cfg_attr(
+        not(feature = "direct"),
+        allow(dead_code, reason = "only direct playback replies use it")
+    )]
+    SwitchingProtocols,
     Ok,
     BadRequest,
+    #[cfg_attr(
+        not(feature = "direct"),
+        allow(dead_code, reason = "only direct playback replies use it")
+    )]
+    Forbidden,
     TooLarge,
     UnsupportedMediaType,
     AuthorizationRequired,
@@ -73,7 +121,7 @@ pub enum Status {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reject {
     pub status: Status,
-    pub cseq: Option<CSeq>,
+    pub echo: Echo,
 }
 
 pub struct Response {
@@ -100,14 +148,32 @@ impl Route {
         Self::Teardown,
     ];
 
-    fn is_mirror(self) -> bool {
-        Self::MIRROR.contains(&self)
+    const DIRECT: [Self; 10] = [
+        Self::ServerInfo,
+        Self::Reverse,
+        Self::Play,
+        Self::Rate,
+        Self::Scrub,
+        Self::Position,
+        Self::PlaybackInfo,
+        Self::Stop,
+        Self::Action,
+        Self::SetProperty,
+    ];
+
+    fn is_media(self) -> bool {
+        Self::MIRROR.contains(&self) || self.is_direct()
+    }
+
+    pub fn is_direct(self) -> bool {
+        Self::DIRECT.contains(&self)
     }
 
     fn matches(self, method: &str, path: &str) -> bool {
         // Senders put their own session number after the scheme.
         let path_matches = match self.path() {
             "rtsp://" => path.starts_with("rtsp://"),
+            exact if self.is_direct() => path.split('?').next() == Some(exact),
             exact => path == exact,
         };
         self.method() == method && path_matches
@@ -122,6 +188,12 @@ impl Route {
             Self::Setup => 1..=4096,
             Self::Record | Self::GetParameter | Self::SetParameter => 0..=1024,
             Self::Feedback | Self::Teardown => 0..=1024,
+            Self::Play => 1..=64 * 1024,
+            // Holds one playlist.
+            Self::Action => 1..=4 * 1024 * 1024,
+            Self::SetProperty => 0..=64 * 1024,
+            Self::ServerInfo | Self::Reverse | Self::Rate | Self::Scrub => 0..=1024,
+            Self::Position | Self::PlaybackInfo | Self::Stop => 0..=1024,
         }
     }
 
@@ -148,6 +220,10 @@ impl Route {
             Self::GetParameter => "GET_PARAMETER",
             Self::SetParameter => "SET_PARAMETER",
             Self::Teardown => "TEARDOWN",
+            Self::ServerInfo | Self::Position | Self::PlaybackInfo => "GET",
+            Self::Reverse | Self::Play | Self::Rate | Self::Scrub => "POST",
+            Self::Stop | Self::Action => "POST",
+            Self::SetProperty => "PUT",
         }
     }
 
@@ -165,6 +241,15 @@ impl Route {
             | Self::GetParameter
             | Self::SetParameter
             | Self::Teardown => "rtsp://",
+            Self::ServerInfo => "/server-info",
+            Self::Reverse => "/reverse",
+            Self::Play => "/play",
+            Self::Rate => "/rate",
+            Self::Scrub | Self::Position => "/scrub",
+            Self::PlaybackInfo => "/playback-info",
+            Self::Stop => "/stop",
+            Self::Action => "/action",
+            Self::SetProperty => "/setProperty",
         }
     }
 }
@@ -177,6 +262,7 @@ impl MediaType {
             Self::OctetStream => "application/octet-stream",
             Self::BinaryPlist => "application/x-apple-binary-plist",
             Self::Parameters => "text/parameters",
+            Self::XmlPlist => "text/x-apple-plist+xml",
         }
     }
 }
@@ -184,8 +270,10 @@ impl MediaType {
 impl Status {
     fn line(self) -> &'static str {
         match self {
+            Self::SwitchingProtocols => "101 Switching Protocols",
             Self::Ok => "200 OK",
             Self::BadRequest => "400 Bad Request",
+            Self::Forbidden => "403 Forbidden",
             Self::TooLarge => "413 Request Entity Too Large",
             Self::UnsupportedMediaType => "415 Unsupported Media Type",
             Self::AuthorizationRequired => "470 Connection Authorization Required",
@@ -208,10 +296,21 @@ impl Response {
         }
     }
 
-    pub fn encode(&self, cseq: Option<&CSeq>) -> Vec<u8> {
-        let mut head = format!("RTSP/1.0 {}\r\n", self.status.line());
-        if let Some(CSeq(digits)) = cseq {
+    #[cfg(all(test, feature = "direct"))]
+    pub fn parts(&self) -> (Status, &[u8]) {
+        let body = self.body.as_ref();
+        (self.status, body.map_or(&[], |(_, bytes)| bytes))
+    }
+
+    pub fn encode(&self, echo: &Echo) -> Vec<u8> {
+        let protocol = if echo.http { "HTTP/1.1" } else { "RTSP/1.0" };
+        let mut head = format!("{protocol} {}\r\n", self.status.line());
+        if let Some(CSeq(digits)) = &echo.cseq {
             head.push_str(&format!("CSeq: {digits}\r\n"));
+        }
+        if self.status == Status::SwitchingProtocols {
+            head.push_str("Connection: Upgrade\r\nUpgrade: PTTH/1.0\r\n\r\n");
+            return head.into_bytes();
         }
         let mut body: &[u8] = &[];
         if let Some((media, bytes)) = &self.body {
@@ -228,24 +327,30 @@ impl Response {
 struct Head {
     route: Route,
     content_type: Option<MediaType>,
-    cseq: CSeq,
+    echo: Echo,
+    query: String,
+    session: Option<String>,
     length: usize,
 }
 
 impl Head {
-    fn parse(bytes: &[u8], mirroring: bool) -> Result<Self, Reject> {
-        let fields = Fields::parse(bytes).ok_or(Reject {
+    fn parse(bytes: &[u8], accepts: Accepts) -> Result<Self, Reject> {
+        let fields = Fields::parse(bytes, accepts.http).ok_or(Reject {
             status: Status::BadRequest,
-            cseq: None,
+            echo: Echo::default(),
         })?;
-        let cseq = CSeq(fields.cseq.to_owned());
+        let echo = Echo {
+            http: fields.http,
+            cseq: fields.cseq.map(|digits| CSeq(digits.to_owned())),
+        };
         let reject = |status| Reject {
             status,
-            cseq: Some(cseq.clone()),
+            echo: echo.clone(),
         };
         let route = Route::ALL
             .into_iter()
-            .chain(Route::MIRROR.into_iter().filter(|_| mirroring))
+            .chain(Route::MIRROR.into_iter().filter(|_| accepts.media))
+            .chain(Route::DIRECT.into_iter().filter(|_| accepts.direct))
             .find(|r| r.matches(fields.method, fields.path))
             .ok_or_else(|| reject(Status::AuthorizationRequired))?;
         if fields.length > *route.body_len().end() {
@@ -255,7 +360,7 @@ impl Head {
             return Err(reject(Status::BadRequest));
         }
         let mut content_type = None;
-        if fields.length != 0 && !route.is_mirror() {
+        if fields.length != 0 && !route.is_media() {
             content_type = MediaType::ALL.into_iter().find(|m| {
                 route.accepts(*m)
                     && fields
@@ -270,7 +375,12 @@ impl Head {
             route,
             content_type,
             length: fields.length,
-            cseq,
+            query: match fields.path.split_once('?') {
+                Some((_, query)) if route.is_direct() => query.to_owned(),
+                _ => String::new(),
+            },
+            session: fields.session.map(str::to_owned),
+            echo,
         })
     }
 }
@@ -279,26 +389,34 @@ impl Head {
 struct Fields<'a> {
     method: &'a str,
     path: &'a str,
-    cseq: &'a str,
+    http: bool,
+    cseq: Option<&'a str>,
+    session: Option<&'a str>,
     length: usize,
     content_type: Option<&'a str>,
 }
 
 impl<'a> Fields<'a> {
-    fn parse(bytes: &'a [u8]) -> Option<Self> {
+    fn parse(bytes: &'a [u8], accepts_http: bool) -> Option<Self> {
         let text = std::str::from_utf8(bytes).ok()?.strip_suffix("\r\n\r\n")?;
         let mut lines = text.split("\r\n");
         let line = lines.next()?;
         let mut parts = line.split(' ');
-        let (method, path, "RTSP/1.0", None) =
+        let (method, path, protocol, None) =
             (parts.next()?, parts.next()?, parts.next()?, parts.next())
         else {
             return None;
+        };
+        let http = match protocol {
+            "RTSP/1.0" => false,
+            "HTTP/1.1" if accepts_http => true,
+            _ => return None,
         };
         if method.is_empty() || path.is_empty() || line.bytes().any(|b| b.is_ascii_control()) {
             return None;
         }
         let (mut cseq, mut length, mut content_type) = (None, None, None);
+        let mut session = None;
         for line in lines {
             let (name, value) = line.split_once(':')?;
             if name.is_empty()
@@ -314,6 +432,8 @@ impl<'a> Fields<'a> {
                 &mut length
             } else if name.eq_ignore_ascii_case("Content-Type") {
                 &mut content_type
+            } else if name.eq_ignore_ascii_case("X-Apple-Session-ID") {
+                &mut session
             } else if name.eq_ignore_ascii_case("Transfer-Encoding") {
                 return None;
             } else {
@@ -324,7 +444,11 @@ impl<'a> Fields<'a> {
             }
         }
         let digits = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-        let cseq = cseq.filter(|v| digits(v) && v.parse::<u32>().is_ok())?;
+        match cseq {
+            Some(value) if digits(value) && value.parse::<u32>().is_ok() => {}
+            None if http => {}
+            _ => return None,
+        }
         let length = length.unwrap_or("0");
         if !digits(length) || (length.len() > 1 && length.starts_with('0')) {
             return None;
@@ -332,7 +456,9 @@ impl<'a> Fields<'a> {
         Some(Self {
             method,
             path,
+            http,
             cseq,
+            session,
             // Only overflow can fail here, and it exceeds every route's limit.
             length: length.parse().unwrap_or(usize::MAX),
             content_type,
@@ -348,18 +474,13 @@ pub struct Decoder {
     /// Accepted header whose body is still arriving.
     head: Option<Head>,
     rejected: Option<Reject>,
-    mirroring: bool,
+    accepts: Accepts,
 }
 
 impl Decoder {
-    /// Also accepts mirroring requests. Only for an authorized connection.
-    #[cfg_attr(
-        not(feature = "mirroring"),
-        allow(dead_code, reason = "only mirroring sessions use it")
-    )]
-    pub fn mirroring() -> Self {
+    pub fn accepting(accepts: Accepts) -> Self {
         Self {
-            mirroring: true,
+            accepts,
             ..Self::default()
         }
     }
@@ -394,12 +515,12 @@ impl Decoder {
                 if window.len() == HEADER_LIMIT {
                     return Err(Reject {
                         status: Status::BadRequest,
-                        cseq: None,
+                        echo: Echo::default(),
                     });
                 }
                 return Ok(None);
             };
-            self.head = Some(Head::parse(&self.buffer[..at + 4], self.mirroring)?);
+            self.head = Some(Head::parse(&self.buffer[..at + 4], self.accepts)?);
             self.buffer.drain(..at + 4);
         }
         let buffered = self.buffer.len();
@@ -409,7 +530,9 @@ impl Decoder {
         Ok(Some(Request {
             route: head.route,
             content_type: head.content_type,
-            cseq: head.cseq,
+            echo: head.echo,
+            query: head.query,
+            session: head.session,
             body: self.buffer.drain(..head.length).collect(),
         }))
     }
@@ -431,6 +554,13 @@ mod tests {
         .into_bytes();
         bytes.extend_from_slice(body);
         bytes
+    }
+
+    fn seven() -> Echo {
+        Echo {
+            http: false,
+            cseq: Some(CSeq("07".into())),
+        }
     }
 
     fn one(bytes: &[u8]) -> Result<Option<Request>, Reject> {
@@ -463,7 +593,7 @@ mod tests {
             for part in [&bytes[..split], &bytes[split..]] {
                 decoder.push(part);
                 while let Some(request) = decoder.next_request().unwrap() {
-                    assert_eq!(request.cseq, CSeq("07".into()));
+                    assert_eq!(request.echo, seven());
                     assert_eq!(request.content_type.is_some(), !request.body.is_empty());
                     assert!(request.body.iter().all(|b| *b == b'\n'));
                     seen.push((request.route, request.body.len()));
@@ -493,7 +623,7 @@ mod tests {
                 decoder.push(head.as_bytes());
                 let reject = decoder.next_request().unwrap_err();
                 assert_eq!(reject.status, Status::TooLarge);
-                assert_eq!(reject.cseq, Some(CSeq("07".into())));
+                assert_eq!(reject.echo, seven());
                 assert!(decoder.buffer.capacity() <= HEADER_LIMIT);
             }
         }
@@ -538,7 +668,7 @@ mod tests {
             decoder.push(VALID);
             let reject = Reject {
                 status: Status::BadRequest,
-                cseq: None,
+                echo: Echo::default(),
             };
             assert_eq!(decoder.next_request(), Err(reject.clone()), "{headers:?}");
             decoder.push(VALID);
@@ -603,14 +733,17 @@ mod tests {
 
     #[test]
     fn responses_have_exact_framing() {
-        let cseq = CSeq("007".into());
+        let echo = Echo {
+            http: false,
+            cseq: Some(CSeq("007".into())),
+        };
         let body = Response::with_body(Status::Ok, MediaType::OctetStream, b"\x06\x01\x02".into());
         assert_eq!(
-            body.encode(Some(&cseq)),
+            body.encode(&echo),
             b"RTSP/1.0 200 OK\r\nCSeq: 007\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\n\x06\x01\x02"
         );
         assert_eq!(
-            Response::empty(Status::BadRequest).encode(None),
+            Response::empty(Status::BadRequest).encode(&Echo::default()),
             b"RTSP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
         );
         for (status, line) in [
@@ -623,7 +756,7 @@ mod tests {
             (Status::InternalError, "500 Internal Server Error"),
             (Status::Unavailable, "503 Service Unavailable"),
         ] {
-            let bytes = Response::empty(status).encode(Some(&cseq));
+            let bytes = Response::empty(status).encode(&echo);
             assert!(bytes.starts_with(format!("RTSP/1.0 {line}\r\nCSeq: 007\r\n").as_bytes()));
         }
     }
@@ -641,7 +774,10 @@ mod tests {
         ] {
             let bytes = wire(line, "", &vec![b'x'; len]);
             assert_eq!(status(&bytes), Status::AuthorizationRequired, "{line}");
-            let mut decoder = Decoder::mirroring();
+            let mut decoder = Decoder::accepting(Accepts {
+                media: true,
+                ..Accepts::default()
+            });
             decoder.push(&bytes);
             let request = decoder.next_request().unwrap().unwrap();
             assert_eq!((request.route, request.body.len()), (route, len));
@@ -652,7 +788,10 @@ mod tests {
             ("SETUP rtsp://x/1", 0, Status::BadRequest),
             ("POST /fp-setup", 165, Status::TooLarge),
         ] {
-            let mut decoder = Decoder::mirroring();
+            let mut decoder = Decoder::accepting(Accepts {
+                media: true,
+                ..Accepts::default()
+            });
             decoder.push(&wire(line, "", &vec![0; len]));
             assert_eq!(decoder.next_request().unwrap_err().status, expected);
         }

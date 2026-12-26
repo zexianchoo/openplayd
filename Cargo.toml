@@ -19,6 +19,10 @@ required-features = ["pairing"]
 name = "native"
 required-features = ["discovery", "pairing"]
 
+[[test]]
+name = "direct"
+required-features = ["direct"]
+
 [features]
 gstreamer = ["dep:gstreamer-app"]
 discovery = ["dep:if-addrs", "dep:mdns-sd", "dep:socket2"]

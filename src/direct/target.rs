@@ -225,9 +225,13 @@ impl Policy {
     }
 
     /// Also permits the paired sender's own address, which it uses for videos
-    /// stored on it. The caller must rule out this machine's addresses.
+    /// stored on it. Never an address of this machine.
     pub(super) fn with_sender(mut self, sender: IpAddr) -> Self {
-        self.sender = Some(sender);
+        let sender = sender.to_canonical();
+        let foreign = if_addrs::get_if_addrs()
+            .is_ok_and(|all| all.iter().all(|interface| interface.ip() != sender));
+        self.sender =
+            (foreign && !sender.is_loopback() && !sender.is_unspecified()).then_some(sender);
         self
     }
 
@@ -432,8 +436,15 @@ mod tests {
         assert!(policy.permits(origin));
         assert!(!policy.permits("127.0.0.1:8001".parse().unwrap()));
         assert!(!policy.permits("127.0.0.2:8000".parse().unwrap()));
-        let sender = Policy::public().with_sender("192.168.1.5".parse().unwrap());
-        assert!(sender.permits("192.168.1.5:7001".parse().unwrap()));
-        assert!(!sender.permits("192.168.1.6:7001".parse().unwrap()));
+        let local = Policy::public().with_sender("127.0.0.1".parse().unwrap());
+        assert!(!local.permits(origin));
+        for own in if_addrs::get_if_addrs().unwrap() {
+            let policy = Policy::public().with_sender(own.ip());
+            assert!(!policy.permits(SocketAddr::new(own.ip(), 80)));
+        }
+        // Reserved for documentation, so it is never this machine's own.
+        let sender = Policy::public().with_sender("192.0.2.5".parse().unwrap());
+        assert!(sender.permits("192.0.2.5:7001".parse().unwrap()));
+        assert!(!sender.permits("192.0.2.6:7001".parse().unwrap()));
     }
 }

@@ -1,6 +1,6 @@
 //! Deadlines and ordering for native plaintext control. The caller decides
 //! admission. Nothing here listens, authorizes or performs cryptography.
-use crate::control::native::{CSeq, Decoder, Request, Response};
+use crate::control::native::{Accepts, Decoder, Echo, Request, Response};
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, TcpStream},
@@ -41,7 +41,7 @@ pub fn write_by(socket: &mut TcpStream, mut bytes: &[u8], deadline: Instant) -> 
 pub struct NativeControl {
     socket: TcpStream,
     decoder: Decoder,
-    unanswered: Option<CSeq>,
+    unanswered: Option<Echo>,
     request_limit: Duration,
     closes_at: Instant,
 }
@@ -56,6 +56,19 @@ impl NativeControl {
             request_limit: REQUEST_LIMIT,
             closes_at,
         }
+    }
+
+    /// Also reads `HTTP/1.1` requests.
+    #[cfg_attr(
+        not(feature = "direct"),
+        allow(dead_code, reason = "only direct playback senders use it")
+    )]
+    pub fn accepting_http(mut self) -> Self {
+        self.decoder = Decoder::accepting(Accepts {
+            http: true,
+            ..Accepts::default()
+        });
+        self
     }
 
     /// Wait for one request. `None` is a clean EOF between requests. A refused
@@ -77,12 +90,12 @@ impl NativeControl {
             }
             match self.decoder.next_request() {
                 Ok(Some(request)) => {
-                    self.unanswered = Some(request.cseq.clone());
+                    self.unanswered = Some(request.echo.clone());
                     return Ok(Some(request));
                 }
                 Ok(None) => {}
                 Err(reject) => {
-                    let reply = Response::empty(reject.status).encode(reject.cseq.as_ref());
+                    let reply = Response::empty(reject.status).encode(&reject.echo);
                     self.write(&reply)?;
                     let _ = self.socket.shutdown(Shutdown::Both);
                     return Err(io::ErrorKind::InvalidData.into());
@@ -119,8 +132,8 @@ impl NativeControl {
 
     /// Answer the request last returned by `receive`.
     pub fn reply(&mut self, response: &Response) -> io::Result<()> {
-        let cseq = self.unanswered.take().ok_or(io::ErrorKind::InvalidInput)?;
-        self.write(&response.encode(Some(&cseq)))
+        let echo = self.unanswered.take().ok_or(io::ErrorKind::InvalidInput)?;
+        self.write(&response.encode(&echo))
     }
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
