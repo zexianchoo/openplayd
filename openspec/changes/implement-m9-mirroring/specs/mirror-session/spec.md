@@ -53,7 +53,15 @@ The receiver SHALL play mirrored sound only when the operator adds `--sound` to 
 #### Scenario: Sound that is ahead of the picture
 - **WHEN** a sync packet and a video frame show that a sound frame is due up to 500 ms later than now
 - **THEN** it plays when a picture from the same sender time would be shown, and at most 64 frames wait
-- **AND** if it is then more than 50 ms overdue, because pictures now arrive sooner, it is dropped
+
+#### Scenario: Sound that falls behind the picture
+- **WHEN** sound has waited for the picture, and frames are then 50 ms to 5 s overdue after a network stall or because pictures arrive sooner
+- **THEN** they are dropped, so that later sound stays with the picture
+- **AND** if sound stays overdue for more than a second, it plays as soon as it is in order until a frame is early again
+
+#### Scenario: Sender clock restarts
+- **WHEN** a video frame's time is more than 500 ms before that of the previous frame
+- **THEN** the earlier picture delay is forgotten, and sound follows the new clock from its next sync packet
 
 #### Scenario: No believable timing
 - **WHEN** there is no sync packet or no video, or the two clocks differ by more than 500 ms, also after allowing for years counted from 1900 or 1970
