@@ -11,6 +11,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/ingress.rs` | Loopback publisher CLI, bounded sequential PCM sessions and binary stdout |
 | `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
 | `scripts/check_youtube.py` | Manual anonymous YouTube player to local audio/video relay check |
+| `openspec/changes/implement-direct-airplay-playback/` | Proposed direct video receiver and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
