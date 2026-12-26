@@ -41,7 +41,7 @@ UxPlay's README calls the legal status of the underlying PlayFair library unclea
 
 The request fields and packet layout come from open-source senders and receivers. One Mac has since sent sound that this receiver decoded ([evidence](tasks.md#--mirror---sound-with-a-real-mac-december-25-2026)).
 
-- **Key.** The Mac's request had no `shk`. Its sound opened with the key that video uses, derived from the pairing secret and that stream's `streamConnectionID`. A sender that does send `shk`, as doubletake does, is still read that way.
+- **Key.** The Mac's request had no `shk`. Its sound opened with the key that video uses, derived from the pairing secret and that stream's `streamConnectionID`. A sender that does send `shk`, as doubletake does, is still read that way. If a sender stops a keyless stream and starts it again with the same ID on the same connection, the key repeats, so recorded packets from the first stream would be accepted. They must come from the sender's address, and a new ID or connection prevents it.
 - **Decoder.** `rusty_aac` is pinned to 2.3.1 without its `simd` feature, because it parses network input. In review, its 480-sample AAC-ELD path had no `unsafe` code. About 35 million damaged packets caused no panic and no output of the wrong size with overflow checks on. Panics are still contained and output size is still checked. Repeat the review before changing the version.
 - **Output.** A second `ffplay` plays on the system's default audio output. `--sound` is the operator's consent, but it does not select a device, so 10.1's selected audio endpoint is still open.
 - **No synchronization.** Frames play once they are in order. Sender timestamps and the timing replies are not used to align sound with video.

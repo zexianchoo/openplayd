@@ -10,7 +10,7 @@ Progress on 10.1 as of December 25, 2026. The checked parts are in `main` behind
 - [x] Fixed `/fp-setup` replies (`src/auth/fairplay/`), refusing a wrong length, version or mode.
 - [x] Pairing-derived video key and frame decryption (`src/media/sealed.rs`), stopping on the first frame that fails. Tested against packets from an independent sender.
 - [x] Video-only session negotiation and cleanup (`src/mirror/`) and one bounded `ffplay` window (`src/output/player.rs`). Tested with a simulated sender and [one Mac run](#--mirror-with-a-real-mac-december-25-2026).
-- [x] Opt-in sound with `--sound` (`src/mirror/sound.rs`, `src/media/eld.rs`): one AAC-ELD stream, alone or beside video, with refusals and teardown. Tested with a simulated sender and [one Mac](#--mirror---sound-with-a-real-mac-december-25-2026). Nobody has listened to it yet.
+- [x] Opt-in sound with `--sound` (`src/mirror/sound.rs`, `src/media/eld.rs`): one AAC-ELD stream, alone or beside video, with refusals and teardown. Tested with a simulated sender, and a test build received sound from [one Mac](#--mirror---sound-with-a-real-mac-december-25-2026). Nobody has listened to it yet.
 - [x] Sound advertisement with `--sound` only ([bits 9 and 21](design.md#mirrored-sound)).
 - [ ] The shared clock, format recovery and a selected audio device.
 

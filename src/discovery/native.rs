@@ -6,7 +6,7 @@
 //! was copied. Differences from its audio receiver, all deliberate:
 //!
 //! - No `_raop._tcp` record. Its keys (`cn`, `et`, `md`, `tp`) describe an
-//!   audio service, and native sessions have no audio path.
+//!   audio service, and native sessions offer sound only inside mirroring.
 //! - No `gid`, `gcgl` or `igl`, which describe multiroom groups, and no `acl`.
 //! - `flags` omits "audio cable attached" and `model` names no Apple product.
 //!

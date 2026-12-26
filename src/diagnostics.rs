@@ -41,7 +41,7 @@ pub fn information(help: bool) -> io::Result<()> {
         writeln!(
             out,
             "  openplayd --mirror --bind IP:PORT [--sound]  Experimental mirroring, needs a terminal and ffplay\n\
-             \x20                                           --sound also plays sound. Tried with one Mac, no iPhone"
+             \x20                                           --sound also plays sound. A test build has received it from one Mac"
         )?;
         writeln!(out, "  openplayd -h, --help | -v, --version")?;
         writeln!(
