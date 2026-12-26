@@ -10,7 +10,7 @@ use chacha20poly1305::{
 use cidermill_airplay::{
     mirror::{
         HEADER_LEN, PacketHeader, PayloadKind,
-        avc::{AvcConfig, START_CODE, split_avcc},
+        avc::{AvcConfig, NAL_IDR, NAL_SPS, START_CODE, nal_type, split_avcc},
     },
     pairing::SessionKeys,
 };
@@ -36,11 +36,16 @@ pub enum Error {
 /// One packet, with H.264 rewritten to Annex B. Not `Debug`: it is screen content.
 pub enum Packet {
     Frame {
+        /// Whether the picture itself can be decoded alone, whatever its header says.
         idr: bool,
+        /// A sequence set sent inside the frame.
+        sps: Option<Vec<u8>>,
         annex_b: Vec<u8>,
     },
     /// Parameter sets. These arrive in the clear and are not authenticated.
     Codec {
+        /// The sequence set alone, which carries the picture size.
+        sps: Vec<u8>,
         annex_b: Vec<u8>,
     },
     Other,
@@ -122,13 +127,14 @@ impl SealedVideo {
         let packet: Vec<u8> = self.buffer.drain(..HEADER_LEN + length).collect();
         let (aad, msg) = packet.split_at(HEADER_LEN);
         Ok(Some(match header.kind {
-            PayloadKind::Video => Packet::Frame {
-                idr: header.is_idr(),
-                annex_b: annex_b(&self.open(aad, msg)?)?,
-            },
-            PayloadKind::CodecConfig => Packet::Codec {
-                annex_b: AvcConfig::parse(msg).map_err(|_| Error::Format)?.annex_b(),
-            },
+            PayloadKind::Video => frame(&self.open(aad, msg)?)?,
+            PayloadKind::CodecConfig => {
+                let config = AvcConfig::parse(msg).map_err(|_| Error::Format)?;
+                Packet::Codec {
+                    annex_b: config.annex_b(),
+                    sps: config.sps,
+                }
+            }
             _ => Packet::Other,
         }))
     }
@@ -151,13 +157,19 @@ impl SealedVideo {
     }
 }
 
-fn annex_b(avcc: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut out = Vec::with_capacity(avcc.len());
+fn frame(avcc: &[u8]) -> Result<Packet, Error> {
+    let mut annex_b = Vec::with_capacity(avcc.len());
+    let (mut idr, mut sps) = (false, None);
     for nal in split_avcc(avcc).map_err(|_| Error::Format)? {
-        out.extend_from_slice(&START_CODE);
-        out.extend_from_slice(nal);
+        annex_b.extend_from_slice(&START_CODE);
+        annex_b.extend_from_slice(nal);
+        match nal_type(nal) {
+            Some(NAL_IDR) => idr = true,
+            Some(NAL_SPS) => sps = Some(nal.to_vec()),
+            _ => {}
+        }
     }
-    Ok(out)
+    Ok(Packet::Frame { idr, sps, annex_b })
 }
 
 #[cfg(test)]
@@ -205,7 +217,7 @@ mod tests {
         let mut seen = Vec::new();
         for byte in [unhex(IDR), unhex(DELTA)].concat() {
             video.push(&[byte]);
-            if let Some(Packet::Frame { idr, annex_b }) = video.next_packet().unwrap() {
+            if let Some(Packet::Frame { idr, annex_b, .. }) = video.next_packet().unwrap() {
                 assert!(annex_b.starts_with(&START_CODE));
                 seen.push(idr);
             }

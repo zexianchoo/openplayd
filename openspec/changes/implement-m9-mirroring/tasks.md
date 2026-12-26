@@ -12,7 +12,8 @@ Progress on 10.1 as of December 25, 2026. The checked parts are in `main` behind
 - [x] Video-only session negotiation and cleanup (`src/mirror/`) and one bounded `ffplay` window (`src/output/player.rs`). Tested with a simulated sender and [one Mac run](#--mirror-with-a-real-mac-december-25-2026).
 - [x] Opt-in sound with `--sound` (`src/mirror/sound.rs`, `src/media/eld.rs`): one AAC-ELD stream, alone or beside video, with refusals and teardown. Tested with a simulated sender, and a test build received sound from [one Mac](#--mirror---sound-with-a-real-mac-december-25-2026). Nobody has listened to it yet.
 - [x] Sound advertisement with `--sound` only ([bits 9 and 21](design.md#mirrored-sound)).
-- [ ] The shared clock, format recovery and a selected audio device.
+- [x] Picture format changes: when the sequence set changes, frames that depend on the old one are dropped until the next full picture (`src/mirror/stream.rs`). This includes the start of a stream, so if no full picture follows, none is shown. Tested with a simulated sender only. QA separately decoded all 180 frames of a landscape, portrait, landscape stream with `ffmpeg`. No Mac or iPhone has been tried with this change.
+- [ ] The shared clock and a selected audio device.
 
 Check with `cargo test --locked --features discovery,mirroring`.
 

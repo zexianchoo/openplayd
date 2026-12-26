@@ -311,21 +311,28 @@ mod mirroring {
         mirror::{OpenOutput, Outputs},
     };
     use plist::{Dictionary, Value};
-    use std::net::UdpSocket;
+    use std::{
+        net::UdpSocket,
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     const URL: &str = "rtsp://127.0.0.1/7";
     const STREAM_ID: u64 = 1_234_567_890;
     const SOUND_KEY: [u8; 32] = [7; 32];
 
     /// Reports each write, and its own drop as an empty one.
-    struct Sink(mpsc::Sender<Vec<u8>>);
+    struct Sink(mpsc::Sender<Vec<u8>>, Arc<AtomicBool>);
     impl Write for Sink {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             self.0.send(bytes.to_vec()).unwrap();
             Ok(bytes.len())
         }
+        /// Fails once the test closes the window.
         fn flush(&mut self) -> io::Result<()> {
-            Ok(())
+            match self.1.load(Ordering::SeqCst) {
+                true => Err(io::ErrorKind::BrokenPipe.into()),
+                false => Ok(()),
+            }
         }
     }
     impl Drop for Sink {
@@ -340,11 +347,16 @@ mod mirroring {
         keys: SessionKeys,
         clock: UdpSocket,
         output: mpsc::Receiver<Vec<u8>>,
+        closed: Arc<AtomicBool>,
         heard: mpsc::Receiver<Vec<u8>>,
     }
 
     fn opens(sink: mpsc::Sender<Vec<u8>>) -> OpenOutput {
-        Box::new(move || Ok(Box::new(Sink(sink.clone()))))
+        opens_until(sink, Arc::default())
+    }
+
+    fn opens_until(sink: mpsc::Sender<Vec<u8>>, closed: Arc<AtomicBool>) -> OpenOutput {
+        Box::new(move || Ok(Box::new(Sink(sink.clone(), closed.clone()))))
     }
 
     fn paired(grant: Duration) -> Mirror {
@@ -358,11 +370,12 @@ mod mirroring {
         let (show, pins) = mpsc::channel();
         let (sink, output) = mpsc::channel();
         let (speaker, heard) = mpsc::channel();
+        let closed = Arc::<AtomicBool>::default();
         let receiver = Receiver::with_limits(WAIT * 4, grant, move |pin| {
             show.send(pin.to_owned()).unwrap();
         })
         .with_mirroring(Outputs {
-            video: opens(sink),
+            video: opens_until(sink, closed.clone()),
             sound: sound(speaker),
         });
         let mut peer = connect(&Arc::new(receiver));
@@ -376,6 +389,7 @@ mod mirroring {
             keys,
             clock,
             output,
+            closed,
             heard,
         }
     }
@@ -539,8 +553,13 @@ mod mirroring {
         }
 
         fn frame(&self, count: u64, nal: &[u8]) -> Vec<u8> {
+            self.frame_of(count, &[nal])
+        }
+
+        fn frame_of(&self, count: u64, nals: &[&[u8]]) -> Vec<u8> {
             let key = self.stream_key(&STREAM_ID.to_string());
-            let plain = [&u32::try_from(nal.len()).unwrap().to_be_bytes(), nal].concat();
+            let sized = |nal: &&[u8]| [&(nal.len() as u32).to_be_bytes(), *nal].concat();
+            let plain = nals.iter().map(sized).collect::<Vec<_>>().concat();
             let mut header = [0; 128];
             header[..4].copy_from_slice(&(plain.len() as u32 + 16).to_le_bytes());
             let mut nonce = [0; 12];
@@ -580,6 +599,86 @@ mod mirroring {
         assert_eq!(mirror.output.try_recv(), Ok(Vec::new()));
         assert_eq!(mirror.send("GET /info", &[]).0, 200);
         mirror.peer.finish().unwrap();
+    }
+
+    /// A clear parameter set packet and what the player gets. `level` stands in
+    /// for a picture size, and `pps` for settings that need no new full picture.
+    fn codec(level: u8, pps: u8) -> (Vec<u8>, Vec<u8>) {
+        let (sps, pps) = ([0x67, 66, 0, level], [0x68, pps]);
+        let head = [1, 66, 0, level, 0xff, 0xe1, 0, 4];
+        let record = [&head[..], &sps, &[1, 0, 2], &pps].concat();
+        let mut header = [0; 128];
+        header[..4].copy_from_slice(&(record.len() as u32).to_le_bytes());
+        header[4] = 1;
+        ([&header[..], &record].concat(), annex_b(&[&sps, &pps]))
+    }
+
+    fn annex_b(nals: &[&[u8]]) -> Vec<u8> {
+        let marked = |nal: &&[u8]| [&[0, 0, 0, 1], *nal].concat();
+        nals.iter().map(marked).collect::<Vec<_>>().concat()
+    }
+
+    #[test]
+    fn a_format_change_shows_nothing_until_the_next_full_picture() {
+        const FULL: &[u8] = &[0x65, 1];
+        const NEXT: &[u8] = &[0x41, 2];
+        const INSIDE: &[u8] = &[0x67, 66, 0, 40];
+        let mut mirror = paired(WAIT * 4);
+        let mut video = mirror.start();
+        let mut count = 0;
+        // Parameter sets, then frames and whether each must be shown.
+        type Step<'a> = (u8, u8, &'a [(&'a [&'a [u8]], bool)]);
+        let steps: [Step; 7] = [
+            (30, 1, &[(&[FULL], true), (&[NEXT], true)]),
+            (30, 1, &[(&[NEXT], true)]),
+            (30, 2, &[(&[NEXT], true)]),
+            (31, 2, &[(&[NEXT], false), (&[FULL], true), (&[NEXT], true)]),
+            // Sets for the next full picture can arrive inside an earlier frame.
+            (
+                32,
+                2,
+                &[(&[NEXT, INSIDE], true), (&[NEXT], false), (&[FULL], true)],
+            ),
+            // Those are now current, so repeating them changes nothing.
+            (40, 2, &[(&[NEXT], true)]),
+            (
+                30,
+                2,
+                &[(&[NEXT], false), (&[INSIDE, FULL], true), (&[NEXT], true)],
+            ),
+        ];
+        for (level, pps, frames) in steps {
+            let (packet, shown) = codec(level, pps);
+            video.write_all(&packet).unwrap();
+            assert_eq!(mirror.output.recv_timeout(WAIT).unwrap(), shown);
+            for (nals, visible) in frames {
+                video.write_all(&mirror.frame_of(count, nals)).unwrap();
+                count += 1;
+                if *visible {
+                    let shown = mirror.output.recv_timeout(WAIT).unwrap();
+                    assert_eq!(shown, annex_b(nals), "frame {count}");
+                }
+            }
+        }
+        assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
+        assert_eq!(mirror.output.try_recv(), Ok(Vec::new()));
+        mirror.peer.finish().unwrap();
+    }
+
+    /// Found by QA: dropped frames never reached the player, so nothing noticed
+    /// that its window had been closed.
+    #[test]
+    fn closing_the_window_while_waiting_for_a_full_picture_ends_the_session() {
+        let mut mirror = paired(WAIT * 4);
+        let mut video = mirror.start();
+        let (packet, shown) = codec(30, 1);
+        video.write_all(&packet).unwrap();
+        assert_eq!(mirror.output.recv_timeout(WAIT).unwrap(), shown);
+        mirror.closed.store(true, Ordering::SeqCst);
+        video.write_all(&mirror.frame(0, &[0x41, 1])).unwrap();
+        assert_eq!(mirror.output.recv_timeout(WAIT), Ok(Vec::new()));
+        assert!(!matches!(mirror.peer.socket.read(&mut [0]), Ok(1..)));
+        let _ = mirror.peer.finish();
     }
 
     #[test]

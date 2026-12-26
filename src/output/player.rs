@@ -182,7 +182,11 @@ impl Write for Window {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        // Between writes, this is how a closed window is noticed.
+        match self.child.try_wait()? {
+            Some(_) => Err(io::ErrorKind::BrokenPipe.into()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -373,6 +377,18 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(10);
         while window.write_all(&[0; 1024]).is_ok() {
             assert!(Instant::now() < end, "writes never failed");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_closed_window_is_noticed_without_writing() {
+        let script = Script::new("quiet", "exec sleep 1");
+        let mut window = script.player().open().unwrap();
+        window.flush().unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while window.flush().is_ok() {
+            assert!(Instant::now() < end, "the exit went unnoticed");
             thread::sleep(Duration::from_millis(10));
         }
     }
