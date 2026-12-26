@@ -360,7 +360,10 @@ def run(options, folder, start_player):
                 shown = ', '.join(f'{k} {1000 * v:.0f}' for k, v in worst.items() if v is not None)
                 print(f'{form:4} {name:20} {took:4.0f} s  {outcome}'
                       + (f'\n     found: {case.note}' if case.note else '')
-                      + (f'\n     worst ms: {shown}' if shown else ''), flush=True)
+                      + (f'\n     worst ms: {shown}' if shown else '')
+                      + (f'\n     BUSY MACHINE: load {load:.0f} on {os.cpu_count()} cores, timing is '
+                         'not reliable' if (load := os.getloadavg()[0]) > os.cpu_count() else ''),
+                      flush=True)
     return wrong
 
 

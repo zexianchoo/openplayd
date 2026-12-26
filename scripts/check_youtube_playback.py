@@ -1,6 +1,9 @@
 """Manual only: seek, scrub, starve and change clips in the real YouTube player while it
 plays, and judge the pictures and sound that come out of headless Chrome.
 
+Most seeks stay within the first half minute. YouTube serves that much to an anonymous
+headless browser and may refuse the rest. A refusal is reported, never worked around.
+
 This is YouTube's own player, not AirPlay. openplayd is not involved, so no result here
 counts for it. The films are Blender Foundation shorts, watched anonymously. Nothing is
 saved, shown or heard, and no media address is read or printed.
@@ -52,12 +55,12 @@ class Player:
             for t, media, pixels in taken['video']:
                 # A picture identical to the one before it is not progress.
                 if pixels != self.pixels:
-                    self.trace.video.append((t, self.film, media))
+                    self.trace.add('video', t, self.film, media)
                 self.pixels = pixels
             for t, pcm in taken['pcm']:
                 samples = array('h', base64.b64decode(pcm))
                 if max(samples) > LOUD:
-                    self.trace.audio.append((t + len(samples) / 2 / RATE, None, None))
+                    self.trace.add('audio', t + len(samples) / 2 / RATE, None, None)
             self.events += taken['events']
             self.state = taken['state']
             blocked = self.page.evaluate("""() => tap.v.mediaKeys ? 'protected media' :
@@ -65,6 +68,11 @@ class Player:
             if blocked or self.state['error']:
                 fail(blocked or 'player error')
         return time.time()
+
+    def notice(self):
+        """The player's own error text, which holds no address."""
+        return self.page.evaluate("""() => [...document.querySelectorAll('.ytp-error')]
+            .map(e => e.innerText.split('\\n')[0].slice(0, 80)).join(' ').trim()""")
 
     def judge(self, target, asked, played=PLAY, within=SETTLE):
         """New pictures from the target on, and sound, for `played` seconds after arrival."""
@@ -76,7 +84,8 @@ class Player:
                 break
         else:
             fail('no moving picture at the target in time', target=target, within=within,
-                 state=str({k: self.state[k] for k in ('position', 'paused', 'seeking', 'ready')}))
+                 state=str({k: self.state[k] for k in ('position', 'paused', 'seeking', 'ready')}),
+                 youtube_says=self.notice() or 'nothing')
         first = shown[0]
         end = self.wait(first[0] + played - time.time()) - .5
         moved = progress(self.trace.window('video', first[0], end), self.film)
@@ -110,46 +119,61 @@ def steps(player, network):
         return 'still for 2.5 s, then ' + player.judge(at, player.do('v.play().catch(() => {});'))
 
     def scrub():
-        for target in (200, 90, 260, 140, 300, 110, 240):
+        for target in (24, 3, 17, 8, 21, 5, 19):
             player.do(seek, target)
             player.wait(.1)
-        return player.judge(170, player.do(seek, 170))
+        return player.judge(12, player.do(seek, 12))
 
     def four():
-        measured = [player.judge(t, player.do(seek, t), 3) for t in (320, 130, 280)]
-        return ' / '.join([*measured, player.judge(100, player.do(seek, 100))])
-
-    def starve():
-        network(True)
-        try:
-            asked = player.do(seek, 400)
-            end = player.wait(5)
-            if len(player.trace.window('video', asked + 1, end)) > 5:
-                fail('the outage never reached the player')
-        finally:
-            network(False)
-        return 'no new picture for 5 s offline, then ' + player.judge(400, time.time(), within=20)
+        measured = [player.judge(t, player.do(seek, t), 3) for t in (20, 6, 23)]
+        return ' / '.join([*measured, player.judge(9, player.do(seek, 9))])
 
     def following():
         player.film = 'eRsGyueVLvQ'
         asked = time.time()
-        player.page.evaluate("id => document.querySelector('#movie_player').loadVideoById(id, 60)",
+        player.page.evaluate("id => document.querySelector('#movie_player').loadVideoById(id)",
                              player.film)
-        result = player.judge(60, asked)
+        result = player.judge(0, asked)
         playing = player.page.evaluate(
             "document.querySelector('#movie_player').getVideoData().video_id")
         if playing != player.film:
             fail('another clip plays')
-        return result + '; ' + player.judge(120, player.do(seek, 120))
+        return result + ' / ' + player.judge(18, player.do(seek, 18))
 
-    yield 'start', lambda: player.judge(0, player.start('aqz-KE-bpKQ'), within=20)
+    def outage():
+        """Plays until the buffer runs dry, then lets the player recover by itself."""
+        network(True)
+        try:
+            limit = time.time() + 90
+            while player.state['ready'] > 2:
+                if time.time() > limit:
+                    fail('the buffer never ran dry')
+                player.wait(.5)
+            dry = player.wait(3)
+            at = player.state['position']
+            if len(player.trace.window('video', dry - 2, dry)) > 1:
+                fail('pictures went on without data')
+        finally:
+            network(False)
+        return f'ran dry at {at:.1f} s, then ' + player.judge(at, time.time(), within=20)
+
+    def start():
+        """The page plays by itself while it loads, so the film may already be under way."""
+        asked = player.start('aqz-KE-bpKQ')
+        at = player.page.evaluate('tap.v.currentTime')
+        if at > 10:
+            fail('did not start near the beginning', media=at)
+        return f'under way at {at:.2f} s, ' + player.judge(at, asked, within=20)
+
+    yield 'start', start
     yield 'pause and resume', pause
-    yield 'seek forward', lambda: player.judge(180, player.do(seek, 180))
-    yield 'seek backward', lambda: player.judge(60, player.do(seek, 60))
+    yield 'seek forward', lambda: player.judge(22, player.do(seek, 22))
+    yield 'seek backward', lambda: player.judge(4, player.do(seek, 4))
     yield 'four seeks', four
     yield 'scrub', scrub
-    yield 'seek while offline, recover', starve
     yield 'next film, then seek', following
+    yield 'run dry offline, then recover', outage
+    yield 'seek far beyond the buffer', lambda: player.judge(300, player.do(seek, 300), within=20)
 
 
 def main():

@@ -1,0 +1,57 @@
+# Local continuity harness
+
+Covers tasks 2.1 to 2.4 and the local half of 3.1. It plays generated clips, seeks, starves and
+breaks them, and judges the pictures and sound that come out. Each picture carries its clip and
+frame number and each moment of sound its own pitch, so the player's position, state and command
+replies are never accepted as progress.
+
+## What each route proves
+
+| Route | Command | Evidence for |
+| --- | --- | --- |
+| Self-test | `python3 scripts/check_continuity.py --self-test` | Markers, detector and fault origin. No player. Runs in CI |
+| Reference | `python3 scripts/check_continuity.py --player chrome` | The harness itself, against silent headless Chrome |
+| Receiver | `python3 scripts/check_continuity.py` | openplayd with a simulated paired sender on loopback, not an Apple device |
+| YouTube | `python3 scripts/check_youtube_playback.py` | YouTube's own web player. No AirPlay and no openplayd |
+| iPhone and Dell | [Device procedure](../qualify-youtube-playback/specs/youtube-device/spec.md) | Physical acceptance. Nothing here replaces it |
+
+Without the direct receiver in the tree, the receiver route prints `BLOCKED` and exits with 2.
+`scripts/continuity/receiver.py` was written against the planned interface and has never run.
+
+The routes other than the self-test need FFmpeg with libx264. Reference and YouTube also need
+Google Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--runs N` narrow or
+repeat a run. Nothing opens a window, makes a sound, is advertised or, except for YouTube,
+leaves loopback. The YouTube check is manual, anonymous, saves nothing and refuses to run in CI.
+
+Run it on a quiet machine and run one instance at a time. A result taken while the load exceeds
+the number of cores is marked `BUSY MACHINE`: a starved player freezes for real, so neither a
+failure nor its timing says anything about the player.
+
+## Limits
+
+| Check | Limit |
+| --- | --- |
+| First picture and sound at the target of a settled seek | 3 s after the request, within 1 s of media time |
+| Longest gap in either output while playing | 2 s |
+| Progress after a seek where content remains | 5 s |
+| Sound against picture | 150 ms |
+| Playing again after the input is healthy | 5 s |
+| Explicit failure when no byte ever arrives | 15 s |
+| Stop | 2 s, then no output and no open outputs |
+
+## Cases
+
+Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s segments.
+
+| Cases | Requirement |
+| --- | --- |
+| `control-healthy`, `control-pause` | Healthy play and an intentional pause pass |
+| `plant-repeat`, `plant-gap`, `plant-seek` | A picture that repeats or stops while sound goes on is found, also after a seek |
+| `plant-silence` | Sound that stops while the picture goes on is found |
+| `journey` | Forward, backward, four seeks within 14 s, scrubbing, paused and near-end seeks, the end, next clip |
+| `delay`, `drop`, `missing-once`, `stall-4s`, `throttle` | Recovery from a late, cut, refused, stalled or slow input. `throttle` counts rebuffers |
+| `seek-while-starved`, `pause-while-starved`, `stop-while-starved` | The last request wins during a stall. Stop, then reconnect |
+| `failed-replacement` | The next clip fails, the old one must not keep playing, then go back and seek |
+| `dead-origin` | A permanent stall ends in an explicit failure |
+
+A `plant` case passes only if the detector reports that fault and no other.

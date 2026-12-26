@@ -12,7 +12,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
 | `scripts/check_youtube.py` | Manual anonymous YouTube player to local audio/video relay check |
 | `scripts/check_continuity.py` | Seek, rebuffer and freeze cases on generated clips, judged from the pictures and sound that come out. `--self-test` needs only Python |
-| `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector and the headless Chrome reference player for that check |
+| `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the not yet run receiver player for that check |
 | `scripts/check_youtube_playback.py` | Manual anonymous seek, scrub, outage and next-film check inside the YouTube web player, never in CI and never evidence for the receiver |
 | `openspec/changes/implement-direct-airplay-playback/` | Proposed direct video receiver and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
@@ -32,7 +32,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/ffplay_fullscreen.sh` | Packed as `bin/ffplay` in the Debian trial, makes only the video player fill the screen |
 | `scripts/check_debian_bundle.sh` | Runs the packed Debian build and `try_mirror.sh` in a container without a network, needs Docker |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak, feature checks and the Debian 13 trial artifact |
+| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak, continuity harness self-test, feature checks and the Debian 13 trial artifact |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
