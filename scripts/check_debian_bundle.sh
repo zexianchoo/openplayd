@@ -81,7 +81,7 @@ wrapped() { # expected arguments, then the given ones
     [[ $(<"$HOME/last.log") == "$pid $expected" ]] || { echo "wrapper: expected $expected"; exit 1; }
 }
 wrapped "-fs -x 960 -f h264 -i -" -x 960 -f h264 -i -
-wrapped "-hide_banner -nodisp -f wav -i -" -hide_banner -nodisp -f wav -i -
+wrapped "-hide_banner -nodisp -f s16le -i -" -hide_banner -nodisp -f s16le -i -
 wrapped "-version" -version
 echo "wrapper: full screen for video only"
 
@@ -158,9 +158,11 @@ WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland WAYLAND_DEBUG=1 bin/ffplay \
     -framerate 60 -sync video -framedrop -vf setpts=N/1000/TB -x 960 -y 540 -window_title openplayd \
     -f h264 -i - <"$HOME/clip.h264" >"$HOME/window.log" 2>&1 &
 video=$!
-ffmpeg -v error -f lavfi -i anullsrc=r=44100:cl=stereo -t 3 -f wav - |
+# Match the receiver's fixed 44-byte header, without FFmpeg's extra WAV metadata.
+{ head -c 44 /dev/zero; ffmpeg -v error -f lavfi -i anullsrc=r=44100:cl=stereo -t 3 -f s16le -; } |
     bin/ffplay -hide_banner -loglevel error -autoexit -nodisp -fflags nobuffer \
-        -probesize 32 -analyzeduration 0 -f wav -i - &
+        -probesize 32 -analyzeduration 0 -f s16le -sample_rate 44100 -ch_layout stereo \
+        -skip_initial_bytes 44 -i - &
 sound=$!
 # Peak memory of each player, which the limit in try_mirror.sh is based on.
 while kill -0 "$video" 2>/dev/null || kill -0 "$sound" 2>/dev/null; do
