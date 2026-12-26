@@ -26,6 +26,16 @@ Check with `cargo test --locked --features discovery,mirroring`.
 
 [PR #30](https://github.com/zexianchoo/openplayd/pull/30) reports 156 passing tests with `discovery,mirroring` on macOS. The frame tests use synthetic secrets and an independent sender, not device captures.
 
+### Debian 13 trial build in a container, December 25, 2026
+
+[CI run 51913817773](https://github.com/zexianchoo/openplayd/actions/runs/51913817773) on `3c836f7` built the artifact and ran `scripts/check_debian_bundle.sh`. The container had a headless labwc session, a silent PulseAudio output and a stand-in for systemd.
+
+- The packed build started, listened and stopped with exit code 0. Every refusal in the [spec](specs/debian-trial/spec.md) that the script tests appeared.
+- `back` started the stand-in service after a hangup, a kill and no stop, each time with a leftover player that ignored the first signal.
+- Debian's `ffplay` drew a full-screen Wayland window. Its peak memory was 237 MB for 1080p video and 52 MB for sound.
+
+No sender connected. A TV, a speaker, PipeWire and a real systemd were not tested.
+
 ### `--mirror` with a real Mac, December 25, 2026
 
 The release build ran on the same Mac as the sender.
