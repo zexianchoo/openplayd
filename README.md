@@ -105,7 +105,7 @@ Add `--sound` at the end to also play sound, if the sender asks for it, on the s
 
 #### Choose where sound plays
 
-Put the output's exact name after `--sound`, in quotes, for example `--sound "MacBook Air Speakers"`. At startup, openplayd plays a moment of silence to check that the output opens. If the name does not match, it stops instead of using another output.
+Put the output's exact name after `--sound`, in quotes, for example `--sound "MacBook Air Speakers"`. At startup, openplayd plays a moment of silence to check that the output opens. If the name does not match, it stops instead of using another output. Names that start with `-` are refused.
 
 To list the names:
 

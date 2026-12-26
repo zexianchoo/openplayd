@@ -51,6 +51,9 @@ const NO_DEVICE: &str = "openplayd check: no such device";
 /// Longest wait for a player that is checking a sound output.
 const CHECK_LIMIT: Duration = Duration::from_secs(10);
 
+/// More errors than this fail the check.
+const ERROR_LIMIT: usize = 64 * 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Media {
     Video,
@@ -99,18 +102,19 @@ impl Player {
     }
 
     /// Plays a moment of silence, and fails if the sound output does not open.
-    /// The error is `Unsupported` if this player ignores the chosen device.
+    /// The error is `NotFound` if the player reports that, `Unsupported` if it
+    /// ignores the chosen device, and another kind if the check itself fails.
     pub fn check_sound(&self) -> io::Result<()> {
-        if self.device.is_some() && self.opens(Some(NO_DEVICE.as_ref()))? {
+        if self.device.is_some() && self.opens(Some(NO_DEVICE.as_ref()), CHECK_LIMIT)? {
             return Err(io::ErrorKind::Unsupported.into());
         }
-        match self.opens(self.device.as_deref())? {
+        match self.opens(self.device.as_deref(), CHECK_LIMIT)? {
             true => Ok(()),
             false => Err(io::ErrorKind::NotFound.into()),
         }
     }
 
-    fn opens(&self, device: Option<&OsStr>) -> io::Result<bool> {
+    fn opens(&self, device: Option<&OsStr>, limit: Duration) -> io::Result<bool> {
         let mut child = self
             .command(CHECK_ARGS, device)
             .stderr(Stdio::piped())
@@ -122,7 +126,17 @@ impl Player {
             // A player that fails early closes the pipe. Its message says why.
             let _ = pipe.write_all(&clip);
         }
-        let end = Instant::now() + CHECK_LIMIT;
+        let end = Instant::now() + limit;
+        // Read apart from the wait, because a wrapper can exit and leave a process
+        // that keeps this open.
+        let (sender, report) = mpsc::channel();
+        if let Some(stderr) = child.stderr.take() {
+            thread::Builder::new().spawn(move || {
+                let mut errors = Vec::new();
+                let read = stderr.take(ERROR_LIMIT as u64).read_to_end(&mut errors);
+                let _ = sender.send(read.map(|_| errors));
+            })?;
+        }
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
@@ -134,11 +148,19 @@ impl Player {
                 }
             }
         };
-        let mut errors = Vec::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            stderr.read_to_end(&mut errors)?;
+        let errors = report
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+            .map_err(|_| io::ErrorKind::TimedOut)??;
+        if errors.len() == ERROR_LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(status.success() && !String::from_utf8_lossy(&errors).contains(NO_OUTPUT))
+        if String::from_utf8_lossy(&errors).contains(NO_OUTPUT) {
+            return Ok(false);
+        }
+        match status.success() {
+            true => Ok(true),
+            false => Err(io::ErrorKind::Other.into()),
+        }
     }
 
     fn command(&self, args: &str, device: Option<&OsStr>) -> Command {
@@ -148,9 +170,11 @@ impl Player {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if let Some(name) = device {
-            command.env(DEVICE_VARIABLE, name);
-        }
+        // One set for this process would silently replace the default output.
+        match device {
+            Some(name) => command.env(DEVICE_VARIABLE, name),
+            None => command.env_remove(DEVICE_VARIABLE),
+        };
         command
     }
 
@@ -424,14 +448,49 @@ mod tests {
 
     #[test]
     fn a_player_without_any_output_is_refused() {
-        for (name, body) in [
-            ("silent", "echo 'audio open failed' >&2"),
-            ("failing", "exit 1"),
-        ] {
-            let script = Script::new(name, body);
-            let error = script.player().for_sound(None).check_sound().unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let script = Script::new("silent", "echo 'audio open failed' >&2");
+        let error = script.player().for_sound(None).check_sound().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// Found by QA: a player that failed once, then ignored the name, passed.
+    #[test]
+    fn a_failing_player_does_not_count_as_refusing_a_name() {
+        let script = Script::new("failing", "exit 1");
+        let player = script.player();
+        for name in [None, Some("Desk".into())] {
+            let error = player.for_sound(name).check_sound().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Other);
         }
+    }
+
+    /// Found by QA: the check waited for as long as anything held the error pipe.
+    #[test]
+    fn a_wrapper_that_leaves_a_process_running_does_not_block_the_check() {
+        let script = Script::new("holds", "sleep 6 &\nexit 0");
+        let player = script.player().for_sound(None);
+        let start = Instant::now();
+        let error = player.opens(None, Duration::from_millis(500)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_player_that_floods_errors_is_refused() {
+        let script = Script::new("floods", "exec yes >&2");
+        let error = script.player().for_sound(None).check_sound().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// Found by QA: a name set for this process replaced the default output.
+    #[test]
+    fn the_default_output_ignores_an_inherited_name() {
+        let player = Script::new("inherits", "").player().for_sound(None);
+        let command = player.command(SOUND_ARGS, None);
+        let name = command
+            .get_envs()
+            .find(|(name, _)| *name == DEVICE_VARIABLE);
+        assert_eq!(name, Some((DEVICE_VARIABLE.as_ref(), None)));
     }
 
     #[test]

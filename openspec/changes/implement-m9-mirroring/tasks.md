@@ -50,7 +50,7 @@ The Mac repeated whole packets, and the repeats were dropped. A real speaker, de
 
 ### `--sound DEVICE` with real outputs, December 25, 2026
 
-FFmpeg 8.0 and SDL 2.32.8 on one Mac, with silence and no sender. Each run used an address this Mac does not have, so a run that passed the sound check stopped at the listener and advertised nothing.
+FFmpeg 8.0 and SDL 2.32.10 on one Mac, with silence and no sender. Each run used an address this Mac does not have, so a run that passed the sound check stopped at the listener and advertised nothing.
 
 | Option | Result |
 | --- | --- |

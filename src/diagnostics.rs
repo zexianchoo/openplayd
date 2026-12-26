@@ -75,6 +75,8 @@ pub enum Event {
     #[cfg(all(feature = "discovery", feature = "mirroring"))]
     SoundUnavailable,
     #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    SoundCheckFailed,
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
     SoundNotSelectable,
     #[cfg(feature = "discovery")]
     DiscoveryFailed,
@@ -111,8 +113,10 @@ pub fn stderr(event: Event) {
         Event::PlayerMissing => "cannot run ffplay (install FFmpeg)",
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         Event::SoundUnavailable => {
-            "cannot open that sound output (a device name must match exactly)"
+            "cannot open the sound output (a chosen name must match exactly)"
         }
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        Event::SoundCheckFailed => "ffplay failed while checking the sound output",
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         Event::SoundNotSelectable => "this ffplay ignores the chosen sound output",
         #[cfg(feature = "discovery")]

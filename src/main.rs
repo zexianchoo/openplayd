@@ -137,7 +137,8 @@ fn with_players(
     if let Some(sound) = &sound {
         sound.check_sound().map_err(|e| match e.kind() {
             ErrorKind::Unsupported => Event::SoundNotSelectable,
-            _ => Event::SoundUnavailable,
+            ErrorKind::NotFound => Event::SoundUnavailable,
+            _ => Event::SoundCheckFailed,
         })?;
     }
     let opens =
