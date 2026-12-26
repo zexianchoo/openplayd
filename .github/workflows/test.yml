@@ -53,6 +53,14 @@ jobs:
       - run: cargo test --locked --features discovery,pairing
       - run: cargo clippy --locked --features discovery,mirroring --all-targets -- -D warnings
       - run: cargo test --locked --features discovery,mirroring
+      - run: cargo clippy --locked --features direct --all-targets -- -D warnings
+      # These play generated films through FFmpeg into memory, from a loopback server.
+      - name: Test videos by URL
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends ffmpeg
+          cargo test --locked --features direct
       # Built in Debian 13, because the runner's newer glibc would not run there.
       - name: Build for Debian 13
         if: runner.os == 'Linux'
@@ -61,7 +69,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/debian \
             rust:1-trixie \
-            cargo build --release --locked --features discovery,mirroring --bin openplayd
+            cargo build --release --locked --features direct --bin openplayd
           name=openplayd-debian13-x86_64
           mkdir -p "$name/bin"
           cp scripts/ffplay_fullscreen.sh "$name/bin/ffplay"

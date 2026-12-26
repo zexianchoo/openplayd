@@ -116,10 +116,9 @@ impl Receiver {
     }
 
     /// Claims only what this receiver serves.
+    #[cfg(feature = "mirroring")]
     fn features(&self) -> u64 {
-        #[cfg_attr(not(feature = "mirroring"), expect(unused_mut))]
         let mut features = FEATURES;
-        #[cfg(feature = "mirroring")]
         if let Some(outputs) = &self.mirror {
             features |= mirror_features(outputs);
         }
@@ -311,7 +310,8 @@ impl Receiver {
                                 && request.route != Route::Options
                                 && (request.route.is_direct()
                                     || !mirror.as_ref().is_some_and(|m| {
-                                        m.is_engaged() || request.route == Route::FairPlaySetup
+                                        m.is_engaged()
+                                            || direct.as_ref().is_some_and(|d| d.declines(&request))
                                     })) =>
                         {
                             self.check_grant(sessions, id)?;

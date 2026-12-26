@@ -119,11 +119,12 @@ fn command(channel: &mut ControlChannel, line: &str) -> Result<Vec<u8>, Box<dyn 
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let Some(origin) = std::env::args().nth(1) else {
+    // `cargo test` runs this too, perhaps with options meant for real tests.
+    let origin = std::env::args().nth(1).and_then(|word| word.parse().ok());
+    let Some(origin): Option<SocketAddr> = origin else {
         println!("Run by scripts/check_continuity.py --player receiver. Nothing was tested.");
         return Ok(());
     };
-    let origin: SocketAddr = origin.parse()?;
     let records = Records(Arc::new(Mutex::new(io::stdout())));
     let (show, pins) = mpsc::channel();
     let notices = records.clone();

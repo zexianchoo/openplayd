@@ -236,8 +236,11 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     }
 }
 
-/// The path, and the first byte wanted if there was a range.
-fn request(socket: &TcpStream) -> io::Result<(String, Option<(u64, Option<u64>)>)> {
+/// The first byte wanted, and the last if there is one.
+type Span = (u64, Option<u64>);
+
+/// The path, and the range if there was one.
+fn request(socket: &TcpStream) -> io::Result<(String, Option<Span>)> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidData);
     let mut lines = BufReader::new(socket.take(8192)).lines();
     let first = lines.next().ok_or_else(invalid)??;

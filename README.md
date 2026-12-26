@@ -16,7 +16,8 @@ Credit for the original receiver goes to [antimof](https://github.com/antimof/Ux
 | PIN pairing | Experimental and opt-in. One Mac has paired, using `--mirror`. The pairing-only mode, `--native`, has not paired with an Apple device. |
 | Screen mirroring | Experimental and opt-in. One Mac has mirrored to it in short runs. No iPhone has. |
 | Sound while mirroring | Experimental. Add `--sound`. A test build received one Mac's sound, but nobody has listened to it yet. It is timed to the picture, but only tested with a simulated sender. You can [choose the output](#choose-where-sound-plays). |
-| Playing a song or video over AirPlay, without mirroring | Not built yet. AirPlay uses different requests for this than for mirroring, and openplayd does not handle them. DRM-protected content is not planned. |
+| Playing a video over AirPlay, without mirroring | Experimental and opt-in, with [`--direct`](#try-playing-videos-directly). Tested only with a simulated sender. No iPhone, Mac or YouTube app has tried it. Protected (DRM) and live videos are refused. |
+| Playing a song over AirPlay, without mirroring | Not built yet. |
 
 **One real Mac has mirrored its screen.** On December 25, 2026, it paired with `--mirror` and showed its desktop, including a moving test pattern, for 33 seconds. The receiver ran on the same Mac. Delay was not measured. In a later run with a test build, the Mac also sent sound: a test tone arrived at the right pitch. It was checked by measurement, not by ear. Screen rotation, reconnecting, long runs and iPhone mirroring are untested. See the [compatibility report](COMPATIBILITY.md#--mirror-with-a-real-mac) for details.
 
@@ -116,6 +117,25 @@ To list the names:
 Choosing an output has been tried with real devices on one Mac, using silence. The Windows and Linux names have not been tried, and names with accents or other non-English letters might not match on Windows. Unplugging the output during a session has not been tested.
 
 This mode always advertises buffered audio, which it cannot play, because the one Mac we tested would not pair without it. It advertises mirrored sound only with `--sound`. The [M9 tasks](openspec/changes/implement-m9-mirroring/tasks.md) list what is left.
+
+### Try playing videos directly
+
+**No Apple device has tried this.** It was tested on one computer with a simulated sender, generated videos and a local web server. An iPhone or Mac might not list the receiver or might refuse to play to it.
+
+Here the sender gives the receiver a video's address, and the receiver fetches and plays it. Install FFmpeg, which includes `ffmpeg` and `ffplay`. On a trusted LAN, run this in a terminal:
+
+```sh
+cargo run --release --locked --features direct -- --direct --bind <local-ip>:7000 --sound
+```
+
+Leave out `--sound` for silent videos, or [choose the output](#choose-where-sound-plays). To allow mirroring as well, use `--mirror --bind <local-ip>:7000 --direct --sound`. Type the four-digit PIN from the terminal on the sender. The receiver remembers paired senders until it stops.
+
+- **What plays:** clear, complete videos over HTTP or HTTPS, as one file (such as MP4) or as HLS. Pictures are converted to 1280x720 at 30 per second.
+- **What is refused:** protected or live videos, speeds other than normal, and addresses on your own network or this computer.
+- **Who controls it:** the sender that started the video. Others are refused until it ends or stops.
+- **When the source fails:** the receiver retries. If nothing new can be shown for 12 seconds, it closes the window and tells the sender that playback failed, instead of leaving a frozen picture. The terminal says why, without naming the video.
+
+To go back, stop it with Ctrl+C and start your previous receiver. Nothing is saved. The [task list](openspec/changes/implement-direct-airplay-playback/tasks.md) has the test results and what is left.
 
 ### Try it on a Debian 13 TV computer
 

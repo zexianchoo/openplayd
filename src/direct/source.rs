@@ -84,10 +84,11 @@ pub fn load(
         fetcher,
         host,
     };
-    if !matches!(target.scheme(), Scheme::Sender(_)) && !target.file().ends_with(".m3u8") {
-        if let Some(file) = loader.file(target)? {
-            return Ok(file);
-        }
+    if !matches!(target.scheme(), Scheme::Sender(_))
+        && !target.file().ends_with(".m3u8")
+        && let Some(file) = loader.file(target)?
+    {
+        return Ok(file);
     }
     match loader.playlist(target)? {
         Playlist::Media(video) => Ok(Source::Playlists { video, sound: None }),
