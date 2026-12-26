@@ -60,6 +60,24 @@ def h264(seconds, fps, encoder):
     return units
 
 
+class Pictures:
+    """As h264, but decoded yuv420p pictures, made when they are needed."""
+    WIDTH, HEIGHT = 1280, 720
+
+    def __init__(self, count):
+        self.count = count
+
+    def __len__(self):
+        return self.count
+
+    def __iter__(self):
+        block = self.WIDTH // BITS
+        rest = bytes([128]) * (self.WIDTH * self.HEIGHT // 2)
+        for n in range(self.count):
+            row = b''.join(bytes([235 if n >> bit & 1 else 16]) * block for bit in range(BITS))
+            yield row * self.HEIGHT + rest
+
+
 def pcm(seconds):
     """Samples that hold their own index, never zero, so silence is recognizable."""
     count = seconds * RATE // CHUNK
@@ -221,12 +239,21 @@ def main():
                         help=f'pause each player this many seconds, {STALL_AT} s in')
     parser.add_argument('--encoder', default='libx264', choices=['libx264', 'h264_videotoolbox'])
     parser.add_argument('--only', choices=['video', 'sound'])
+    parser.add_argument('--pictures', action='store_true',
+                        help='measure decoded pictures with PICTURE_ARGS, as --direct plays them')
     parser.add_argument('--video-args', help='try these instead of ARGS')
     parser.add_argument('--sound-args', help='try these instead of SOUND_ARGS')
     options = parser.parse_args()
-    shown = options.video_args.split() if options.video_args else player_args('ARGS')
+    shown = options.video_args.split() if options.video_args else player_args(
+        'PICTURE_ARGS' if options.pictures else 'ARGS')
+    if options.pictures:
+        shown = ['-video_size', f'{Pictures.WIDTH}x{Pictures.HEIGHT}', *shown]
     heard = options.sound_args.split() if options.sound_args else player_args('SOUND_ARGS')
-    units = h264(options.seconds, options.fps, options.encoder) if options.only != 'sound' else []
+    units = []
+    if options.pictures and options.only != 'sound':
+        units = Pictures(options.seconds * options.fps)
+    elif options.only != 'sound':
+        units = h264(options.seconds, options.fps, options.encoder)
     chunks = pcm(options.seconds) if options.only != 'video' else []
     pairs = []
     for run in range(options.runs):
