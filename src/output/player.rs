@@ -31,13 +31,16 @@ const ARGS: &str = "-hide_banner -loglevel quiet -autoexit -flags low_delay -pro
                     -analyzeduration 0 -framerate 60 -sync video -framedrop \
                     -vf setpts=N/1000/TB -x 960 -y 540 -window_title openplayd -f h264 -i -";
 
-/// The sample format is in the WAV header, because the options that set it
-/// differ between FFmpeg versions.
+/// Skips the 44-byte WAV header and names its format instead. FFmpeg's WAV reader
+/// holds back the first 64 KiB, which would delay all sound by about 260 ms.
+/// `-ch_layout` needs FFmpeg 5.1, and [`Player::check_sound`] fails without it.
 const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -nodisp -fflags nobuffer -probesize 32 \
-                          -analyzeduration 0 -f wav -i -";
+                          -analyzeduration 0 -f s16le -sample_rate 44100 -ch_layout stereo \
+                          -skip_initial_bytes 44 -i -";
 
 /// As [`SOUND_ARGS`], but reports errors.
-const CHECK_ARGS: &str = "-hide_banner -loglevel error -autoexit -nodisp -f wav -i -";
+const CHECK_ARGS: &str = "-hide_banner -loglevel error -autoexit -nodisp -f s16le -sample_rate 44100 \
+                          -ch_layout stereo -skip_initial_bytes 44 -i -";
 
 /// `ffplay` has no option for the output device. SDL, which it plays through,
 /// reads the name from here and fails if no device has it.
