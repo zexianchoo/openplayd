@@ -19,6 +19,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/mirror/` | Mirror video and sound negotiation, plist bounds, timing requests, peer-only UDP audio and worker teardown behind `mirroring`. Enabled only by `--mirror`, with sound enabled and advertised only by `--sound`. No A/V sync |
 | `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing`. Adds simulated mirror video and sound sessions with `mirroring` |
 | `tests/eld_tones.bin` | Synthetic AAC-ELD tones, 12 length-prefixed frames shared by the decoder and session tests |
+| `scripts/check_player_delay.py` | Manual, unseen and silent timing of both `ffplay` processes with the arguments in `src/output/player.rs`, never in CI. Needs macOS or Linux, `ffmpeg`, libx264 and SDL 2 |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
 | `src/main.rs` | Binary mode selection, listener, bounded worker admission, cancellation and joining |
 | `src/lib.rs` | Library exports and per-connection entry point |
