@@ -9,6 +9,28 @@ The owner reported a frozen picture after seeking on the Dell on 2026-12-26. The
 - Flush obsolete samples on a seek, restart decode from a usable keyframe, suppress preroll before target, and rebase both presentation clocks. Coalesce rapid scrubs. Distinguish requested rate from buffering and actual output progress. The last explicit pause or play wins, including while stalled. Fence callbacks from replaced sessions and failed starts.
 - Keep transport, decode and sink progress independently observable. Use monotonic deadlines and bounded recovery. Record first post-seek presentation, maximum frame gap, audio gap, A/V offset, rebuffer duration and sanitized outcome. A successful request or advancing position alone is not playback evidence.
 
+## Supported handshake and sources
+
+Requests and events follow UxPlay `026f9ba` and cidermill-airplay 0.10.0. No Apple sender has been observed using them with openplayd.
+
+1. The sender pairs with the four-digit PIN and verifies. All later traffic is encrypted. While `--direct` runs, up to 16 paired senders are remembered in memory, so their other connections verify without a PIN.
+2. It may open an event connection with `POST /reverse` (reply 101), and may send `SETUP` and `RECORD` without streams. `SETUP` with streams or for mirroring goes to mirroring if that is enabled, else it gets 501.
+3. `POST /play` names a video in a binary plist or as `text/parameters`. 200 means admitted. Loading continues, and `GET /playback-info` reports the outcome.
+4. `POST /rate`, `POST /scrub` and `POST /stop` reply after the player applied the change. `GET /scrub` and `GET /playback-info` report the picture last written, not a clock.
+5. For a playlist with a scheme other than HTTP or HTTPS, the receiver sends `unhandledURLRequest` on the event connection. The sender answers once with `POST /action`. An answer for another sender's or an old request is refused.
+
+| Source | Result |
+| --- | --- |
+| Seekable clear file over HTTP or HTTPS that FFmpeg decodes | Plays |
+| Clear, complete HLS with TS or fragmented MP4 segments, separate sound, and YouTube's condensed URLs | Plays |
+| Playlists supplied by the sender, with media over HTTP or HTTPS | Plays |
+| Encrypted or DRM-protected HLS, live or event playlists | Refused with an error |
+| Private, loopback, link-local or metadata address, or this computer, also after a redirect, inside a playlist or by name | Refused before any connection |
+
+Only the sender that started a video controls it. Its other connections may too. Closing the connection that sent `/play` stops the video, so nothing plays on without a sender. Another sender gets 403 for commands and 503 for `/play` until the video ends, fails or stops.
+
+FFmpeg never reaches the network. It reads from a loopback relay with a random path for each decoder start, so a request from a replaced decoder fails. Pictures and sound are written by one thread that first drops the old decoder, which is why late output cannot appear after a seek, replacement or stop.
+
 ## Verification and rollout
 
 Use an isolated sender and origin on loopback with generated moving pictures carrying frame numbers and timestamped audio markers. Drive the real receiver through its public control path and real decoder into offscreen video and silent audio sinks. Validate the detector with injected frozen output, audio-only advance and intentional pauses. No Mac window, capture, focus change, audible sound, LAN advertisement or external network in automated checks. Keep the real YouTube run separately opt-in, anonymous and headless where feasible. A blocked route is not a pass. Preserve existing physical YouTube criteria and report actual iPhone output separately for each route. Stage side by side, never interrupt active playback or advertise duplicate receivers, and retain the working receiver for rollback.

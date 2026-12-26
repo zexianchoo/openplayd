@@ -381,6 +381,20 @@ mod mirroring {
             video: opens_until(sink, closed.clone()),
             sound: sound(speaker),
         });
+        // Mirroring must work the same beside videos by URL.
+        #[cfg(feature = "direct")]
+        let receiver = receiver.with_direct(openplayd::direct::Outputs {
+            decoder: "false".into(),
+            picture: openplayd::direct::Picture {
+                width: 2,
+                height: 2,
+                rate: 30,
+            },
+            video: Box::new(|| Err(io::ErrorKind::Unsupported.into())),
+            sound: None,
+            policy: openplayd::direct::Policy::public(),
+            notice: Box::new(|_| {}),
+        });
         let mut peer = connect(&Arc::new(receiver));
         let credentials = peer.pair(&pins);
         let keys = peer.verify_keys(&credentials);

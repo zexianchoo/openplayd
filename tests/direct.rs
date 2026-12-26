@@ -14,7 +14,7 @@ use cidermill_airplay::{
 };
 use openplayd::{
     direct::{Notice, Outputs, Picture, Policy, Reason},
-    mirror::Output,
+    mirror::{OpenOutput, Output},
     native::Receiver,
 };
 use plist::{Dictionary, Value};
@@ -135,7 +135,7 @@ impl Write for Speaker {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let now = Instant::now();
         assert_eq!(bytes.len() % 4, 0);
-        for (index, sample) in bytes.chunks_exact(4).enumerate() {
+        for (index, sample) in bytes.as_chunks::<4>().0.iter().enumerate() {
             let loud = i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() > 6000;
             if loud && self.quiet > 8820 {
                 let later = Duration::from_micros(index as u64 * 1_000_000 / 44_100);
@@ -211,31 +211,43 @@ struct Home {
 /// A receiver that may only reach `origins`.
 fn home(origins: &[&Origin]) -> Home {
     let room = Arc::new(Room::default());
+    let (screen, speaker) = (room.clone(), room.clone());
+    house(
+        origins,
+        room,
+        Box::new(move || {
+            screen.open.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Screen(screen.clone())) as Output)
+        }),
+        Box::new(move || {
+            speaker.open.fetch_add(1, Ordering::SeqCst);
+            let room = speaker.clone();
+            Ok(Box::new(Speaker {
+                room,
+                quiet: 44_100,
+            }) as Output)
+        }),
+    )
+}
+
+const PICTURE: Picture = Picture {
+    width: WIDTH as u32,
+    height: HEIGHT as u32,
+    rate: RATE as u32,
+};
+
+fn house(origins: &[&Origin], room: Arc<Room>, video: OpenOutput, sound: OpenOutput) -> Home {
     let (show, pins) = mpsc::channel();
-    let (screen, speaker, notices) = (room.clone(), room.clone(), room.clone());
-    let receiver =
-        Receiver::new(move |pin| show.send(pin.to_owned()).unwrap()).with_direct(Outputs {
-            decoder: "ffmpeg".into(),
-            picture: Picture {
-                width: WIDTH as u32,
-                height: HEIGHT as u32,
-                rate: RATE as u32,
-            },
-            video: Box::new(move || {
-                screen.open.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(Screen(screen.clone())) as Output)
-            }),
-            sound: Some(Box::new(move || {
-                speaker.open.fetch_add(1, Ordering::SeqCst);
-                let room = speaker.clone();
-                Ok(Box::new(Speaker {
-                    room,
-                    quiet: 44_100,
-                }) as Output)
-            })),
-            policy: Policy::public().allowing(origins.iter().map(|o| o.address)),
-            notice: Box::new(move |notice| notices.notices.lock().unwrap().push(notice)),
-        });
+    let notices = room.clone();
+    let receiver = Receiver::new(move |pin| show.send(pin.to_owned()).unwrap());
+    let receiver = receiver.with_direct(Outputs {
+        decoder: "ffmpeg".into(),
+        picture: PICTURE,
+        video,
+        sound: Some(sound),
+        policy: Policy::public().allowing(origins.iter().map(|o| o.address)),
+        notice: Box::new(move |notice| notices.notices.lock().unwrap().push(notice)),
+    });
     let receiver = Arc::new(receiver);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -563,6 +575,45 @@ fn only_the_sender_that_started_a_video_controls_it() {
 }
 
 #[test]
+fn claims_only_videos_and_refuses_them_before_pairing() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let mut stranger = home.connect();
+    let mut ask = |method: &str, path: &str| {
+        let request = Request::new(method, path, Protocol::Http, Vec::new());
+        stranger.request(request)
+    };
+    let info: Dictionary = plist::from_bytes(&ask("GET", "/info").unwrap().body).unwrap();
+    let features = info["features"].as_unsigned_integer().unwrap();
+    assert_eq!(features & 0x211, 0x211, "video, HLS and sound");
+    assert_eq!(features & 1 << 7, 0, "no mirroring");
+    let refused = ask("POST", "/play").map_or(true, |reply| !reply.is_success());
+    assert!(refused);
+    assert!(origin.hits().is_empty());
+}
+
+#[test]
+fn an_older_sender_starts_part_way_through() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let mut phone = home.phone();
+    let url = origin.url("/film.mp4");
+    let body = format!("Content-Location: {url}\r\nStart-Position: 0.5\r\n");
+    let mut request = Request::new("POST", "/play", Protocol::Http, body.into_bytes());
+    request.headers.set("Content-Type", "text/parameters");
+    assert_eq!(phone.channel.request(request).unwrap().status, 200);
+    let first = home.room.expect(0, 5)[0];
+    assert!(first.abs_diff(SECONDS * RATE / 2) <= 3, "{first}");
+    let request = Request::new("GET", "/scrub", Protocol::Http, Vec::new());
+    let reply = phone.channel.request(request).unwrap().body;
+    let reply = String::from_utf8(reply).unwrap();
+    assert!(
+        reply.starts_with("duration: 24.") && reply.contains("\r\nposition: 12."),
+        "{reply}"
+    );
+}
+
+#[test]
 fn unsafe_sources_are_refused_without_being_contacted() {
     let private = Origin::new(|_, _| Reply::ok(b"secret"));
     let hidden = private.url("/x.m3u8");
@@ -706,4 +757,49 @@ fn the_sender_supplies_playlists_that_only_it_can_read() {
         assert_eq!(phone.post("/action", answer(id)), 400, "only once");
     }
     consecutive(&home.room.expect(0, 10)[1..]);
+}
+
+/// Run with `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`, so nothing is seen or heard.
+#[test]
+#[ignore = "manual, needs ffplay"]
+fn ffplay_keeps_up_unseen_through_seeks_and_stops() {
+    use openplayd::output::player::Player;
+
+    for name in ["SDL_VIDEODRIVER", "SDL_AUDIODRIVER"] {
+        assert_eq!(std::env::var(name).as_deref(), Ok("dummy"), "set {name}");
+    }
+    let origin = Origin::new(healthy);
+    let player = Player::find("ffplay").unwrap();
+    let (video, sound) = (player.for_pictures(PICTURE), player.for_sound(None));
+    let room = Arc::new(Room::default());
+    let home = house(
+        &[&origin],
+        room.clone(),
+        Box::new(move || Ok(Box::new(video.open()?) as Output)),
+        Box::new(move || Ok(Box::new(sound.open()?) as Output)),
+    );
+    let mut phone = home.phone();
+    for path in ["/film.mp4", "/film.m3u8"] {
+        assert_eq!(phone.play(&origin.url(path), 0.0), 200);
+        eventually(Duration::from_secs(5), || {
+            home.room.notices.lock().unwrap().last() == Some(&Notice::Ready)
+        });
+        for target in [2.0, 17.0, 9.0] {
+            thread::sleep(Duration::from_secs(1));
+            phone.channel.scrub(target).unwrap();
+            thread::sleep(Duration::from_secs(2));
+            let info = phone.info();
+            let played = info.position_seconds.unwrap() - target;
+            assert_eq!(info.rate, Some(1.0));
+            assert!((1.2..2.1).contains(&played), "{path} {target}: {played}");
+        }
+        assert_eq!(
+            phone.raw_info()["stallCount"].as_unsigned_integer(),
+            Some(0)
+        );
+        let begun = Instant::now();
+        phone.channel.stop_playback().unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(2));
+    }
+    assert_eq!(room.failed(), None);
 }

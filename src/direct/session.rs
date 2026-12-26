@@ -240,6 +240,7 @@ impl Session<'_> {
                     b"volume: 0.0\r\n".to_vec(),
                 ))
             }
+            Route::Record if self.events.is_none() => Err(Status::BadRequest),
             Route::Record | Route::Feedback | Route::GetParameter | Route::SetParameter => {
                 Ok(Response::empty(Status::Ok))
             }
@@ -251,6 +252,14 @@ impl Session<'_> {
             _ => Err(Status::NotImplemented),
         };
         result.unwrap_or_else(Response::empty)
+    }
+
+    /// Whether mirroring should answer this instead, if it is enabled.
+    pub fn declines(&self, request: &Request) -> bool {
+        request.route == Route::FairPlaySetup
+            || request.route == Route::Record && self.events.is_none()
+            || request.route == Route::Setup
+                && dictionary(&request.body).is_some_and(|setup| has_streams(&setup))
     }
 
     /// Whether this connection now carries requests to the sender.
@@ -304,13 +313,7 @@ impl Session<'_> {
 
     fn setup(&mut self, body: &[u8]) -> Answer {
         let dict = dictionary(body).ok_or(Status::BadRequest)?;
-        // Streams belong to mirroring and audio, not to a video by URL.
-        if dict.contains_key("streams")
-            || dict
-                .get("isScreenMirroringSession")
-                .and_then(Value::as_boolean)
-                == Some(true)
-        {
+        if has_streams(&dict) {
             return Err(Status::NotImplemented);
         }
         let port = || -> io::Result<u16> {
@@ -481,6 +484,12 @@ impl Session<'_> {
             _ => Err(Status::NotImplemented),
         }
     }
+}
+
+/// Whether a setup is for mirroring or audio, not for a video by URL.
+fn has_streams(setup: &Dictionary) -> bool {
+    let mirrors = setup.get("isScreenMirroringSession");
+    setup.contains_key("streams") || mirrors.and_then(Value::as_boolean) == Some(true)
 }
 
 /// Whether two requests name different sessions. Some name none.
