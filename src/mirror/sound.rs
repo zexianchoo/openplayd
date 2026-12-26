@@ -44,6 +44,8 @@ const OVERDUE: Duration = Duration::from_millis(50);
 /// Sound that stays overdue this long is slower than the picture, not a backlog.
 /// It plays until a frame is early again.
 const CATCH_UP: Duration = Duration::from_secs(1);
+/// Allow brief jitter around the overdue threshold, but not a second stall.
+const LATE_GAP: Duration = Duration::from_millis(200);
 /// Resent packets handled between two reads of the data port.
 const RESENT_BURST: usize = 16;
 
@@ -93,6 +95,7 @@ impl Sound {
             held: VecDeque::new(),
             waits: false,
             late_since: None,
+            last_late: None,
             frames: 0,
             failure: None,
         };
@@ -152,6 +155,7 @@ struct Speaker {
     /// Whether sound arrives before its picture, so that late frames are dropped.
     waits: bool,
     late_since: Option<Instant>,
+    last_late: Option<Instant>,
     /// Frames that reached this point, including damaged ones.
     frames: u64,
     failure: Option<io::ErrorKind>,
@@ -160,7 +164,10 @@ struct Speaker {
 impl AudioSink for Speaker {
     fn write(&mut self, frame: AudioFrame) {
         self.frames = self.frames.wrapping_add(1);
-        self.waits |= self.lineup.is_early(frame.timestamp, Instant::now());
+        if self.lineup.is_early(frame.timestamp, Instant::now()) {
+            self.waits = true;
+            self.late_since = None;
+        }
         self.held.push_back(Held {
             sample: frame.timestamp,
             payload: frame.payload,
@@ -177,12 +184,18 @@ impl Speaker {
             if self.held.len() <= HELD && self.lineup.is_early(frame.sample, now) {
                 return;
             }
-            if !self.lineup.is_late(frame.sample, OVERDUE, now) {
-                self.late_since = None;
-            } else if now - *self.late_since.get_or_insert(now) > CATCH_UP {
-                self.waits = false;
+            let late = self.lineup.is_late(frame.sample, OVERDUE, now);
+            if late {
+                // Time without any late frame was a stall, not slow sound.
+                if self.last_late.is_none_or(|last| now - last > LATE_GAP) {
+                    self.late_since = None;
+                }
+                self.last_late = Some(now);
+                if now - *self.late_since.get_or_insert(now) > CATCH_UP {
+                    self.waits = false;
+                }
             }
-            let dropped = self.waits && self.late_since.is_some();
+            let dropped = self.waits && late;
             // A dropped frame is still decoded, because the next one builds on it.
             if self.failure.is_none()
                 && let Some(pcm) = self.decoder.decode(&frame.payload)
@@ -552,5 +565,48 @@ mod tests {
             Err(mpsc::TryRecvError::Disconnected),
             "a held frame played"
         );
+    }
+
+    /// Time without sound counted as slow sound, so a second stall
+    /// played its whole backlog, and all later sound stayed behind.
+    #[test]
+    fn a_second_stall_does_not_play_its_backlog() {
+        let (mut rig, start) = timed(200 * MS);
+        for sequence in 0..6 {
+            rig.send(sequence);
+        }
+        rig.plays(&[0, 1, 2, 3, 4, 5]);
+        // One overdue frame gets through between two stalls.
+        thread::sleep((start + 600 * MS).saturating_duration_since(Instant::now()));
+        rig.send(6);
+        thread::sleep(1100 * MS);
+        // All of these were due by 600 ms.
+        for sequence in 7..37 {
+            rig.send(sequence);
+        }
+        thread::sleep(300 * MS);
+        let played = rig.heard.try_iter().count();
+        assert_eq!(played, 0, "old frames played");
+    }
+
+    /// Each frame under the limit restarted the wait, so sound that
+    /// hovered around it lost about half its frames for good.
+    #[test]
+    fn sound_that_hovers_around_the_limit_still_plays() {
+        let (mut rig, start) = timed(200 * MS);
+        rig.send(0);
+        rig.plays(&[0]);
+        for sequence in 1..260 {
+            let late = if sequence / 8 % 2 == 0 { 30 } else { 80 };
+            let at = start + (200 + late) * MS + due(sequence);
+            thread::sleep(at.saturating_duration_since(Instant::now()));
+            if sequence == 160 {
+                rig.heard.try_iter().for_each(drop);
+            }
+            rig.send(sequence);
+        }
+        thread::sleep(300 * MS);
+        let played = rig.heard.try_iter().count();
+        assert!(played >= 90, "{played} of the last 100 played");
     }
 }

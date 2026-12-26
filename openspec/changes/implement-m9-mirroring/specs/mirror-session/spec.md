@@ -57,7 +57,8 @@ The receiver SHALL play mirrored sound only when the operator adds `--sound` to 
 #### Scenario: Sound that falls behind the picture
 - **WHEN** sound has waited for the picture, and frames are then 50 ms to 5 s overdue after a network stall or because pictures arrive sooner
 - **THEN** they are dropped, so that later sound stays with the picture
-- **AND** if sound stays overdue for more than a second, it plays as soon as it is in order until a frame is early again
+- **AND** if overdue frames recur for more than a second with at most 200 ms between them and no early frame, it plays as soon as it is in order until a frame is early again
+- **AND** while dropping overdue sound, a gap longer than 200 ms between overdue frames restarts the one-second timer
 
 #### Scenario: Sender clock restarts
 - **WHEN** a video frame's time is more than 500 ms before that of the previous frame
