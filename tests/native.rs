@@ -582,6 +582,52 @@ mod mirroring {
         mirror.peer.finish().unwrap();
     }
 
+    /// A clear parameter set packet. `level` stands in for a new picture size.
+    fn codec(level: u8) -> (Vec<u8>, Vec<u8>) {
+        let (sps, pps) = ([0x67, 66, 0, level], [0x68, 1]);
+        let head = [1, 66, 0, level, 0xff, 0xe1, 0, 4];
+        let record = [&head[..], &sps, &[1, 0, 2], &pps].concat();
+        let mut header = [0; 128];
+        header[..4].copy_from_slice(&(record.len() as u32).to_le_bytes());
+        header[4] = 1;
+        let start = [0, 0, 0, 1];
+        let shown = [&start[..], &sps, &start, &pps].concat();
+        ([&header[..], &record].concat(), shown)
+    }
+
+    #[test]
+    fn a_format_change_shows_nothing_until_the_next_full_picture() {
+        let mut mirror = paired(WAIT * 4);
+        let mut video = mirror.start();
+        let mut count = 0;
+        let mut steps = Vec::new();
+        // The flag says whether the frame must be shown.
+        for (level, frames) in [
+            (30, vec![(0x65, true), (0x41, true)]),
+            (30, vec![(0x41, true)]),
+            (31, vec![(0x41, false), (0x65, true), (0x41, true)]),
+            (30, vec![(0x41, false), (0x65, true)]),
+        ] {
+            let (packet, shown) = codec(level);
+            steps.push((packet, Some(shown)));
+            for (kind, visible) in frames {
+                let nal = [kind, count as u8 + 1];
+                let shown = [&[0, 0, 0, 1], &nal[..]].concat();
+                steps.push((mirror.frame(count, &nal), visible.then_some(shown)));
+                count += 1;
+            }
+        }
+        for (packet, shown) in steps {
+            video.write_all(&packet).unwrap();
+            if let Some(shown) = shown {
+                assert_eq!(mirror.output.recv_timeout(WAIT).unwrap(), shown);
+            }
+        }
+        assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
+        assert_eq!(mirror.output.try_recv(), Ok(Vec::new()));
+        mirror.peer.finish().unwrap();
+    }
+
     #[test]
     fn a_forged_frame_ends_the_session_without_reaching_the_output() {
         let mut mirror = paired(WAIT * 4);

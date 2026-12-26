@@ -93,6 +93,8 @@ fn receive(
     drop(listener);
     socket.set_read_timeout(Some(STOP_POLL))?;
     let mut chunk = vec![0; 64 * 1024];
+    let mut parameters = Vec::new();
+    let mut wait_for_idr = false;
     while !shared.stopped() {
         let count = match socket.read(&mut chunk) {
             Ok(count) => count,
@@ -121,7 +123,18 @@ fn receive(
                 return Ok(());
             }
             match packet {
-                Packet::Codec { annex_b } | Packet::Frame { annex_b, .. } => {
+                Packet::Codec { annex_b } => {
+                    output.write_all(&annex_b)?;
+                    // A repeat of the same sets does not interrupt the picture.
+                    if parameters != annex_b {
+                        parameters = annex_b;
+                        wait_for_idr = true;
+                    }
+                }
+                // Frames that depend on the old format cannot be decoded.
+                Packet::Frame { idr: false, .. } if wait_for_idr => {}
+                Packet::Frame { annex_b, .. } => {
+                    wait_for_idr = false;
                     output.write_all(&annex_b)?;
                 }
                 Packet::Other => {}

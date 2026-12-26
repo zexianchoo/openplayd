@@ -10,7 +10,7 @@ use chacha20poly1305::{
 use cidermill_airplay::{
     mirror::{
         HEADER_LEN, PacketHeader, PayloadKind,
-        avc::{AvcConfig, START_CODE, split_avcc},
+        avc::{AvcConfig, NAL_IDR, START_CODE, nal_type, split_avcc},
     },
     pairing::SessionKeys,
 };
@@ -36,6 +36,7 @@ pub enum Error {
 /// One packet, with H.264 rewritten to Annex B. Not `Debug`: it is screen content.
 pub enum Packet {
     Frame {
+        /// Whether the picture itself can be decoded alone, whatever its header says.
         idr: bool,
         annex_b: Vec<u8>,
     },
@@ -122,10 +123,10 @@ impl SealedVideo {
         let packet: Vec<u8> = self.buffer.drain(..HEADER_LEN + length).collect();
         let (aad, msg) = packet.split_at(HEADER_LEN);
         Ok(Some(match header.kind {
-            PayloadKind::Video => Packet::Frame {
-                idr: header.is_idr(),
-                annex_b: annex_b(&self.open(aad, msg)?)?,
-            },
+            PayloadKind::Video => {
+                let (idr, annex_b) = annex_b(&self.open(aad, msg)?)?;
+                Packet::Frame { idr, annex_b }
+            }
             PayloadKind::CodecConfig => Packet::Codec {
                 annex_b: AvcConfig::parse(msg).map_err(|_| Error::Format)?.annex_b(),
             },
@@ -151,13 +152,15 @@ impl SealedVideo {
     }
 }
 
-fn annex_b(avcc: &[u8]) -> Result<Vec<u8>, Error> {
+fn annex_b(avcc: &[u8]) -> Result<(bool, Vec<u8>), Error> {
     let mut out = Vec::with_capacity(avcc.len());
+    let mut idr = false;
     for nal in split_avcc(avcc).map_err(|_| Error::Format)? {
         out.extend_from_slice(&START_CODE);
         out.extend_from_slice(nal);
+        idr |= nal_type(nal) == Some(NAL_IDR);
     }
-    Ok(out)
+    Ok((idr, out))
 }
 
 #[cfg(test)]
