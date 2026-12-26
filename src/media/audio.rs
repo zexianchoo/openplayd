@@ -19,6 +19,7 @@ pub struct InvalidConfig;
 pub struct AudioFrame {
     pub generation: u64,
     pub sequence: u16,
+    pub timestamp: u32,
     pub playout: Duration,
     pub payload: Box<[u8]>,
 }
@@ -88,6 +89,10 @@ impl<'a, S: AudioSink> Audio<'a, S> {
         &self.sink
     }
 
+    pub fn sink_mut(&mut self) -> &mut S {
+        &mut self.sink
+    }
+
     pub fn stats(&self) -> &Stats {
         &self.stats
     }
@@ -149,6 +154,7 @@ impl<'a, S: AudioSink> Audio<'a, S> {
         self.sink.write(AudioFrame {
             generation: self.generation,
             sequence: packet.sequence,
+            timestamp: packet.timestamp,
             playout,
             payload: packet.payload,
         });

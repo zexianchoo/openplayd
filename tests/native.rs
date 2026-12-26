@@ -305,7 +305,10 @@ mod mirroring {
         ChaCha20Poly1305, Nonce,
         aead::{Aead, KeyInit, Payload},
     };
-    use cidermill_airplay::audio::rtp::PacketSealer;
+    use cidermill_airplay::{
+        audio::rtp::{PacketSealer, SyncPacket},
+        time::{NtpTimestamp, RtpTimestamp},
+    };
     use openplayd::{
         media::eld::EldDecoder,
         mirror::{OpenOutput, Outputs},
@@ -557,11 +560,16 @@ mod mirroring {
         }
 
         fn frame_of(&self, count: u64, nals: &[&[u8]]) -> Vec<u8> {
+            self.frame_at(count, 0, nals)
+        }
+
+        fn frame_at(&self, count: u64, timestamp: u64, nals: &[&[u8]]) -> Vec<u8> {
             let key = self.stream_key(&STREAM_ID.to_string());
             let sized = |nal: &&[u8]| [&(nal.len() as u32).to_be_bytes(), *nal].concat();
             let plain = nals.iter().map(sized).collect::<Vec<_>>().concat();
             let mut header = [0; 128];
             header[..4].copy_from_slice(&(plain.len() as u32 + 16).to_le_bytes());
+            header[8..16].copy_from_slice(&timestamp.to_le_bytes());
             let mut nonce = [0; 12];
             nonce[4..].copy_from_slice(&count.to_le_bytes());
             let payload = Payload {
@@ -679,6 +687,121 @@ mod mirroring {
         assert_eq!(mirror.output.recv_timeout(WAIT), Ok(Vec::new()));
         assert!(!matches!(mirror.peer.socket.read(&mut [0]), Ok(1..)));
         let _ = mirror.peer.finish();
+    }
+
+    enum Sent {
+        Picture(u32),
+        Sync(Duration),
+        Sound(u16),
+    }
+
+    /// Sends a second of picture and sound in real time. As UxPlay describes,
+    /// each sound frame leaves before the picture it belongs to, and the picture
+    /// takes `delay` to arrive. Returns the middle of how many seconds after its
+    /// picture each sound frame came out, or `None` if any frame was dropped.
+    fn sound_after_picture(delay: Duration, with_sync: bool) -> Option<f64> {
+        /// 170 ms, which UxPlay notes for this format.
+        const LEAD: u32 = 7497;
+        const SOUNDS: u16 = 90;
+        let mut mirror = paired(WAIT * 4);
+        let mut video = mirror.start();
+        let (status, reply) = mirror.setup(&streams(vec![sound()]));
+        assert_eq!(status, 200);
+        let [(96, data, Some(control))] = ports(&reply)[..] else {
+            panic!("unexpected streams");
+        };
+        let heard = std::mem::replace(&mut mirror.heard, mpsc::channel().1);
+        let times = thread::spawn(move || {
+            let sounds = heard.iter().take_while(|pcm| !pcm.is_empty());
+            sounds.map(|_| Instant::now()).collect::<Vec<_>>()
+        });
+
+        let sample_time = |sample: u32| Duration::from_secs_f64(f64::from(sample) / 44_100.0);
+        let picture_time = |frame: u32| Duration::from_secs(1) * frame / 30;
+        let ntp = |at: Duration| {
+            let fraction = (u64::from(at.subsec_nanos()) << 32) / 1_000_000_000;
+            ((1000 + at.as_secs()) << 32) | fraction
+        };
+        let mut plan: Vec<_> = (0..36)
+            .map(|frame| (picture_time(frame) + delay, Sent::Picture(frame)))
+            .collect();
+        // After the first picture, so that all sound has one to wait for.
+        let after = delay + Duration::from_millis(30);
+        plan.extend((0..SOUNDS).map(|frame| {
+            let at = sample_time(u32::from(frame) * 480);
+            (at + after, Sent::Sound(frame))
+        }));
+        if with_sync {
+            let syncs = [0, 600].map(Duration::from_millis);
+            plan.extend(syncs.map(|at| (at, Sent::Sync(at))));
+        }
+        plan.sort_by_key(|(at, _)| *at);
+
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let send = |packet: &[u8], port| sender.send_to(packet, ("127.0.0.1", port)).unwrap();
+        let (mut sealer, tones) = (PacketSealer::new(&SOUND_KEY), tones());
+        let start = Instant::now();
+        for (at, sent) in plan {
+            thread::sleep((start + at).saturating_duration_since(Instant::now()));
+            match sent {
+                Sent::Picture(frame) => {
+                    let nal: &[u8] = if frame == 0 { &[0x65, 1] } else { &[0x41, 1] };
+                    let packet = mirror.frame_at(frame.into(), ntp(picture_time(frame)), &[nal]);
+                    video.write_all(&packet).unwrap();
+                }
+                Sent::Sync(at) => {
+                    let due = RtpTimestamp::new((at.as_secs_f64() * 44_100.0) as u32);
+                    let next = due.wrapping_add(LEAD);
+                    let clock = NtpTimestamp::from_bits(ntp(at));
+                    let packet = SyncPacket::new(at.is_zero(), due, clock, next);
+                    send(&packet.encode(), control);
+                }
+                Sent::Sound(frame) => {
+                    let mut header = [0; 12];
+                    header[..2].copy_from_slice(&[0x80, 96]);
+                    header[2..4].copy_from_slice(&frame.to_be_bytes());
+                    let sample = u32::from(frame) * 480 + LEAD;
+                    header[4..8].copy_from_slice(&sample.to_be_bytes());
+                    let tone = tones[usize::from(frame) % tones.len()];
+                    send(&sealer.seal(&header, tone).unwrap(), data);
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
+        let times = times.join().unwrap();
+        if times.len() != SOUNDS.into() {
+            return None;
+        }
+        let mut apart: Vec<f64> = (0..)
+            .zip(times)
+            .map(|(frame, at)| {
+                let shown = sample_time(frame * 480 + LEAD) + delay;
+                (at - start).as_secs_f64() - shown.as_secs_f64()
+            })
+            .collect();
+        apart.sort_by(f64::total_cmp);
+        Some(apart[apart.len() / 2])
+    }
+
+    #[test]
+    fn sound_comes_out_with_the_picture_from_the_same_moment() {
+        // A stalled test machine can delay or drop frames, so allow another try.
+        let check = |delay, with_sync, range: std::ops::Range<f64>| {
+            let mut results = Vec::new();
+            for _ in 0..3 {
+                results.push(sound_after_picture(Duration::from_millis(delay), with_sync));
+                if matches!(results.last(), Some(Some(apart)) if range.contains(apart)) {
+                    println!("{delay} ms, sync {with_sync}: {results:?}");
+                    return;
+                }
+            }
+            panic!("{delay} ms, sync {with_sync}: {results:?}");
+        };
+        check(20, true, -0.005..0.03);
+        check(120, true, -0.005..0.03);
+        // Without sync packets sound plays on arrival, 140 ms before its picture.
+        check(20, false, -0.15..-0.1);
     }
 
     #[test]

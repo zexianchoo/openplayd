@@ -14,7 +14,8 @@ Progress on 10.1 as of December 25, 2026. The checked parts are in `main` behind
 - [x] Sound advertisement with `--sound` only ([bits 9 and 21](design.md#mirrored-sound)).
 - [x] Picture format changes: when the sequence set changes, frames that depend on the old one are dropped until the next full picture (`src/mirror/stream.rs`). This includes the start of a stream, so if no full picture follows, none is shown. Tested with a simulated sender only. QA separately decoded all 180 frames of a landscape, portrait, landscape stream with `ffmpeg`. No Mac or iPhone has been tried with this change.
 - [x] A selected sound output with `--sound DEVICE`, checked at startup (`src/output/player.rs`). Unit tests use stand-in players. [Checked with silence](#--sound-device-with-real-outputs-december-25-2026) on one Mac's outputs, not on Windows or Linux, and not with an Apple sender.
-- [ ] The shared clock.
+- [x] Sound timed to the picture by the sender's clock (`src/mirror/sync.rs`). In a simulated real-time session, sound came out about 5 ms after its picture was handed over, for pictures that took 20 or 120 ms to arrive, against 137 ms too early without sync packets. This does not include the players, a display or a speaker, and no Apple sender has been tried.
+- [ ] One owner for both streams, as [mirror-session](specs/mirror-session/spec.md) requires, and measured delay at the display and speaker.
 
 Check with `cargo test --locked --features discovery,mirroring`.
 

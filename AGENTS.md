@@ -16,7 +16,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info`, and hands media requests to `src/mirror/` only when built and enabled |
-| `src/mirror/` | Mirror video and sound negotiation, plist bounds, timing requests, peer-only UDP audio and worker teardown behind `mirroring`. Enabled only by `--mirror`, with sound enabled and advertised only by `--sound`. No A/V sync |
+| `src/mirror/` | Mirror video and sound negotiation, plist bounds, timing requests, peer-only UDP audio and worker teardown behind `mirroring`. Enabled only by `--mirror`, with sound enabled and advertised only by `--sound`. Sound waits for the matching picture (`sync.rs`), which was never tested with an Apple sender |
 | `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing`. Adds simulated mirror video and sound sessions with `mirroring` |
 | `tests/eld_tones.bin` | Synthetic AAC-ELD tones, 12 length-prefixed frames shared by the decoder and session tests |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
