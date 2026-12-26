@@ -63,16 +63,20 @@ class Origin:
             def log_message(self, *_):
                 pass
 
+            def handle(self):
+                """Clients may leave at any moment, also between two requests."""
+                try:
+                    super().handle()
+                except ConnectionError:
+                    self.close_connection = True
+
             def do_GET(self):
                 path = self.path.split('?')[0].lstrip('/')
                 entry = {'t': time.time(), 'path': path, 'status': 0, 'sent': 0, 'fault': None}
                 origin.log.append(entry)
                 fault = origin._claim(path)
                 entry['fault'] = fault and fault.kind
-                try:
-                    self.reply(path, fault, entry)
-                except (BrokenPipeError, ConnectionResetError):
-                    self.close_connection = True
+                self.reply(path, fault, entry)
 
             def reply(self, path, fault, entry):
                 file = origin.folder / path
