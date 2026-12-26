@@ -119,7 +119,7 @@ This mode always advertises buffered audio, which it cannot play, because the on
 
 ### Try it on a Debian 13 TV computer
 
-**Untested on a real TV computer.** CI runs this build in a Debian 13 container with a simulated screen and sound output. No Mac or iPhone has connected to openplayd on Linux. Picture and sound on a TV, delay, dropped frames, long runs, PipeWire and Wi-Fi are untested. The picture opens in a 960x540 window, not full screen.
+**Untested on a real TV computer.** CI runs this build in a Debian 13 container with a simulated screen and sound output. No Mac or iPhone has connected to openplayd on Linux. Picture and sound on a TV, delay, dropped frames, long runs, PipeWire and Wi-Fi are untested.
 
 You need an x86_64 computer with a Wayland desktop that is already running, and `ffplay` (`sudo apt install ffmpeg`). Use a trusted LAN.
 
@@ -130,7 +130,7 @@ You need an x86_64 computer with a Wayland desktop that is already running, and 
    scp openplayd-debian13-x86_64.tar.gz <user>@<tv-computer>:
    ```
 
-2. **Check.** Log in as the desktop user. The check starts no receiver and leaves UxPlay alone. It opens the sound output for a moment of silence.
+2. **Check.** Log in as the desktop user. The check starts no receiver and leaves UxPlay alone. It opens the sound output for a moment of silence and does not change the volume.
 
    ```sh
    ssh -t <user>@<tv-computer>
@@ -138,7 +138,7 @@ You need an x86_64 computer with a Wayland desktop that is already running, and 
    ./try_mirror.sh check
    ```
 
-3. **Start.** If UxPlay runs, stop its service yourself. The script refuses to start beside it. Then choose `openplayd` under Screen Mirroring on the sender and type the PIN from this terminal.
+3. **Start.** If UxPlay runs, stop its service yourself. The script refuses to start beside it. Then choose `openplayd` under Screen Mirroring on the sender and type the PIN from this terminal. The picture fills the TV.
 
    ```sh
    systemctl --user stop <uxplay-service>
@@ -146,7 +146,7 @@ You need an x86_64 computer with a Wayland desktop that is already running, and 
    ```
 
 4. **Stop.** Press Ctrl+C in that terminal.
-5. **Go back to UxPlay.** Run this from your own computer. It also works if openplayd crashed or the connection dropped, because it first stops any openplayd left running.
+5. **Go back to UxPlay.** Run this from your own computer. It also works if openplayd crashed or the connection dropped, because it first stops any openplayd and players left running. It does not change whether UxPlay starts at boot.
 
    ```sh
    ssh <user>@<tv-computer> openplayd-debian13-x86_64/try_mirror.sh back

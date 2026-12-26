@@ -24,6 +24,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |
 | `scripts/try_mirror.sh` | Checks a Debian Wayland machine, then runs `--mirror --sound` in the terminal. Refuses to start beside UxPlay, never stops it, and starts it again with `back` |
+| `scripts/ffplay_fullscreen.sh` | Packed as `bin/ffplay` in the Debian trial, makes only the video player fill the screen |
 | `scripts/check_debian_bundle.sh` | Runs the packed Debian build and `try_mirror.sh` in a container without a network, needs Docker |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
 | `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak, feature checks and the Debian 13 trial artifact |

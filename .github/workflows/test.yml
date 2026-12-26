@@ -55,15 +55,18 @@ jobs:
       # Built in Debian 13, because the runner's newer glibc would not run there.
       - name: Build for Debian 13
         if: runner.os == 'Linux'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/debian \
             rust:1-trixie \
             cargo build --release --locked --features discovery,mirroring --bin openplayd
           name=openplayd-debian13-x86_64
-          mkdir "$name"
+          mkdir -p "$name/bin"
+          cp scripts/ffplay_fullscreen.sh "$name/bin/ffplay"
           cp target/debian/release/openplayd scripts/try_mirror.sh LICENSE "$name/"
           cp src/auth/fairplay/NOTICE.md "$name/FAIRPLAY-NOTICE.md"
-          echo "https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" > "$name/SOURCE"
+          echo "https://github.com/$GITHUB_REPOSITORY/tree/$HEAD_SHA (built as $GITHUB_SHA)" > "$name/SOURCE"
           tar czf "$name.tar.gz" "$name"
       - name: Check the Debian 13 build
         if: runner.os == 'Linux'

@@ -67,6 +67,23 @@ passes env OUTPUT=TestTV ./try_mirror.sh check
 refuses "cannot open the sound output: Missing" env OUTPUT=Missing ./try_mirror.sh check
 refuses "no LAN address found" env ADDRESS=203.0.113.9 ./try_mirror.sh check
 refuses "run this in a terminal" ./try_mirror.sh start
+refuses "of memory is available" env MIN_MEMORY_MB=99999999 ./try_mirror.sh check
+
+# The packed ffplay adds -fs for video only, and becomes the player instead of its parent.
+printf '#!/bin/sh\necho "$$ $*"\n' >"$HOME/player"
+chmod +x "$HOME/player"
+wrapped() { # expected arguments, then the given ones
+    local expected=$1
+    shift
+    REAL_FFPLAY="$HOME/player" bin/ffplay "$@" >"$HOME/last.log" &
+    local pid=$!
+    wait "$pid"
+    [[ $(<"$HOME/last.log") == "$pid $expected" ]] || { echo "wrapper: expected $expected"; exit 1; }
+}
+wrapped "-fs -x 960 -f h264 -i -" -x 960 -f h264 -i -
+wrapped "-hide_banner -nodisp -f wav -i -" -hide_banner -nodisp -f wav -i -
+wrapped "-version" -version
+echo "wrapper: full screen for video only"
 
 # A stand-in process with UxPlay's name must block the start and survive it.
 cp /bin/sleep "$HOME/uxplay"
@@ -87,7 +104,7 @@ cat >"$HOME/stub/systemctl" <<'S'
 case "$2" in
 list-units) [ ! -e "$HOME/active" ] || echo "tv-airplay.service loaded activating auto-restart UxPlay" ;;
 list-unit-files) echo "tv-airplay.service enabled enabled" ;;
-start) [ "$3" = tv-airplay.service ] && touch "$HOME/active" ;;
+start) [ "$3" = tv-airplay.service ] && ! pgrep -x 'openplayd|ffplay' && touch "$HOME/active" ;;
 is-active) [ -e "$HOME/active" ] ;;
 *) exit 1 ;;
 esac
@@ -115,25 +132,48 @@ wait_for grep -q 'COMMAND_EXIT_CODE="0"' "$HOME/start.log"
 echo "started and stopped cleanly"
 
 # One command goes back to UxPlay after a lost terminal, a crash or no stop at all.
+cp /bin/sleep "$HOME/ffplay"
 for ending in HUP KILL none; do
     launch
+    # A player like the ones openplayd starts, left behind and ignoring Ctrl+C's signal.
+    env "OPENPLAYD_TRIAL=$PWD" bash -c 'trap "" INT; exec -a ffplay "$0" 300' "$HOME/ffplay" &
+    player=$!
     if [[ $ending != none ]]; then
         kill -"$ending" "$pid"
         wait_for bash -c "! pgrep -x openplayd"
     fi
     passes ./try_mirror.sh back
-    if pgrep -x openplayd; then echo "openplayd survived"; exit 1; fi
+    if pgrep -x 'openplayd|ffplay'; then echo "a process survived"; exit 1; fi
+    grep -q "tv-airplay.service is running" "$HOME/last.log"
+    wait "$player" || true
     rm "$HOME/active"
     echo "went back after: $ending"
 done
 
 # Debian's ffplay must accept the video options openplayd uses, and draw a Wayland window.
-ffmpeg -v error -f lavfi -i testsrc=size=1280x720:rate=30:duration=2 -c:v libx264 \
+ffmpeg -v error -f lavfi -i testsrc=size=1920x1080:rate=30:duration=10 -c:v libx264 \
     -pix_fmt yuv420p -bf 0 -f h264 "$HOME/clip.h264"
-WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland WAYLAND_DEBUG=1 timeout 30 ffplay \
+WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland WAYLAND_DEBUG=1 bin/ffplay \
     -hide_banner -loglevel error -autoexit -flags low_delay -probesize 32 -analyzeduration 0 \
     -framerate 60 -sync video -vf setpts=N/60/TB -x 960 -y 540 -window_title openplayd \
-    -f h264 -i - <"$HOME/clip.h264" >"$HOME/window.log" 2>&1
+    -f h264 -i - <"$HOME/clip.h264" >"$HOME/window.log" 2>&1 &
+video=$!
+ffmpeg -v error -f lavfi -i anullsrc=r=44100:cl=stereo -t 3 -f wav - |
+    bin/ffplay -hide_banner -loglevel error -autoexit -nodisp -fflags nobuffer \
+        -probesize 32 -analyzeduration 0 -f wav -i - &
+sound=$!
+# Peak memory of each player, which the limit in try_mirror.sh is based on.
+while kill -0 "$video" 2>/dev/null || kill -0 "$sound" 2>/dev/null; do
+    for pid in $video $sound; do
+        peak=$(awk '$1 == "VmHWM:" { print int($2 / 1024) }' "/proc/$pid/status" 2>/dev/null) || continue
+        [[ -z $peak ]] || echo "$peak" >"$HOME/peak-$pid"
+    done
+    sleep 0.1
+done
+wait "$video"
+wait "$sound"
+echo "peak memory: video player $(<"$HOME/peak-$video") MB, sound player $(<"$HOME/peak-$sound") MB"
+grep -q 'set_fullscreen(' "$HOME/window.log"
 grep -q 'set_title("openplayd")' "$HOME/window.log"
 grep -Eq 'wl_surface[@#][0-9]+\.attach\(wl_buffer' "$HOME/window.log"
-echo "ffplay drew in a headless Wayland session"
+echo "ffplay drew full screen in a headless Wayland session"

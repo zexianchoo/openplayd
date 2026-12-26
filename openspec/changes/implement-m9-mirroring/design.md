@@ -64,6 +64,9 @@ Use the [manual T9 procedure](specs/mirror-device/spec.md) on a trusted LAN. An 
 - **Build in Debian 13.** The hosted runner uses a newer glibc, so a binary built directly on it might not start on Debian 13. The Linux job builds in a `rust:1-trixie` container instead.
 - **Terminal.** The script runs in an SSH terminal. The PIN appears there and not on the TV, so the machine needs no terminal program.
 - **UxPlay.** The script looks for the process and for a user service with `airplay` or `uxplay` in its name, because a restarting service briefly has no process. It only refuses. Stopping UxPlay stays with the operator. `back` starts it again, after stopping any openplayd left from a dropped SSH connection, which the TV computer may not notice for a long time. Starting UxPlay later, while openplayd runs, is not prevented.
+- **Full screen.** The folder has its own `ffplay`, first on `PATH`, that adds `-fs` for the video player and then becomes the real one with `exec`. The receiver itself is unchanged.
+- **Memory.** The script prints the available memory and refuses to start below 400 MB.
+- **Rebuild.** CI does not run when only the base branch moves. Merge the base into the PR branch and push to get a new artifact. `SOURCE` in the folder names the commit.
 - **Wayland.** SDL 2 prefers X11 when both exist, so the script selects Wayland.
 
 The artifact contains the FairPlay setup code described above. It is a short-lived CI artifact, not a release.

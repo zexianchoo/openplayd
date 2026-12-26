@@ -9,6 +9,7 @@
 # Optional variables: ADDRESS (LAN IPv4 address), PORT (default 7000), OUTPUT (exact
 # sound output name, default: the system's default output) and, for `back`, SERVICE
 # (UxPlay's user service, found by its name if there is only one).
+# MIN_MEMORY_MB replaces the memory limit below.
 set -u
 
 mode=${1-}
@@ -16,10 +17,13 @@ if [[ $# != 1 || ! $mode =~ ^(check|start|back)$ ]]; then
     echo "usage: [ADDRESS=IP] [PORT=N] [OUTPUT=NAME] $0 check|start, or [SERVICE=NAME] $0 back" >&2
     exit 64
 fi
-openplayd=$(cd "$(dirname "$0")" && pwd)/openplayd
+folder=$(cd "$(dirname "$0")" && pwd)
+openplayd=$folder/openplayd
 port=${PORT:-7000}
 address=${ADDRESS:-}
 output=${OUTPUT:-}
+# Room for both players and openplayd's video queue. See design.md for the measurement.
+min_memory=${MIN_MEMORY_MB:-400}
 failed=0
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 ok() { echo "ok    $*"; }
@@ -60,13 +64,16 @@ if [[ $(id -u) == 0 ]]; then
     bad "run this as the user who owns the desktop session, not as root"
 fi
 
-# Process IDs of this folder's openplayd and of a player window that outlived one.
+# Process IDs of this folder's openplayd and of players started by it. They inherit
+# OPENPLAYD_TRIAL, so no other ffplay is taken for one of them.
 leftovers() {
     local pid
-    for pid in $(pgrep -u "$(id -u)" -x openplayd); do
-        [[ $(readlink "/proc/$pid/exe") == "$openplayd"* ]] && echo "$pid"
+    for pid in $(pgrep -u "$(id -u)" -x 'openplayd|ffplay'); do
+        if [[ $(readlink "/proc/$pid/exe") == "$openplayd"* ]] ||
+            tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "OPENPLAYD_TRIAL=$folder"; then
+            echo "$pid"
+        fi
     done
-    pgrep -u "$(id -u)" -f '^ffplay .*-window_title openplayd '
 }
 
 go_back() {
@@ -89,7 +96,12 @@ go_back() {
             sleep 0.1
         done
     done
-    [[ -z $(leftovers) ]] && ok "openplayd is not running" || bad "openplayd is still running"
+    pids=$(leftovers)
+    if [[ -n $pids ]]; then
+        bad "openplayd or its players are still running: ${pids//$'\n'/ }. $service was not started"
+        return
+    fi
+    ok "openplayd and its players are not running"
     systemctl --user start "$service"
     if systemctl --user is-active --quiet "$service"; then
         ok "$service is running"
@@ -132,6 +144,13 @@ elif command -v wlr-randr >/dev/null && ! timeout 5 wlr-randr >/dev/null 2>&1; t
     bad "the Wayland session $WAYLAND_DISPLAY does not answer"
 else
     ok "Wayland session $WAYLAND_DISPLAY"
+fi
+
+memory=$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)
+if ((${memory:-0} < min_memory)); then
+    bad "only ${memory:-0} MB of memory is available, and mirroring needs $min_memory MB"
+else
+    ok "$memory MB of memory is available (at least $min_memory MB needed)"
 fi
 
 if ! command -v ffplay >/dev/null; then
@@ -187,4 +206,6 @@ fi
 check_uxplay
 [[ $failed == 0 ]] || { echo "Not started." >&2; exit 1; }
 echo "Choose 'openplayd' on the sender, then type the PIN shown below. Press Ctrl+C to stop."
+# The ffplay in this folder fills the screen, then becomes the real one.
+export PATH=$folder/bin:$PATH OPENPLAYD_TRIAL=$folder
 exec "$openplayd" --mirror --bind "$address:$port" --sound ${output:+"$output"}
