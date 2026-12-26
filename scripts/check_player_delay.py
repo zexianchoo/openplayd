@@ -140,9 +140,9 @@ def video(args, units, options, folder):
 
 def sound(args, chunks, options, folder):
     """SDL's own disk timing runs about 1% slow, which looks like a growing delay.
-    So the file is a pipe, emptied at exactly the sample rate. SDL asks ffplay for
-    a buffer as soon as the one before it fits in the pipe."""
-    path, growth, data = folder / 'sound.raw', [], bytearray()
+    So the file is a pipe, emptied at exactly the sample rate. It holds one buffer,
+    and the next one starts to appear in it once ffplay has filled that buffer."""
+    path, growth, gaps, data = folder / 'sound.raw', [], [], bytearray()
     os.mkfifo(path)
     pipe = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
 
@@ -159,6 +159,7 @@ def sound(args, chunks, options, folder):
             due = int((now - start) * RATE) * 4 - len(data) if start else 0
             if due > 0 and not waiting[0]:
                 start += due / 4 / RATE  # A real device plays silence and moves on.
+                gaps.append((now, due / 4 / RATE))
             elif due > 0:
                 data.extend(os.read(pipe, min(due, waiting[0])))
             time.sleep(.0005)
@@ -173,12 +174,17 @@ def sound(args, chunks, options, folder):
         os.close(pipe)
     heard, at = {}, 0
     for when, size in growth:
-        while at + BUFFER <= size:  # The next buffer is requested now.
+        while at < size:
+            block = data[at:at + BUFFER]
             at += BUFFER
-            for low, high in struct.iter_unpack('<HH', data[at:at + BUFFER]):
+            for low, high in struct.iter_unpack('<HH', block[:len(block) // 4 * 4]):
                 n = (high - 1 << 15) + low
                 if high and n % CHUNK == 0:
                     heard.setdefault(n // CHUNK, when)
+    early, late = (sum(gap for t, gap in gaps if low <= t - written[0] < high)
+                   for low, high in ((0, 2), (2, len(written) * CHUNK / RATE)))
+    print(f'  sound: silent gaps {1000 * early:.0f} ms in the first 2 s, '
+          f'{1000 * late:.0f} ms after that')
     return [(t, heard[i] - t) for i, t in enumerate(written) if i in heard], len(written)
 
 

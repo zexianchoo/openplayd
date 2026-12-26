@@ -93,6 +93,21 @@ Each run lasted 15 s, and `ffplay` was paused for 1 s after 5 s. The four sets o
 
 The Mac was busy with other builds, with a load average of 8 to 22 on 8 cores, so compare rows rather than trusting single figures. At 60 fps the new arguments still stayed late in two of three runs. The cause of that is not known. No real sender was used.
 
+### Sound player start delay, December 25, 2026
+
+The same script writes numbered samples in real time and reads what `ffplay` hands to SDL's disk driver. **The delays leave out the audio device and Bluetooth.**
+
+FFmpeg's WAV reader waits for the first 64 KiB of samples, 371 ms, to check for S/PDIF. `ffplay` never makes up that wait, so all later sound was late. The same check is in the FFmpeg 7.1 and 8.0 source. The new arguments read raw PCM and skip the WAV header.
+
+| Arguments | Median delay in four 10 s runs, ms | Silent gaps after the first 2 s |
+| --- | --- | --- |
+| Old | 332, 306, 310, 308 | None |
+| New | 45, 45, 45, 47 | None |
+
+Old and new took turns, with FFmpeg 8.0. The new options are in the 7.1 source, but were not run there. They need FFmpeg 5.1. With 8.0, an unknown option made `ffplay` exit with an error, which the startup sound check treats as a failure. With less sound waiting, a late packet is more likely to cause a short gap. Late packets were not tested.
+
+If `ffplay` itself stalls, sound stays late by about as long, because nothing in it skips ahead. With the old arguments, a 1 s pause left sound about 0.93 s later until the end of both 12 s runs.
+
 ### Temporary probe with a real Mac, December 25, 2026
 
 The probe is test code on the `m9/probe` branch, not in `main`. The sender was a Mac that reported `AirPlay/1015.8.1`. The receiver ran on the same Mac. Full notes are on [#21](https://github.com/zexianchoo/openplayd/issues/21).
