@@ -13,9 +13,10 @@ Credit for the original receiver goes to [antimof](https://github.com/antimof/Ux
 | Local test server | Works. It answers RTSP `OPTIONS` on `127.0.0.1:7000`. |
 | Audio or video from a local program | Works for one unencrypted stream at a time. |
 | Local HLS recording to a player | Works for simple, unprotected recordings. |
-| PIN pairing | Experimental and opt-in. This build has not been shown to pair with an Apple device. |
-| Screen mirroring | Experimental and opt-in. One Mac has mirrored to it in short runs. No iPhone has. Sound needs a separate flag and is not synchronized with the picture. A test build received that Mac's sound, but nobody has listened to it yet. |
-| Playing sound or video from an Apple device | Does not work. |
+| PIN pairing | Experimental and opt-in. One Mac has paired, using `--mirror`. The pairing-only mode, `--native`, has not paired with an Apple device. |
+| Screen mirroring | Experimental and opt-in. One Mac has mirrored to it in short runs. No iPhone has. |
+| Sound while mirroring | Experimental. Add `--sound`. A test build received one Mac's sound, but nobody has listened to it yet. It is not synchronized with the picture. |
+| Playing a song or video over AirPlay, without mirroring | Not built yet. AirPlay uses different requests for this than for mirroring, and openplayd does not handle them. DRM-protected content is not planned. |
 
 **One real Mac has mirrored its screen.** On December 25, 2026, it paired with `--mirror` and showed its desktop, including a moving test pattern, for 33 seconds. The receiver ran on the same Mac. Delay was not measured. In a later run with a test build, the Mac also sent sound: a test tone arrived at the right pitch. It was checked by measurement, not by ear. Screen rotation, reconnecting, long runs and iPhone mirroring are untested. See the [compatibility report](COMPATIBILITY.md#--mirror-with-a-real-mac) for details.
 
@@ -92,7 +93,7 @@ The probe admits up to 32 clients and joins workers on shutdown. Diagnostics use
 
 ### Try native pairing
 
-Experimental. This mode has not been shown to pair with a real iPhone or Mac. The one Mac we tested is not expected to pair with it, because it needed settings that only the [test build](COMPATIBILITY.md#temporary-probe-with-a-real-mac) has.
+Experimental. This mode has not been shown to pair with a real iPhone or Mac. The one Mac we tested is not expected to pair with it, because that Mac needed a four-digit PIN and [features](COMPATIBILITY.md#temporary-probe-with-a-real-mac) that only `--mirror` offers. To pair a Mac, [try screen mirroring](#try-screen-mirroring) instead.
 
 On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. On macOS the app running it needs Local Network access, otherwise startup reports that it cannot announce. After pairing there is nothing to play: every media request is refused. Pairings are never saved, so each connection needs a new PIN. An iPhone or Mac may not list a receiver that offers no media.
 
