@@ -3,8 +3,8 @@
 //! cannot block teardown.
 use crate::media::eld;
 use std::{
-    ffi::OsString,
-    io::{self, Write},
+    ffi::{OsStr, OsString},
+    io::{self, Read, Write},
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -35,6 +35,25 @@ const ARGS: &str = "-hide_banner -loglevel quiet -autoexit -flags low_delay -pro
 const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -nodisp -fflags nobuffer -probesize 32 \
                           -analyzeduration 0 -f wav -i -";
 
+/// As [`SOUND_ARGS`], but reports errors.
+const CHECK_ARGS: &str = "-hide_banner -loglevel error -autoexit -nodisp -f wav -i -";
+
+/// `ffplay` has no option for the output device. SDL, which it plays through,
+/// reads the name from here and fails if no device has it.
+const DEVICE_VARIABLE: &str = "SDL_AUDIO_DEVICE_NAME";
+
+/// What `ffplay` reports when it cannot open a sound output. It still exits with 0.
+const NO_OUTPUT: &str = "audio open failed";
+
+/// A name that no device should have.
+const NO_DEVICE: &str = "openplayd check: no such device";
+
+/// Longest wait for a player that is checking a sound output.
+const CHECK_LIMIT: Duration = Duration::from_secs(10);
+
+/// More errors than this fail the check.
+const ERROR_LIMIT: usize = 64 * 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Media {
     Video,
@@ -45,6 +64,8 @@ enum Media {
 pub struct Player {
     program: OsString,
     media: Media,
+    /// The sound output. `None` is the system's default.
+    device: Option<OsString>,
     busy: Arc<AtomicBool>,
 }
 
@@ -64,17 +85,97 @@ impl Player {
         Ok(Self {
             program,
             media: Media::Video,
+            device: None,
             busy: Arc::default(),
         })
     }
 
-    /// The same program for the PCM of [`eld`], on the system's sound output.
-    pub fn for_sound(&self) -> Self {
+    /// The same program for the PCM of [`eld`], on the output called `device` or
+    /// the system's default.
+    pub fn for_sound(&self, device: Option<OsString>) -> Self {
         Self {
             program: self.program.clone(),
             media: Media::Sound,
+            device,
             busy: Arc::default(),
         }
+    }
+
+    /// Plays a moment of silence, and fails if the sound output does not open.
+    /// The error is `NotFound` if the player reports that, `Unsupported` if it
+    /// ignores the chosen device, and another kind if the check itself fails.
+    pub fn check_sound(&self) -> io::Result<()> {
+        if self.device.is_some() && self.opens(Some(NO_DEVICE.as_ref()), CHECK_LIMIT)? {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        match self.opens(self.device.as_deref(), CHECK_LIMIT)? {
+            true => Ok(()),
+            false => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    fn opens(&self, device: Option<&OsStr>, limit: Duration) -> io::Result<bool> {
+        let mut child = self
+            .command(CHECK_ARGS, device)
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // Small enough for any pipe, so a player that never reads cannot block this.
+        let mut clip = [0; 4000];
+        clip[..44].copy_from_slice(&wav_header());
+        if let Some(mut pipe) = child.stdin.take() {
+            // A player that fails early closes the pipe. Its message says why.
+            let _ = pipe.write_all(&clip);
+        }
+        let end = Instant::now() + limit;
+        // Read apart from the wait, because a wrapper can exit and leave a process
+        // that keeps this open.
+        let (sender, report) = mpsc::channel();
+        if let Some(stderr) = child.stderr.take() {
+            thread::Builder::new().spawn(move || {
+                let mut errors = Vec::new();
+                let read = stderr.take(ERROR_LIMIT as u64).read_to_end(&mut errors);
+                let _ = sender.send(read.map(|_| errors));
+            })?;
+        }
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(10)),
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(result.err().unwrap_or(io::ErrorKind::TimedOut.into()));
+                }
+            }
+        };
+        let errors = report
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+            .map_err(|_| io::ErrorKind::TimedOut)??;
+        if errors.len() == ERROR_LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if String::from_utf8_lossy(&errors).contains(NO_OUTPUT) {
+            return Ok(false);
+        }
+        match status.success() {
+            true => Ok(true),
+            false => Err(io::ErrorKind::Other.into()),
+        }
+    }
+
+    fn command(&self, args: &str, device: Option<&OsStr>) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .args(args.split_ascii_whitespace())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // One set for this process would silently replace the default output.
+        match device {
+            Some(name) => command.env(DEVICE_VARIABLE, name),
+            None => command.env_remove(DEVICE_VARIABLE),
+        };
+        command
     }
 
     /// Starts the program. Fails while another one from this player is open.
@@ -87,12 +188,7 @@ impl Player {
             Media::Video => ARGS,
             Media::Sound => SOUND_ARGS,
         };
-        let mut child = Command::new(&self.program)
-            .args(args.split_ascii_whitespace())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let mut child = self.command(args, self.device.as_deref()).spawn()?;
         let pipe = child.stdin.take();
         let mut window = Window {
             child,
@@ -276,7 +372,7 @@ mod tests {
     #[test]
     fn stalled_sound_is_dropped_and_closes_promptly() {
         let script = Script::new("mute", "exec sleep 60");
-        let player = script.player().for_sound();
+        let player = script.player().for_sound(None);
         let start = Instant::now();
         let mut sound = player.open().unwrap();
         for _ in 0..1000 {
@@ -292,7 +388,7 @@ mod tests {
     #[test]
     fn sound_fails_once_a_stalled_player_exits() {
         let script = Script::new("stall-exit", "exec sleep 1");
-        let mut sound = script.player().for_sound().open().unwrap();
+        let mut sound = script.player().for_sound(None).open().unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         while sound.write_all(&[0; size_of::<eld::Pcm>()]).is_ok() {
             assert!(Instant::now() < end, "writes never failed");
@@ -305,7 +401,7 @@ mod tests {
         let name = format!("openplayd-sound-{}.wav", std::process::id());
         let copy = std::env::temp_dir().join(name);
         let script = Script::new("wav", &format!("exec cat > '{}'", copy.display()));
-        let mut sound = script.player().for_sound().open().unwrap();
+        let mut sound = script.player().for_sound(None).open().unwrap();
         sound.write_all(&[1, 2, 3, 4]).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         let mut written = Vec::new();
@@ -322,6 +418,102 @@ mod tests {
         assert_eq!(written[20..36], format);
         assert_eq!(&written[36..40], b"data");
         assert_eq!(written[44..], [1, 2, 3, 4]);
+    }
+
+    /// Behaves like `ffplay` with one output called `Desk`, which is the default.
+    const ONE_OUTPUT: &str = "cat > /dev/null\n\
+        [ \"${SDL_AUDIO_DEVICE_NAME-Desk}\" = Desk ] || echo 'audio open failed' >&2";
+
+    #[test]
+    fn a_sound_output_is_checked_by_its_exact_name() {
+        let script = Script::new("outputs", ONE_OUTPUT);
+        let player = script.player();
+        let check = |name: Option<&str>| player.for_sound(name.map(Into::into)).check_sound();
+        check(None).unwrap();
+        check(Some("Desk")).unwrap();
+        for name in ["desk", "Des", "Desk 2"] {
+            let error = check(Some(name)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        }
+    }
+
+    #[test]
+    fn a_player_that_ignores_the_chosen_output_is_refused() {
+        let script = Script::new("ignores", "cat > /dev/null");
+        let player = script.player();
+        player.for_sound(None).check_sound().unwrap();
+        let error = player.for_sound(Some("Desk".into())).check_sound();
+        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn a_player_without_any_output_is_refused() {
+        let script = Script::new("silent", "echo 'audio open failed' >&2");
+        let error = script.player().for_sound(None).check_sound().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// Found by QA: a player that failed once, then ignored the name, passed.
+    #[test]
+    fn a_failing_player_does_not_count_as_refusing_a_name() {
+        let script = Script::new("failing", "exit 1");
+        let player = script.player();
+        for name in [None, Some("Desk".into())] {
+            let error = player.for_sound(name).check_sound().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+        }
+    }
+
+    /// Found by QA: the check waited for as long as anything held the error pipe.
+    #[test]
+    fn a_wrapper_that_leaves_a_process_running_does_not_block_the_check() {
+        let script = Script::new("holds", "sleep 6 &\nexit 0");
+        let player = script.player().for_sound(None);
+        let start = Instant::now();
+        let error = player.opens(None, Duration::from_millis(500)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_player_that_floods_errors_is_refused() {
+        let script = Script::new("floods", "exec yes >&2");
+        let error = script.player().for_sound(None).check_sound().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// Found by QA: a name set for this process replaced the default output.
+    #[test]
+    fn the_default_output_ignores_an_inherited_name() {
+        let player = Script::new("inherits", "").player().for_sound(None);
+        let command = player.command(SOUND_ARGS, None);
+        let name = command
+            .get_envs()
+            .find(|(name, _)| *name == DEVICE_VARIABLE);
+        assert_eq!(name, Some((DEVICE_VARIABLE.as_ref(), None)));
+    }
+
+    #[test]
+    fn mirrored_sound_goes_to_the_chosen_output() {
+        let name = format!("openplayd-device-{}.txt", std::process::id());
+        let copy = std::env::temp_dir().join(name);
+        let body = format!(
+            "printf %s \"$SDL_AUDIO_DEVICE_NAME\" > '{}'\nexec sleep 60",
+            copy.display()
+        );
+        let script = Script::new("device", &body);
+        let chosen = "Speakers (Realtek(R) Audio)";
+        let sound = script.player().for_sound(Some(chosen.into()));
+        let window = sound.open().unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut written = String::new();
+        while written != chosen && Instant::now() < end {
+            written = fs::read_to_string(&copy).unwrap_or_default();
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(window);
+        let _ = fs::remove_file(&copy);
+        assert_eq!(written, chosen);
     }
 
     #[test]
