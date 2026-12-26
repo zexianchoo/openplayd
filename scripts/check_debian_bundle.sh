@@ -150,12 +150,12 @@ for ending in HUP KILL none; do
     echo "went back after: $ending"
 done
 
-# Debian's ffplay must accept the video options openplayd uses, and draw a Wayland window.
+# Debian's ffplay must accept the video options in src/output/player.rs, and draw a Wayland window.
 ffmpeg -v error -f lavfi -i testsrc=size=1920x1080:rate=30:duration=10 -c:v libx264 \
     -pix_fmt yuv420p -bf 0 -f h264 "$HOME/clip.h264"
 WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland WAYLAND_DEBUG=1 bin/ffplay \
     -hide_banner -loglevel error -autoexit -flags low_delay -probesize 32 -analyzeduration 0 \
-    -framerate 60 -sync video -vf setpts=N/60/TB -x 960 -y 540 -window_title openplayd \
+    -framerate 60 -sync video -framedrop -vf setpts=N/1000/TB -x 960 -y 540 -window_title openplayd \
     -f h264 -i - <"$HOME/clip.h264" >"$HOME/window.log" 2>&1 &
 video=$!
 ffmpeg -v error -f lavfi -i anullsrc=r=44100:cl=stereo -t 3 -f wav - |
