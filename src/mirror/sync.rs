@@ -15,6 +15,9 @@ use std::{
 /// Longest wait. A Mac sends sound well under this ahead of the picture, so a
 /// larger difference means that the two clocks do not match.
 pub const HOLD_LIMIT: Duration = Duration::from_millis(500);
+/// Sound overdue by more than this is not believable either. A network stall can
+/// make it later than `HOLD_LIMIT`.
+const LATE_LIMIT: Duration = Duration::from_secs(5);
 /// The quickest frame of the last one or two of these sets the picture's delay.
 /// Forgetting older ones follows clocks that drift apart.
 const WINDOW: Duration = Duration::from_secs(10);
@@ -32,6 +35,8 @@ pub struct Picture {
 /// Local minus sender time in nanoseconds, smallest per window.
 #[derive(Default)]
 struct Delays {
+    /// Sender time of the last frame.
+    last: i64,
     since: Option<Instant>,
     older: Option<i64>,
     newer: Option<i64>,
@@ -47,8 +52,14 @@ impl Picture {
 
     /// Notes that the frame with this header timestamp was shown at `at`.
     pub fn shown(&self, timestamp: u64, at: Instant) {
-        let delay = self.local(at).saturating_sub(nanos(timestamp));
+        let sender = nanos(timestamp);
+        let delay = self.local(at).saturating_sub(sender);
         let mut delays = self.delays.lock().unwrap_or_else(PoisonError::into_inner);
+        // Frames arrive in order, so the clock restarted, or the last time was wrong.
+        if delays.last.saturating_sub(sender) > HOLD_LIMIT.as_nanos() as i64 {
+            *delays = Delays::default();
+        }
+        delays.last = sender;
         if delays.since.is_none_or(|since| at - since >= WINDOW) {
             delays.since = Some(at);
             delays.older = delays.newer.take();
@@ -57,7 +68,7 @@ impl Picture {
     }
 
     /// Nanoseconds until sound from `sender` time is due, negative once it is
-    /// overdue. `None` if that is not believable.
+    /// overdue. `None` before the first picture.
     fn due_in(&self, sender: i64, now: Instant) -> Option<i64> {
         let delay = {
             let delays = self.delays.lock().unwrap_or_else(PoisonError::into_inner);
@@ -67,7 +78,7 @@ impl Picture {
         [0, EPOCHS, -EPOCHS]
             .into_iter()
             .map(|shift| due.saturating_add(shift))
-            .find(|due| Duration::from_nanos(due.unsigned_abs()) <= HOLD_LIMIT)
+            .min_by_key(|due| due.unsigned_abs())
     }
 
     fn local(&self, at: Instant) -> i64 {
@@ -117,13 +128,16 @@ impl Lineup {
 
     /// Whether the frame that starts at `sample` still has to wait.
     pub fn is_early(&self, sample: u32, now: Instant) -> bool {
-        self.due_in(sample, now).is_some_and(|due| due > 0)
+        self.due_in(sample, now)
+            .is_some_and(|due| due > 0 && Duration::from_nanos(due.unsigned_abs()) <= HOLD_LIMIT)
     }
 
     /// Whether the frame that starts at `sample` is overdue by more than `limit`.
     pub fn is_late(&self, sample: u32, limit: Duration, now: Instant) -> bool {
-        self.due_in(sample, now)
-            .is_some_and(|due| due < 0 && Duration::from_nanos(due.unsigned_abs()) > limit)
+        self.due_in(sample, now).is_some_and(|due| {
+            let late = Duration::from_nanos(due.unsigned_abs());
+            due < 0 && late > limit && late <= LATE_LIMIT
+        })
     }
 
     fn due_in(&self, sample: u32, now: Instant) -> Option<i64> {
@@ -233,5 +247,55 @@ mod tests {
         let (sample, due) = (25 * eld::RATE, Duration::from_secs(25) + 80 * MS);
         assert!(lineup.is_early(sample, start + due - MS));
         assert!(!lineup.is_early(sample, start + due + MS));
+    }
+
+    /// The old, quicker delay would otherwise hide the new one for 10 to 20 s.
+    #[test]
+    fn sound_follows_a_sender_clock_that_restarts() {
+        let (mut lineup, picture, start) = lineup(30 * MS, 0, stamp(100_000));
+        let restart = start + Duration::from_secs(1);
+        picture.shown(stamp(5_000), restart + 30 * MS);
+        assert!(lineup.sync(&sync(eld::RATE, stamp(5_000))));
+        assert!(lineup.is_early(eld::RATE, restart + 29 * MS));
+        assert!(!lineup.is_early(eld::RATE, restart + 31 * MS));
+    }
+
+    #[test]
+    fn one_frame_from_the_future_does_not_unsettle_the_sound() {
+        let (lineup, picture, start) = lineup(30 * MS, 0, stamp(100_000));
+        for wrong in [stamp(102_000), u64::MAX] {
+            picture.shown(wrong, start + 63 * MS);
+            picture.shown(stamp(100_067), start + 97 * MS);
+            assert!(lineup.is_early(4410, start + 129 * MS));
+            assert!(!lineup.is_early(4410, start + 131 * MS));
+        }
+    }
+
+    #[test]
+    fn a_delay_that_rises_for_good_is_followed_within_20_seconds() {
+        for change in [1, 5, 9, 11, 15, 19] {
+            let (lineup, picture, start) = lineup(30 * MS, 0, stamp(100_000));
+            for tenth in 1..=(change + 20) * 10 + 1 {
+                let delay = if tenth < change * 10 { 30 } else { 330 };
+                let at = start + Duration::from_millis(tenth * 100 + delay);
+                picture.shown(stamp(100_000 + tenth * 100), at);
+            }
+            let second = change + 21;
+            let due = start + Duration::from_secs(second) + 330 * MS;
+            let sample = second as u32 * eld::RATE;
+            assert!(lineup.is_early(sample, due - MS), "{change}");
+            assert!(!lineup.is_early(sample, due + MS), "{change}");
+        }
+    }
+
+    #[test]
+    fn sound_keeps_its_timing_while_no_pictures_arrive() {
+        let (lineup, picture, start) = lineup(30 * MS, 0, stamp(100_000));
+        let (sample, hour) = (3600 * eld::RATE, Duration::from_secs(3600));
+        assert!(lineup.is_early(sample, start + hour + 29 * MS));
+        assert!(!lineup.is_early(sample, start + hour + 31 * MS));
+        // The first picture after a pause may be slow. It does not count alone.
+        picture.shown(stamp(3_700_000), start + hour + 230 * MS);
+        assert!(!lineup.is_early(sample, start + hour + 31 * MS));
     }
 }
