@@ -13,6 +13,6 @@ Run `cargo build --locked --bin openplayd` then `python3 -B scripts/check_youtub
 Each comparison uses the **same** sample on both sides. Browser scheduling and source quality vary, so do not use hashes or byte counts from another run as the oracle. The receiver handled separate interleaved TCP sessions, not simultaneous synchronized tracks. The player controls were exercised before the relay. `CI=true` rejected the test before browser launch. The original generated FFmpeg test also passed with the shared publisher.
 
 ## 2. Direct sender
-- [ ] 2.1 Complete [native YouTube AirPlay](specs/youtube-device/spec.md) on authorized hardware. Blocked: the listener is OPTIONS-only, no Apple pairing or screen mirroring, no independent device run.
+- [ ] 2.1 Complete [native YouTube AirPlay](specs/youtube-device/spec.md) on authorized hardware. Blocked: no mode accepts a direct media URL from an Apple sender, and there is no independent device run. The experimental `--mirror` mode carries screen mirroring only.
 
 [Native pairing (M8)](../implement-m8-pairing/tasks.md) is a prerequisite, not a direct playback result. Record YouTube viewed through [OS screen mirroring (M9)](../implement-m9-mirroring/specs/mirror-device/spec.md) separately. Neither M9 nor the browser relay completes 2.1.
