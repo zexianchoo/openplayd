@@ -7,9 +7,13 @@ implement-direct-airplay-playback/harness.md. No window, sound, LAN or public ne
 this harness. Only --player receiver can say anything about openplayd.
 """
 import argparse
+import contextlib
 import http.client
+import io
 import os
 from pathlib import Path
+import socket
+import struct
 import sys
 import tempfile
 import time
@@ -24,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECOVER = 5
 TERMINAL = 15
 STOPPED = 2
+LINGER = 'hh' if os.name == 'nt' else 'ii'  # Closing at once sends a reset.
 
 
 class Case:
@@ -312,6 +317,17 @@ def self_test():
                 pass
             start = origin.set(Fault('throttle', value=200_000))
             assert get() == (200, data) and time.time() - start > .4
+            # A client that vanishes between two requests is no error worth a traceback.
+            origin.set()
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                for _ in range(5):
+                    link = socket.create_connection(('127.0.0.1', origin.server.server_port))
+                    link.sendall(b'GET /x.mp4 HTTP/1.1\r\nHost: x\r\nRange: bytes=0-9\r\n\r\n')
+                    link.recv(1)
+                    link.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack(LINGER, 1, 0))
+                    link.close()
+                time.sleep(.3)
+            assert not errors.getvalue(), errors.getvalue()
         finally:
             origin.close()
     print('PASS self-test: markers, detector and origin. No player was used')
