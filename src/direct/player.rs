@@ -26,6 +26,8 @@ use std::{
 
 /// Longest time without anything new before playback fails.
 const STALL_LIMIT: Duration = Duration::from_secs(12);
+/// Longest time without a new picture while the source is slow but keeps sending.
+const SLOW_LIMIT: Duration = Duration::from_secs(60);
 /// Longest time from the request to a playable source.
 const LOAD_LIMIT: Duration = Duration::from_secs(60);
 /// How long the sender may take to supply one playlist.
@@ -113,6 +115,12 @@ pub struct Player {
     commands: Mutex<Option<mpsc::Sender<Envelope>>>,
     status: Arc<Mutex<Status>>,
     worker: Option<JoinHandle<()>>,
+}
+
+/// Whether to give up, `shown` after the last new picture and `received` after
+/// the source last sent at a useful pace.
+fn stalled(shown: Duration, received: Duration) -> bool {
+    shown.min(received) > STALL_LIMIT || shown > SLOW_LIMIT
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -243,7 +251,10 @@ fn load(load: &Load, target: &Target, start: Start, outputs: &Outputs) -> Result
     };
     // Near where it will play, so what this fetches is used again.
     let input = relay.begin(relay.duration().map_or(Duration::ZERO, place));
-    let described = decoder::describe(&outputs.decoder, &input, STALL_LIMIT, || load.wanted());
+    // The player's thread limits the time.
+    let described = decoder::describe(&outputs.decoder, &input, || {
+        load.wanted() && relay.failure().is_none()
+    });
     if let Some(reason) = relay.failure() {
         return Err(reason);
     }
@@ -284,6 +295,8 @@ struct Clip {
     still: bool,
     /// When something new was last shown or asked for.
     progress: Instant,
+    /// When the decoder last had room for more pictures.
+    hungry: Instant,
     /// A decoder that ended early is replaced after this.
     retry: Option<Instant>,
     /// Decoders in a row that showed nothing.
@@ -441,6 +454,7 @@ impl Engine {
             clock: None,
             still: false,
             progress: Instant::now(),
+            hungry: Instant::now(),
             retry: None,
             fruitless: 0,
             trial: false,
@@ -481,7 +495,17 @@ impl Engine {
             clip.progress = Instant::now();
             return Ok(IDLE);
         }
-        if clip.progress.elapsed() > STALL_LIMIT {
+        // Data that arrives counts only while pictures are what is missing. After a
+        // failure, only pictures show that the source is back.
+        if clip.decoder.as_ref().is_none_or(|d| !d.level().full) {
+            clip.hungry = Instant::now();
+        }
+        let shown = clip.progress.elapsed();
+        let received = match clip.trial {
+            true => shown,
+            false => clip.load.fetcher.quiet().max(clip.hungry.elapsed()),
+        };
+        if stalled(shown, received) {
             return Err(match clip.relay.as_ref().and_then(Relay::failure) {
                 Some(reason) => reason,
                 None => Reason::Stalled,
@@ -508,6 +532,7 @@ impl Engine {
             Err(mpsc::TryRecvError::Disconnected) => return Err(Reason::Decoder),
             Err(mpsc::TryRecvError::Empty) => {
                 let quiet = lock(&clip.load.progress).elapsed();
+                let quiet = quiet.min(clip.load.fetcher.quiet());
                 if quiet > STALL_LIMIT || clip.begun.elapsed() > LOAD_LIMIT {
                     return Err(Reason::Stalled);
                 }
@@ -724,5 +749,20 @@ impl Clip {
         let decoder = Decoder::start(&outputs.decoder, &input, outputs.picture, self.has_sound);
         self.decoder = Some(decoder.map_err(|_| Reason::Decoder)?);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_source_gets_more_time_but_not_forever() {
+        let after =
+            |shown, received| stalled(Duration::from_secs(shown), Duration::from_secs(received));
+        assert!(!after(12, 12) && after(13, 13), "dead or trickling");
+        assert!(!after(13, 1) && !after(60, 0), "slow");
+        assert!(after(61, 0), "never a picture");
+        assert!(!after(1, 40), "playing what was fetched before");
     }
 }
