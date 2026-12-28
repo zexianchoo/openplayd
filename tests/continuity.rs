@@ -70,7 +70,9 @@ impl Write for Sink {
                 .collect()
         } else {
             bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|frame| [frame[0], frame[1]])
                 .collect()
         };
