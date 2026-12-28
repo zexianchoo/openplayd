@@ -6,8 +6,8 @@
 
 ## 2. Local continuity harness
 - [x] 2.1 Generate numbered moving video with audio markers in ordinary and HLS variants. Provide a loopback fault origin and real receiver/sink driver. No live Mac display, sound or LAN.
-- [ ] 2.2 Cover the seek matrix and transition failure in `specs/playback-continuity/spec.md`, including latency, rebuffering, frozen output and audio-only advance. Prove positive and negative controls, cleanup and repeatability.
-- [ ] 2.3 Exercise the opt-in YouTube player during playback where feasible. Record the exact route and any blocked steps separately from generated video and the earlier pre-publication relay.
+- [x] 2.2 Cover the seek matrix and transition failure in `specs/playback-continuity/spec.md`, including latency, rebuffering, frozen output and audio-only advance. Prove positive and negative controls, cleanup and repeatability.
+- [x] 2.3 Exercise the opt-in YouTube player during playback where feasible. Record the exact route and any blocked steps separately from generated video and the earlier pre-publication relay.
 - [x] 2.4 Document reproducible commands, bounded offline CI coverage, versions, per-case thresholds and measured results. Do not report mock-only passes as end-to-end.
 
 ## 3. Integration and device gates
@@ -16,41 +16,69 @@
 
 ## Evidence
 
-**Section 2, December 28, 2026. Simulated sender, loopback server, outputs in memory.** All 38 cases passed, 19 in each format, in one run. Receiver 6212ada in e0d6247, two isolated Ubuntu runners with 4 cores, Rust 1.101.0, FFmpeg 8.0.1, [run 52238709170](https://github.com/zexianchoo/openplayd/actions/runs/52238709170), attempt 1. No result was taken on a busy machine. Commands, cases and limits are in [harness.md](harness.md).
+**Section 2, December 28, 2026. Simulated sender, loopback server, outputs in memory.** Every case passed twice, 86 of 86 results: 42 in MP4, 44 in HLS. Receiver b718cbe with the harness at c6b9ec8, two isolated Ubuntu runners with 4 cores, Rust 1.101.0, FFmpeg 8.0.1, [run 52249215403](https://github.com/zexianchoo/openplayd/actions/runs/52249215403). No result was taken on a busy machine. Commands, cases and limits are in [harness.md](harness.md).
 
 Worst values in milliseconds, MP4 / HLS. Gaps are listed as MP4, then HLS. Limits: 3000 to the first output (5000 after a fault), 2000 for a gap, 150 between sound and picture.
 
-| Case | Result | First output after a seek | Longest gap, pictures / sound | Sound against picture |
+| Case | Passed, MP4 / HLS | First output after a seek | Longest gap, pictures / sound | Sound against picture |
 | --- | --- | --- | --- | --- |
-| `control-healthy` | Pass | 102 / 184 | 40 / 40, 40 / 40 | 1 / 16 |
-| `control-pause` | Pass | 93 / 155 | 40 / 40, 40 / 40 | 35 / 51 |
-| `plant-repeat` | Pass | | | |
-| `plant-gap` | Pass | | | |
-| `plant-seek` | Pass | 90 / 147 | 40 / 40, 40 / 40 | 1 / 16 |
-| `plant-silence` | Pass | | | |
-| `journey` | Pass | 102 / 155 | 40 / 40, 40 / 160 | 54 / 121 |
-| `delay` | Pass | 2063 / 2108 | 40 / 40, 40 / 80 | 1 / 16 |
-| `drop` | Pass | 164 / 165 | 40 / 40, 40 / 40 | 93 / 114 |
-| `missing-once` | Pass | 164 / 169 | 40 / 40, 41 / 40 | 98 / 121 |
-| `stall-4s` | Pass | 94 / 151 | 40 / 40, 40 / 80 | 1 / 16 |
-| `throttle` | Pass | 93 / 156 | 40 / 40, 40 / 40 | 1 / 16 |
-| `seek-while-starved` | Pass | 99 / 159 | 40 / 40, 40 / 160 | 1 / 16 |
-| `pause-while-starved` | Pass | 94 / 160 | 40 / 40, 42 / 40 | 1 / 16 |
-| `stop-while-starved` | Pass | 93 / 153 | 40 / 40, 40 / 40 | 1 / 17 |
-| `trickle-back` | Pass | 89 / 151 | 41 / 40, 40 / 80 | 12 / 17 |
-| `trickle-seeks` | Pass | 94 / 151 | 40 / 40, 40 / 40 | 1 / 16 |
-| `failed-replacement` | Pass | 89 / 155 | 40 / 40, 40 / 80 | 49 / 82 |
-| `dead-origin` | Pass | 94 / 150 | 40 / 40, 40 / 40 | 1 / 17 |
+| `control-healthy` | 2 of 2 / 2 of 2 | 102 / 143 | 40 / 40, 40 / 40 | 1 / 17 |
+| `control-pause` | 2 of 2 / 2 of 2 | 102 / 136 | 41 / 40, 40 / 40 | 35 / 52 |
+| `plant-repeat` | 2 of 2 / 2 of 2 | | | |
+| `plant-gap` | 2 of 2 / 2 of 2 | | | |
+| `plant-seek` | 2 of 2 / 2 of 2 | 94 / 139 | 40 / 40, 40 / 40 | 1 / 16 |
+| `plant-silence` | 2 of 2 / 2 of 2 | | | |
+| `journey` | 2 of 2 / 2 of 2 | 96 / 139 | 40 / 40, 40 / 120 | 81 / 86 |
+| `delay` | 2 of 2 / 2 of 2 | 2066 / 2060 | 40 / 40, 40 / 80 | 1 / 17 |
+| `drop` | 2 of 2 / 2 of 2 | 160 / 161 | 40 / 40, 40 / 80 | 1 / 17 |
+| `missing-once` | 2 of 2 / 2 of 2 | 160 / 157 | 40 / 40, 40 / 80 | 1 / 17 |
+| `stall-4s` | 2 of 2 / 2 of 2 | 94 / 135 | 40 / 40, 40 / 80 | 1 / 17 |
+| `throttle` | 2 of 2 / 2 of 2 | 94 / 135 | 40 / 40, 40 / 40 | 1 / 17 |
+| `slow` | 2 of 2 / 2 of 2 | 94 / 138 | 40 / 40, 40 / 40 | 1 / 17 |
+| `slow-6s-segments` | HLS only, 2 of 2 | 135 | 40 / 40 | 17 |
+| `run-dry` | 2 of 2 / 2 of 2 | 94 / 138 | 40 / 40, 40 / 40 | 35 / 52 |
+| `seek-while-starved` | 2 of 2 / 2 of 2 | 98 / 133 | 40 / 40, 40 / 160 | 1 / 17 |
+| `pause-while-starved` | 2 of 2 / 2 of 2 | 98 / 140 | 40 / 40, 40 / 40 | 1 / 17 |
+| `stop-while-starved` | 2 of 2 / 2 of 2 | 98 / 153 | 40 / 40, 40 / 40 | 1 / 17 |
+| `trickle-back` | 2 of 2 / 2 of 2 | 94 / 139 | 41 / 40, 40 / 80 | 17 / 17 |
+| `trickle-seeks` | 2 of 2 / 2 of 2 | 98 / 139 | 40 / 40, 40 / 40 | 1 / 17 |
+| `failed-replacement` | 2 of 2 / 2 of 2 | 94 / 139 | 40 / 40, 40 / 80 | 52 / 56 |
+| `dead-origin` | 2 of 2 / 2 of 2 | 94 / 139 | 40 / 40, 40 / 40 | 1 / 17 |
 
 - **Freeze detection:** each `plant` case reported the planted fault and no other, with the last advancing picture and sound.
-- **Failures:** a dead server was reported after 12.1 / 12.0 s, a failed next clip after 9.6 s in both formats. The limit is 15 s.
-- **Slow server (`throttle`):** after a seek, no picture came for 10.2 s, until the server was healthy again. The table shows that case's start and its playback after recovery.
-- **Regression:** the mirror, audio and direct playback suites and the self-test passed at e0d6247 on Linux, macOS and Windows, [run 52237926868](https://github.com/zexianchoo/openplayd/actions/runs/52237926868). Tests that play films by URL run only on Linux.
-- **One-off run:** the matrix used a temporary workflow that is not merged. Repeat it with `python3 scripts/check_continuity.py` on a quiet computer.
+- **Slow connection:** `slow`, `slow-6s-segments` and `run-dry` also passed three times each in an earlier run, 15 of 15, [run 52245024151](https://github.com/zexianchoo/openplayd/actions/runs/52245024151). That run passed the whole matrix twice as well. The longest pause was 9.1 s in MP4, 5.1 s in HLS and 12.5 s with 6 s segments. The connection delivers less than playback needs, so pauses are expected. The table shows these cases before the fault and after recovery.
+- **Before the fix:** receiver 6212ada failed `slow-6s-segments` 2 of 2 times after 12.1 s although data kept arriving, and passed the other 84 results, [run 52243579531](https://github.com/zexianchoo/openplayd/actions/runs/52243579531).
+- **Failures:** a dead server was reported after 12.1 s, a failed next clip after 9.5 s. The limit is 15 s.
+- **Cleanup:** after every stop, the receiver had no more threads and no more child processes than before the first clip. During playback both were visible.
+- **Corrected measurement:** until 1700246 the harness could time sound up to 150 ms too early. Sound offsets recorded before that are not comparable, including those of the first matrix, [run 52238709170](https://github.com/zexianchoo/openplayd/actions/runs/52238709170).
+- **One-off runs:** the matrices used a temporary workflow that is not merged. Repeat them with `python3 scripts/check_continuity.py --runs 2` on a quiet computer.
 
-**Open in 2.2.** Every fault starts with a seek, so a buffer that runs dry during uninterrupted playback is not covered. Repeatability needs more than one run. Outputs are checked to be closed after a stop, worker threads are not counted.
+**Reference player, Chrome 159.0.8154.58 on Linux, December 28, 2026.** This checks the harness and says nothing about openplayd, AirPlay or a device. Chrome's own limits below are exact, apply only to Chrome and are never counted as passes.
 
-**Open in 2.3.** The YouTube web player has no valid complete run. It never reaches openplayd.
+| Harness | MP4 | HLS | Run |
+| --- | --- | --- | --- |
+| c2f20a3, every case twice | 36 passed, 6 known limits | 35 passed, 8 known limits, **1 failed** | [52247191414](https://github.com/zexianchoo/openplayd/actions/runs/52247191414) |
+| dd12961, `journey` five times | 5 passed | 5 passed | [52251953248](https://github.com/zexianchoo/openplayd/actions/runs/52251953248) |
+
+- **Known limits:** `missing-once`, `trickle-back` and `dead-origin` in both formats, and `trickle-seeks` in HLS.
+- **The failure is a Chrome bug:** in `journey`, Chrome stopped with "Loaded ranges conflict with media time" after the seek from 60 to 38 s, although the server had delivered both segments. It happened in 7 of 100 repeats, each time when the seek came 1 to 6 ms after Chrome began to refill its buffer, [run 52250354422](https://github.com/zexianchoo/openplayd/actions/runs/52250354422).
+- **Change:** three steps of `journey` now play for 6.0 instead of 6.5 s, which moves the seek away from that moment. The same seek then failed 0 of 100 times, [run 52251949512](https://github.com/zexianchoo/openplayd/actions/runs/52251949512). No limit was changed, and this failure is not a known limit, so it would still fail the check.
+- **Receiver with the new timing:** `journey` passed 5 of 5 times in both formats, in the same run as Chrome's. The table above was measured with 6.5 s. The complete Chrome matrix was not repeated after the change.
+
+**Task 2.3, YouTube's own web player, December 28, 2026.** Anonymous headless Chrome 159 on macOS, Big Buck Bunny and Sintel. No control reached openplayd, and this says nothing about AirPlay. The Mac was busy, load 21 to 24 on 8 cores.
+
+| Step | Result | First new picture after | Longest gap, pictures / sound |
+| --- | --- | --- | --- |
+| Start | Pass | 0.12 s | 0.30 / 0.25 s |
+| Pause and resume | Pass | 0.04 s | 0.03 / 0.06 s |
+| Seek forward, backward | Pass | 0.02 s | 0.13 / 0.06 s |
+| Four seeks | Pass | 0.05 s | 0.10 / 0.06 s |
+| Scrub | Pass | 0.05 s | 0.07 / 0.06 s |
+| Next film, then seek | Pass | 0.06 s after the seek | 0.05 / 0.06 s |
+| Run dry offline, then recover | Pass | 1.51 s after the network returned | 0.08 / 0.06 s |
+| Seek to 300 s | **Blocked** | YouTube: "Something went wrong" | Not tested |
+
+Independent QA got the same results with its own copy of the last three steps. It also found that the unchanged script took Sintel's motionless opening for a freeze. The script now judges that film from 4 s on.
 
 No iPhone, native YouTube app, `ffplay` window, display, speaker or Dell was involved. Task 3.2 remains open.
 
