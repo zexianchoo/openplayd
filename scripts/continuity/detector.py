@@ -13,6 +13,7 @@ NEAR = 1
 APART = 1  # Between the first picture and the first sound at a target
 SYNC = .15
 AFTER = 5
+TAIL = .25  # What played before a request may still come out for so long.
 STEP = .02  # Sound readings of one frozen window differ by less than this.
 
 
@@ -118,13 +119,24 @@ def first_at(trace, kind, clip, target, start, end):
     return None
 
 
+def shown_since(trace, asked, end):
+    """The pictures from `asked` on, without the last ones of what already played. Those may
+    still come out for a moment, and only count as such if they continue it in step."""
+    shown = trace.window('video', asked, end)
+    for t0, playing, media in trace.window('video', asked - TAIL, asked)[-1:]:
+        while shown and shown[0][0] < asked + TAIL and shown[0][1] == playing \
+                and abs(shown[0][2] - media - (shown[0][0] - t0)) < .1:
+            shown = shown[1:]
+    return shown
+
+
 def check_settled(trace, clip, target, asked, end, length, within=SETTLE):
     """The last request (seek, resume or start) at `asked` reached `target` and played on
     until `end` or the end of the clip. Returns what was measured."""
     first = first_at(trace, 'video', clip, target, asked, asked + within)
     heard = first_at(trace, 'audio', clip, target, asked, asked + within)
     if not first or not heard:
-        seen = [p[1:] for p in trace.window('video', asked, asked + within)][-1:]
+        seen = [p[1:] for p in shown_since(trace, asked, asked + within)][-1:]
         fail(f'no {"sound" if first else "picture"} at the target in time', target=target,
              within=within, last_seen=seen or 'nothing')
     if abs(heard[0] - first[0]) > APART:
@@ -231,6 +243,22 @@ def self_test():
         for kind in ('video', 'audio'):
             alike.add(kind, 100 + i / 25, 'a', 30 + i / 25)
     judge(alike, 30.)
+
+    def missed(*late, clip='a'):
+        """Plays until a seek to 60 at 100, then shows only these (seconds after it, media)."""
+        made = Trace()
+        for i in range(25):
+            made.add('video', 99 + i / 25, 'a', 5.5 + i / 25)
+        for t, media in late:
+            made.add('video', 100 + t, clip, media)
+        return fails('no picture at the target in time', lambda: judge(made, 60.))
+    # The last pictures from before the seek can come out just after it. Nothing else can.
+    assert 'last_seen nothing' in missed()
+    assert 'last_seen nothing' in missed((.01, 6.5), (.05, 6.54))
+    assert "last_seen [('a', 7.5)]" in missed((.01, 6.5), (1., 7.5))  # Plays on
+    assert "last_seen [('a', 6.5)]" in missed((1., 6.5))  # Comes back later
+    assert "last_seen [('a', 30.0)]" in missed((.01, 30.))  # Another place
+    assert "last_seen [('b', 6.5)]" in missed((.01, 6.5), clip='b')
     check_paused(trace(lambda t: 8., quiet), 'a', 101, 119, 8)
     check_paused(trace(lambda t: 60. if t < 2 else 8., quiet), 'a', 101, 119, 8)
     fails('video moved while paused', lambda: check_paused(trace(), 'a', 101, 119))

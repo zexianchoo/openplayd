@@ -25,6 +25,11 @@ RATE = 44_100
 SETTLE = 10  # A public network, unlike the 3 seconds allowed on loopback.
 PLAY = 8
 LOUD = 30  # Peak of 32767
+MOVES = 4  # Sintel opens with 2.9 s of one unchanging picture, which looks like a freeze.
+
+
+class Refused(Exception):
+    """YouTube did not serve this part. Neither a pass nor a failure of playback."""
 
 
 class Player:
@@ -133,12 +138,20 @@ def steps(player, network):
         asked = time.time()
         player.page.evaluate("id => document.querySelector('#movie_player').loadVideoById(id)",
                              player.film)
-        result = player.judge(0, asked)
+        result = f'from {MOVES} s in, ' + player.judge(MOVES, asked, within=SETTLE + MOVES)
         playing = player.page.evaluate(
             "document.querySelector('#movie_player').getVideoData().video_id")
         if playing != player.film:
             fail('another clip plays')
         return result + ' / ' + player.judge(18, player.do(seek, 18))
+
+    def far():
+        try:
+            return player.judge(300, player.do(seek, 300), within=20)
+        except Failure as failure:
+            if said := player.notice():
+                raise Refused(f'YouTube says "{said}"') from failure
+            raise
 
     def outage():
         """Plays until the buffer runs dry, then lets the player recover by itself."""
@@ -173,7 +186,7 @@ def steps(player, network):
     yield 'scrub', scrub
     yield 'next film, then seek', following
     yield 'run dry offline, then recover', outage
-    yield 'seek far beyond the buffer', lambda: player.judge(300, player.do(seek, 300), within=20)
+    yield 'seek far beyond the buffer', far  # Last, because a refusal ends the session.
 
 
 def main():
@@ -198,6 +211,10 @@ def main():
                 if slept() > 1:
                     fail('the computer slept', seconds=slept())
                 print(f'PASS {name}: {result}', flush=True)
+            except Refused as refusal:
+                print(f'BLOCKED {name}: {refusal}. Not tested, the steps before it passed.')
+                print("This is YouTube's own web player only. It never reaches openplayd.")
+                sys.exit(2)
             except (Failure, Error) as error:
                 # A browser error can contain addresses.
                 reason = error if isinstance(error, Failure) else type(error).__name__

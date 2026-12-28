@@ -73,7 +73,7 @@ def ffmpeg(*args, data=None):
 
 
 def build(folder, clip, plant=None, seconds=None):
-    """Writes NAME.mp4 and NAME/master.m3u8 and returns NAME."""
+    """Writes NAME.mp4 and NAME/master.m3u8, for clip a also NAME-6s/ with longer segments."""
     name = f'clip-{clip}' + (f'-{plant}' if plant else '')
     seconds = seconds or (PLANT_SECONDS if plant else SECONDS[clip])
     count = seconds * FPS
@@ -93,25 +93,32 @@ def build(folder, clip, plant=None, seconds=None):
            '-map', '[v]', '-map', '[s]', '-fps_mode', 'passthrough', '-c:v', 'libx264',
            '-threads', 2, '-preset', 'veryfast', '-bf', 0, '-g', FPS, '-sc_threshold', 0,
            '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', mp4, data=rows)
-    hls = Path(folder) / name
-    hls.mkdir()
-    ffmpeg('-i', mp4, '-c', 'copy', '-f', 'hls', '-hls_time', 2, '-hls_playlist_type', 'vod',
-           '-hls_segment_filename', hls / 's%03d.ts', hls / 'media.m3u8')
     # The MP4's average rate, which is close to every segment's.
     bandwidth = mp4.stat().st_size * 8 // seconds * 3 // 2
-    (hls / 'master.m3u8').write_text(
-        '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH='
-        f'{bandwidth},RESOLUTION=320x180,CODECS="avc1.64000d,mp4a.40.2"\nmedia.m3u8\n')
+    for cut, length in (('', 2), ('-6s', 6))[:2 if clip == 'a' and not plant else 1]:
+        hls = Path(folder) / (name + cut)
+        hls.mkdir()
+        ffmpeg('-i', mp4, '-c', 'copy', '-f', 'hls', '-hls_time', length,
+               '-hls_playlist_type', 'vod',
+               '-hls_segment_filename', hls / 's%03d.ts', hls / 'media.m3u8')
+        (hls / 'master.m3u8').write_text(
+            '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH='
+            f'{bandwidth},RESOLUTION=320x180,CODECS="avc1.64000d,mp4a.40.2"\nmedia.m3u8\n')
     return name
+
+
+def tone(clip, second, count):
+    """`count` samples of a clip's sound, from `second` on."""
+    base = START_HZ[clip]
+    return array('h', (int(9000 * math.sin(2 * math.pi * (base * t + SWEEP / 2 * t * t)))
+                       for t in (second + i / RATE for i in range(count)))).tobytes()
 
 
 def check_codec():
     """The sound reading must be exact enough to judge 150 ms."""
-    for clip, base in START_HZ.items():
+    for clip in START_HZ:
         for second in (0, 7.31, SECONDS[clip] - 1):
-            tone = array('h', (int(9000 * math.sin(2 * math.pi * (base * t + SWEEP / 2 * t * t)))
-                               for t in (second + i / RATE for i in range(WINDOW))))
-            found = read_tone(tone)
+            found = read_tone(array('h', tone(clip, second, WINDOW)))
             assert found and found[0] == clip and abs(found[1] - second - .02) < .02, (clip, found)
         assert all(read_marker(marker(clip, n)) == (clip, n / FPS) for n in range(3000))
     assert read_tone(array('h', bytes(2 * WINDOW))) is None

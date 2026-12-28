@@ -5,6 +5,7 @@ receiver fetches and decodes from the origin itself. Its two outputs hand every 
 and sound over instead of showing them, so a display and speakers are not covered.
 """
 import json
+import os
 import plistlib
 import queue
 import struct
@@ -13,7 +14,7 @@ import threading
 import time
 
 from .detector import Trace, fail
-from .fixtures import read_marker, read_sound
+from .fixtures import RATE, WINDOW, read_marker, read_sound
 
 FEATURES = 'direct'
 ROOT = __file__.rsplit('/scripts/', 1)[0]
@@ -29,6 +30,28 @@ def build():
                 and (found := message.get('executable')))
 
 
+class Speaker:
+    """Times sound as a speaker plays it: after everything before it, and never before it
+    arrived. If the receiver is late, the speaker runs out and all later sound is late too."""
+
+    def __init__(self):
+        self.end, self.start, self.held = 0, 0, b''
+
+    def hear(self, t, payload):
+        """Yields (wall time, clip, media seconds) for mono sound that arrived at `t`."""
+        if t > self.end:
+            self.end, self.start, self.held = t, t, b''
+        self.held += payload  # Small writes are joined to fill whole windows.
+        self.end += len(payload) / 2 / RATE
+        used = 0
+        for at, found in read_sound(self.held):
+            used += 2 * WINDOW
+            if found:
+                yield self.start + at, *found
+        self.held = self.held[used:]
+        self.start += used / 2 / RATE
+
+
 class Receiver:
     name = 'openplayd with a simulated paired sender'
     limits = {}
@@ -37,10 +60,12 @@ class Receiver:
         self.origin, self.trace, self.version = origin, Trace(), 'loopback only, never advertised'
         self.records, self.replies = queue.SimpleQueue(), queue.Queue()
         self.notices, self.opened, self.closed, self.info = [], 0, [], {}
+        self.speaker = Speaker()
         self.child = subprocess.Popen([program, origin.url.removeprefix('http://')],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         threading.Thread(target=self._read, daemon=True).start()
         self._reply()
+        self.idle = self.workers()
 
     def _read(self):
         """Never waits for the case, so a slow check cannot hold up the receiver."""
@@ -83,6 +108,22 @@ class Receiver:
     def open_outputs(self):
         return self.opened - len(self.closed)
 
+    def workers(self):
+        """(threads, child processes) of the receiver, counted by the system, not by itself.
+        A child that ended but was never waited for counts too."""
+        pid = str(self.child.pid)
+
+        def ps(*options):
+            return subprocess.run(['ps', *options], stdout=subprocess.PIPE, text=True,
+                                  check=True).stdout.split('\n')
+        tasks = f'/proc/{pid}/task'
+        threads = len(os.listdir(tasks) if os.path.isdir(tasks) else ps('-M', '-p', pid)[1:-1])
+        return threads, sum(parent.strip() == pid for parent in ps('-A', '-o', 'ppid='))
+
+    def left_over(self):
+        """(threads, child processes) beyond those from before the first film."""
+        return tuple(now - idle for now, idle in zip(self.workers(), self.idle))
+
     def status(self):
         info = self.info
         if 'error' in info:
@@ -102,27 +143,14 @@ class Receiver:
                 if found := read_marker(sum((b > 127) << i for i, b in enumerate(payload))):
                     self.trace.add('video', t, *found)
             elif kind == b'a':
-                self._hear(t, payload)
+                for heard in self.speaker.hear(t, payload):
+                    self.trace.add('audio', *heard)
             elif kind == b'n':
                 self.notices.append((t, payload.decode()))
             elif kind == b'o':
                 self.opened += 1
             else:
                 self.closed.append((t, payload.decode()))
-
-    def _hear(self, t, payload):
-        """Small writes are joined to fill whole windows, unless time passed in between."""
-        start, held = getattr(self, 'held', (t, b''))
-        if held and abs(start + len(held) / 2 / 44_100 - t) > .15:
-            start, held = t, b''
-        held = held + payload if held else payload
-        start = start if len(held) > len(payload) else t
-        used = 0
-        for at, found in read_sound(held):
-            used += 2 * 1764
-            if found:
-                self.trace.add('audio', start + at, *found)
-        self.held = start + used / 2 / 44_100, held[used:]
 
     def wait(self, seconds):
         end = time.time() + seconds

@@ -2,11 +2,12 @@
 judge the pictures and sound that come out. See docs in openspec/changes/
 implement-direct-airplay-playback/harness.md. No window, sound, LAN or public network.
 
---self-test needs only Python. The rest needs FFmpeg with libx264, and
+--self-test needs only Python 3.10 or later. The rest needs FFmpeg with libx264, and
 --player chrome needs Google Chrome and Playwright. Chrome is a reference that checks
 this harness. Only --player receiver can say anything about openplayd.
 """
 import argparse
+from collections import Counter
 import contextlib
 import http.client
 import io
@@ -16,6 +17,7 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 import time
 
 from continuity import detector, fixtures
@@ -42,11 +44,18 @@ class Case:
     def path(self, name):
         return f'{name}.mp4' if self.form == 'mp4' else f'{name}/master.m3u8'
 
-    def open(self, clip='a', plant=None):
+    def open(self, clip='a', plant=None, cut=''):
+        """`cut` names a variant with other HLS segments."""
         self.clip = clip
         self.length = PLANT_SECONDS if plant else SECONDS[clip]
         self.origin.seconds = self.length
-        return self.player.open(self.path(f'clip-{clip}' + (f'-{plant}' if plant else '')))
+        return self.player.open(self.path(f'clip-{clip}' + (f'-{plant}' if plant else '') + cut))
+
+    def rate(self, cut=''):
+        """Bytes per second of clip a in this format."""
+        folder = self.origin.folder
+        files = [folder / 'clip-a.mp4'] if self.form == 'mp4' else (folder / f'clip-a{cut}').glob('*.ts')
+        return sum(file.stat().st_size for file in files) / SECONDS['a']
 
     def settled(self, target, asked, seconds=AFTER + 1.5, within=SETTLE):
         """Plays on for `seconds`, then checks everything since `asked`."""
@@ -67,6 +76,17 @@ class Case:
                 return time.time() - start
         fail(f'no {"/".join(wanted)} state', after=limit, state=self.player.status())
 
+    def reached(self, asked):
+        """Proves that the fault hit a request made for the seek at `asked`."""
+        if not any(entry['fault'] for entry in self.origin.log if entry['t'] >= asked):
+            fail('the fault never reached this seek, so nothing was tested')
+
+    def starving(self, asked, target):
+        """Also proves that it held the target back until now."""
+        self.reached(asked)
+        if detector.first_at(self.player.trace, 'video', self.clip, target, asked, time.time()):
+            fail('the target showed despite the fault, so nothing was tested', target=target)
+
     def recovered(self, target, asked, seconds=AFTER):
         """The input became healthy again at `asked`."""
         self.settled(target, asked, seconds + RECOVER, RECOVER)
@@ -82,16 +102,22 @@ class Case:
                 fail(f'{kind} after stop', count=len(late))
         if outputs := self.player.open_outputs():
             fail('outputs still open after stop', count=outputs)
+        if (left := self.player.left_over()) and max(left) > 0:
+            fail('workers left after stop', threads=left[0], processes=left[1])
 
 
 # Healthy network
 
 def journey(case):
-    """At least 60 seconds with every kind of seek, then another clip."""
+    """At least 60 seconds with every kind of seek, then another clip.
+
+    Chrome refills an HLS buffer 6.5 s after a seek. A seek within the next few milliseconds
+    can end its playback with an error of its own ("Loaded ranges conflict with media time",
+    7 of 100 times in Chrome 159 on Linux). So the next seek comes after 6 s."""
     case.settled(0, case.open())
-    case.seek(60)  # Forward
-    case.seek(38)  # Backward, then through the part with a motionless background
-    for target, seconds in ((70, 6), (30, 4), (90, 4), (50, 6.5)):  # Four within 14 seconds
+    case.seek(60, 6)  # Forward
+    case.seek(38, 6)  # Backward, then through the part with a motionless background
+    for target, seconds in ((70, 6), (30, 4), (90, 4), (50, 6)):  # Four within 14 seconds
         case.seek(target, seconds)
     for target in (12, 80, 25, 95, 45, 66, 33):  # Scrubbing
         case.player.seek(target)
@@ -129,7 +155,12 @@ def ended(case):
 # Controls for the detector
 
 def healthy(case):
-    case.settled(0, case.open(), PLANT_SECONDS - 4)
+    asked = case.open()
+    case.player.wait(1)
+    if (working := case.player.left_over()) and min(working) < 1:
+        fail('no workers seen during playback, so counting them after a stop proves nothing',
+             threads=working[0], processes=working[1])
+    case.settled(0, asked, PLANT_SECONDS - 4)
 
 
 def pause_control(case):
@@ -170,23 +201,32 @@ def starved(fault, clears=None, target=60):
         asked = case.player.seek(target)
         if clears:
             case.player.wait(clears)
+            case.starving(asked, target)
             case.recovered(target, case.origin.set())
         else:
             wait = fault().value if fault().kind == 'delay' else 0
-            case.settled(target, asked, AFTER + RECOVER + wait, RECOVER + wait)
-        if not any(entry['fault'] for entry in case.origin.log):
-            fail('the fault was never reached')
+            end = case.player.wait(AFTER + RECOVER + wait)
+            case.reached(asked)
+            case.settled(target, asked, end - asked, RECOVER + wait)
     return run
 
 
-def throttled(case):
-    """Too slow for playback during 10 seconds, so it stops and starts."""
-    case.settled(0, case.open())
-    size = (case.origin.folder / 'clip-a.mp4').stat().st_size
-    case.origin.set(Fault('throttle', value=size / SECONDS['a'] * .4))
+def throttled(case, share=.4, lasts=10, cut=''):
+    """Too slow for playback for a while, so it stops and starts. Never a failure, because
+    data keeps arriving."""
+    case.settled(0, case.open(cut=cut))
+    case.origin.set(Fault('throttle', value=case.rate(cut) * share))
     asked = case.player.seek(60)
-    case.player.wait(10)
+    while time.time() < asked + lasts:
+        case.player.wait(.2)
+        if case.player.status() == 'failed':
+            case.reached(asked)
+            fail('gave up although data kept arriving', after=time.time() - asked)
+    case.reached(asked)
     healed = case.origin.set()
+    # Long enough for several segments, so waiting all the time is a failure too.
+    if lasts > 30 and not progress(case.player.trace.window('video', asked, healed), 'a'):
+        fail('no picture although data kept arriving', after=healed - asked)
     end = case.player.wait(AFTER + RECOVER)
     moved = progress(case.player.trace.window('video', asked, end), 'a')
     gaps = [b[0] - a[0] for a, b in zip([(asked, 0), *moved], moved) if b[0] - a[0] > .3]
@@ -204,13 +244,51 @@ def throttled(case):
         fail('resumed elsewhere', media=first[1])
 
 
+def slow(case):
+    """Longer than any time limit of the player."""
+    throttled(case, .7, 35)
+
+
+def slow_long_segments(case):
+    """One segment alone takes 8.6 seconds to arrive."""
+    throttled(case, .7, 35, '-6s')
+
+
+def run_dry(case):
+    """The input goes silent during playback, without a seek, until nothing is left. Twice."""
+    case.settled(0, case.open())
+    waits, backs = [], []
+    for _ in range(2):
+        silent = case.origin.set(Fault('stall'))
+        while True:
+            case.player.wait(.2)
+            now = time.time()
+            stopped, media = progress(case.player.trace.video, case.clip)[-1]
+            if now - stopped > 1.5:
+                break
+            if now - silent > 40:
+                fail('the buffer never ran dry, so nothing was tested')
+        heard = progress(case.player.trace.audio, case.clip)[-1][0]
+        if heard > stopped + 1:
+            fail('sound went on without pictures', seconds=heard - stopped)
+        healed = case.origin.set()
+        case.recovered(media, healed)
+        back = next(t for t, _ in progress(case.player.trace.video, case.clip) if t > healed)
+        waits.append(back - stopped)
+        backs.append(back - healed)
+    case.note = (f'{len(waits)} rebuffers, longest {max(waits):.1f} s, '
+                 f'pictures at most {max(backs):.1f} s after the input recovered')
+
+
 def seek_while_starved(case):
     case.settled(0, case.open())
     case.origin.set(Fault('stall'))
-    case.player.seek(60)
+    first = case.player.seek(60)
     case.player.wait(2)
+    case.starving(first, 60)
     case.player.seek(90)
     case.player.wait(1)
+    case.starving(first, 90)  # A player may hold this request back until the first one ends.
     case.recovered(90, case.origin.set())
 
 
@@ -218,9 +296,10 @@ def pause_while_starved(case):
     """The last request wins, so recovery must not start playback."""
     case.settled(0, case.open())
     case.origin.set(Fault('stall'))
-    case.player.seek(60)
+    asked = case.player.seek(60)
     case.player.wait(1)
     case.player.pause()
+    case.starving(asked, 60)
     healed = case.origin.set()
     end = case.player.wait(RECOVER + 2)
     check_paused(case.player.trace, 'a', healed, end, 60)
@@ -230,8 +309,9 @@ def pause_while_starved(case):
 def stop_while_starved(case):
     case.settled(0, case.open())
     case.origin.set(Fault('stall'))
-    case.player.seek(60)
+    asked = case.player.seek(60)
     case.player.wait(1.5)
+    case.starving(asked, 60)
     case.finish()
     case.origin.set()
     case.settled(0, case.open())  # Reconnect
@@ -241,11 +321,10 @@ def trickle_back(case):
     """One reply for the target only trickles. Coming back later must ask again."""
     case.settled(0, case.open())
     case.origin.set(Fault('trickle', value=2000, count=1))
-    case.player.seek(60)
+    asked = case.player.seek(60)
     case.player.wait(1)
+    case.starving(asked, 60)
     case.seek(20)
-    if not any(entry['fault'] for entry in case.origin.log):
-        fail('the fault was never reached')
     case.settled(60, case.player.seek(60), AFTER + RECOVER, RECOVER)
 
 
@@ -253,9 +332,11 @@ def trickle_seeks(case):
     """Many seeks while every reply trickles must not use up what recovery needs."""
     case.settled(0, case.open())
     case.origin.set(Fault('trickle', value=100))
+    first = time.time()
     for turn in range(20):
         case.player.seek(40 + 3 * turn % 50)
         case.player.wait(.1)
+    case.reached(first)
     healed = case.origin.set()
     case.player.seek(70)
     case.recovered(70, healed)
@@ -267,6 +348,7 @@ def failed_replacement(case):
     case.origin.set(Fault('missing', r'^clip-b'))
     asked = case.open('b')
     case.note = f'failure reported after {case.until(("failed",), TERMINAL):.1f} s'
+    case.reached(asked)
     if late := case.player.trace.window('video', asked + 1, time.time()):
         fail('the old clip kept playing', count=len(late))
     case.origin.set()
@@ -280,6 +362,8 @@ def dead(case):
     case.settled(0, case.open())
     case.origin.set(Fault('stall'))
     asked = case.player.seek(60)
+    case.player.wait(1)
+    case.starving(asked, 60)
     case.until(('failed',), TERMINAL)
     case.note = f'failed after {time.time() - asked:.1f} s'
 
@@ -298,6 +382,9 @@ CASES = {
     'missing-once': starved(lambda: Fault('missing', count=1)),
     'stall-4s': starved(lambda: Fault('stall'), clears=4),
     'throttle': throttled,
+    'slow': slow,
+    'slow-6s-segments': slow_long_segments,
+    'run-dry': run_dry,
     'seek-while-starved': seek_while_starved,
     'pause-while-starved': pause_while_starved,
     'stop-while-starved': stop_while_starved,
@@ -306,11 +393,32 @@ CASES = {
     'failed-replacement': failed_replacement,
     'dead-origin': dead,
 }
+ONLY = {'slow-6s-segments': 'hls'}  # No meaning in the other format
+
+
+def check_speaker():
+    """Sound that arrives 0.1 s late once is late from then on. Early sound has to wait."""
+    from continuity.receiver import Speaker
+    piece = fixtures.RATE // 25
+
+    def heard(arrivals):
+        speaker = Speaker()
+        return [point for n, t in enumerate(arrivals)
+                for point in speaker.hear(t, fixtures.tone('a', n / 25, piece))]
+    for arrivals, late in (([n / 25 for n in range(50)], 0),
+                           ([n / 25 + .1 * (n >= 25) for n in range(50)], .1),
+                           ([n / 25 - .1 * (n >= 25) for n in range(50)], 0)):
+        points = heard([100 + t for t in arrivals])
+        assert len(points) > 45, len(points)
+        found = [t - 100 - media for t, _, media in points]
+        assert all(abs(f) < .03 for f in found[:20]), found
+        assert all(abs(f - late) < .03 for f in found[-20:]), (late, found)
 
 
 def self_test():
     fixtures.check_codec()
     detector.self_test()
+    check_speaker()
     with tempfile.TemporaryDirectory() as folder:
         Path(folder, 'x.mp4').write_bytes(data := os.urandom(100_000))
         origin = Origin(folder, pace=0)
@@ -342,8 +450,32 @@ def self_test():
                 raise AssertionError('not stalled')
             except TimeoutError:
                 pass
+            # Two silences in one transfer both count.
+            link = http.client.HTTPConnection('127.0.0.1', origin.server.server_port, timeout=.3)
+            origin.set(Fault('throttle', value=100_000))
+            link.request('GET', '/x.mp4')
+            slow = link.getresponse()
+            for _ in range(2):
+                origin.set(Fault('stall'))
+                time.sleep(.3)
+                assert origin.log[-1]['fault'] == 'stall'
+                sent = origin.log[-1]['sent']
+                time.sleep(.2)
+                assert 0 < origin.log[-1]['sent'] == sent < len(data)
+                origin.set(Fault('throttle', value=100_000))
+                time.sleep(.2)
+                assert origin.log[-1]['sent'] > sent
+            link.close()
             start = origin.set(Fault('throttle', value=200_000))
             assert get() == (200, data) and time.time() - start > .4
+            # Two transfers share the slow line.
+            start = origin.set(Fault('throttle', value=400_000))
+            both = [threading.Thread(target=get) for _ in range(2)]
+            for one in both:
+                one.start()
+            for one in both:
+                one.join()
+            assert time.time() - start > .4
             # One reply trickles while the next is healthy, also after the fault is gone.
             origin.set(Fault('trickle', value=1000, count=1))
             link = http.client.HTTPConnection('127.0.0.1', origin.server.server_port, timeout=.1)
@@ -383,11 +515,11 @@ def attempt(case, name):
 
 
 def report(player, case, form, name, took, outcome):
-    """Prints one result. Returns whether it is as expected."""
+    """Prints one result. Returns the heading to count it under."""
     known = player.limits.get((form, name))
-    fine = not known and outcome == 'PASS'
-    if known and outcome.startswith(f'FAIL {known}'):
-        outcome, fine = f'KNOWN LIMIT of the reference: {outcome[5:]}', True
+    count = 'passed' if not known and outcome == 'PASS' else 'wrong'
+    if known and outcome == f'FAIL {known}':
+        outcome, count = f'KNOWN LIMIT of the reference: {outcome[5:]}', 'known limits of the reference'
     elif known:
         outcome += ' but a known limit was expected'
     worst = {key: max((abs(m[key]) for m in case.measured if key in m), default=None)
@@ -399,7 +531,7 @@ def report(player, case, form, name, took, outcome):
           + (f'\n     worst ms: {shown}' if shown else '')
           + (f'\n     BUSY MACHINE: load {load:.0f} on {cores} cores, timing is not reliable'
              if load > cores else ''), flush=True)
-    return fine
+    return count
 
 
 def run(options, folder, start_player):
@@ -407,9 +539,10 @@ def run(options, folder, start_player):
         fixtures.build(folder, clip)
     for plant in PLANTS:
         fixtures.build(folder, 'a', plant)
-    wrong, named = 0, False
+    counts, named = Counter(), False
     for form, name in [(f, n) for _ in range(options.runs)
-                       for f in options.formats for n in options.cases]:
+                       for f in options.formats for n in options.cases
+                       if ONLY.get(n, f) == f]:
         for _ in range(TRIES):
             slept, start = detector.sleep_meter(), time.time()
             origin = Origin(folder)
@@ -425,14 +558,15 @@ def run(options, folder, start_player):
                 player.close()
                 origin.close()
             if slept() < 1:
-                wrong += not report(player, case, form, name, took, outcome)
+                counts[report(player, case, form, name, took, outcome)] += 1
                 break
             print(f'{form:4} {name:20} {took:4.0f} s  INVALID, the computer slept for '
                   f'{slept():.0f} s', flush=True)
         else:
-            wrong += 1
+            counts['wrong'] += 1
             print(f'{form:4} {name:20}         NO RESULT after {TRIES} tries', flush=True)
-    return wrong
+    print(', '.join(f'{number} {count}' for count, number in counts.items()))
+    return counts['wrong']
 
 
 def main():
@@ -445,6 +579,8 @@ def main():
     options = parser.parse_args()
     if options.self_test:
         return self_test()
+    if not any(ONLY.get(n, f) == f for f in options.formats for n in options.cases):
+        parser.error('none of these cases exists in this format')
     if options.player == 'receiver' and not (ROOT / 'tests/continuity.rs').exists():
         print('BLOCKED: this tree has no direct playback receiver to test')
         sys.exit(2)

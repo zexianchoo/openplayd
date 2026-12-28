@@ -11,10 +11,11 @@ CHUNK = 8 * 1024
 
 
 class Fault:
-    """`kind` is delay (seconds before the reply), throttle (bytes per second), drop
-    (bytes sent before the connection closes), missing (404), stall (no bytes at all) or
-    trickle (bytes sent before only one more follows every 0.2 s, for the rest of that reply).
-    It hits requests whose path matches `path`, at most `count` of them if given."""
+    """`kind` is delay (seconds before the reply), throttle (bytes per second for all
+    transfers together, as on a slow line), drop (bytes sent before the connection closes),
+    missing (404), stall (no bytes at all) or trickle (bytes sent before only one more
+    follows every 0.2 s, for the rest of that reply). It hits requests whose path matches
+    `path`, at most `count` of them if given."""
 
     def __init__(self, kind, path=r'\.(mp4|ts)$', value=0, count=None):
         self.kind, self.path, self.value, self.left = kind, re.compile(path), value, count
@@ -30,7 +31,7 @@ class Origin:
         self.folder, self.pace, self.burst = Path(folder), pace, burst
         self.seconds = seconds
         self.pages, self.log, self.fault = {}, [], None
-        self.lock, self.closing = threading.Lock(), False
+        self.lock, self.closing, self.free = threading.Lock(), False, 0
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self._handler())
         self.server.daemon_threads = True
         self.url = f'http://127.0.0.1:{self.server.server_port}'
@@ -43,8 +44,14 @@ class Origin:
 
     def set(self, fault=None):
         """Replaces the fault, also for transfers already running. Returns the time."""
-        self.fault = fault
+        self.fault, self.free = fault, 0
         return time.time()
+
+    def _turn(self, rate):
+        """When the shared slow line has carried one more chunk."""
+        with self.lock:
+            self.free = max(self.free, time.time()) + CHUNK / rate
+            return self.free
 
     def _claim(self, path):
         """The fault for a new request, counting it."""
@@ -120,6 +127,8 @@ class Origin:
                 while entry['sent'] < len(data):
                     # A fault set later also hits a transfer that has already begun.
                     now = origin.fault
+                    if fault and fault is not now and fault.kind in ('stall', 'throttle'):
+                        fault = None  # It is over, and the next one counts again.
                     if fault is None and now and now.left is None and now.path.search(path):
                         if now.kind in ('stall', 'throttle', 'drop'):
                             fault, entry['fault'] = now, now.kind
@@ -133,7 +142,8 @@ class Origin:
                         self.connection.close()
                         return
                     if live and fault.kind == 'throttle':
-                        time.sleep(CHUNK / fault.value)
+                        due = origin._turn(fault.value)
+                        self.hold(lambda: time.time() < due and origin.fault is fault)
                     elif path.endswith('.mp4') and origin.pace:
                         due = (entry['sent'] / rate - origin.burst) / origin.pace
                         self.hold(lambda: time.time() - start < due and origin.fault is now)

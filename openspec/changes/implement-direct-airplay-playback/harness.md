@@ -20,12 +20,18 @@ pairing and encryption. The receiver fetches and decodes from the origin itself.
 report every picture and sound instead of showing them, so `ffplay`, a display and speakers are not
 covered. The script builds the driver itself. By itself the driver tests nothing.
 
+Sound is timed as a speaker would play it: after everything before it, and never before the receiver
+delivered it. If the receiver delivers nothing for a moment, the speaker runs out and later sound
+counts as late.
+
 In a tree without the direct receiver this route prints `BLOCKED` and exits with 2.
 
-The routes other than the self-test need FFmpeg with libx264. Reference and YouTube also need
-Google Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--runs N` narrow or
+Every route needs Python 3.10 or later. macOS ships 3.9 as `/usr/bin/python3`, which fails. The
+routes other than the self-test need FFmpeg with libx264. Reference and YouTube also need Google
+Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--runs N` narrow or
 repeat a run. Nothing opens a window, makes a sound, is advertised or, except for YouTube,
 leaves loopback. The YouTube check is manual, anonymous, saves nothing and refuses to run in CI.
+It exits with 2 and prints `BLOCKED` if YouTube refuses the last seek, far beyond the buffer.
 
 CI runs the self-test on all three systems, and `plant-repeat` and `failed-replacement` against the
 receiver on Linux in both formats. The whole matrix does not fit into that job's ten minutes.
@@ -47,19 +53,21 @@ Keep the computer awake, with a laptop open or on power. A case during which it 
 | Sound against picture | 150 ms |
 | Playing again after the input is healthy | 5 s |
 | Explicit failure when no byte ever arrives | 15 s |
-| Stop | 2 s, then no output and no open outputs |
+| Stop | 2 s. One second later no output, no open outputs, and no more threads or child processes than before the first clip |
 
 ## Cases
 
-Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s segments.
+Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s segments, and one variant uses 6 s segments.
 
 | Cases | Requirement |
 | --- | --- |
-| `control-healthy`, `control-pause` | Healthy play and an intentional pause pass |
+| `control-healthy`, `control-pause` | Healthy play and an intentional pause pass. The first also needs the receiver's threads and FFmpeg to be visible during playback, so that finding none after a stop means something |
 | `plant-repeat`, `plant-gap`, `plant-seek` | A picture that repeats or stops while sound goes on is found, also after a seek |
 | `plant-silence` | Sound that stops while the picture goes on is found |
 | `journey` | Forward, backward, four seeks within 14 s, scrubbing, paused and near-end seeks, the end, next clip |
 | `delay`, `drop`, `missing-once`, `stall-4s`, `throttle` | Recovery from a late, cut, refused, stalled or slow input. `throttle` measures how long pictures are missing |
+| `slow`, `slow-6s-segments` | 35 s at 0.7 of the clip's bit rate, longer than any time limit of the player. Pauses are fine. Giving up, or no picture at all, is a failure because data keeps arriving. The second case is HLS only |
+| `run-dry` | The server goes silent twice during playback, without a seek, until no picture is left. Counts rebuffers |
 | `seek-while-starved`, `pause-while-starved`, `stop-while-starved` | The last request wins during a stall. Stop, then reconnect |
 | `trickle-back`, `trickle-seeks` | A reply that delivers one byte at a time. Seek away and back, or 20 seeks before the input heals |
 | `failed-replacement` | The next clip fails, the old one must not keep playing, then go back and seek |
