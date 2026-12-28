@@ -5,6 +5,7 @@ use super::{
 };
 use std::{
     io::{self, Read},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use ureq::{
@@ -77,6 +78,8 @@ impl Resolver for Guard {
 pub struct Fetcher {
     agent: Agent,
     policy: Policy,
+    /// When a source last kept up a useful pace. Shared with renewed fetchers.
+    useful: Arc<Mutex<Instant>>,
 }
 
 /// Fails once a body has nearly stopped. Counts only the time spent waiting for
@@ -85,6 +88,26 @@ struct Paced<R> {
     body: R,
     waited: Duration,
     count: usize,
+    useful: Arc<Mutex<Instant>>,
+    /// Since when `fresh` bytes arrived.
+    since: Instant,
+    fresh: usize,
+}
+
+impl<R> Paced<R> {
+    /// Notes each `LEAST` bytes that took no longer than `QUIET`.
+    fn note(&mut self, count: usize) {
+        if self.since.elapsed() > QUIET {
+            self.since = Instant::now();
+            self.fresh = 0;
+        }
+        self.fresh += count;
+        if self.fresh >= LEAST {
+            self.since = Instant::now();
+            self.fresh = 0;
+            *self.useful.lock().unwrap_or_else(PoisonError::into_inner) = self.since;
+        }
+    }
 }
 
 impl<R: Read> Read for Paced<R> {
@@ -93,6 +116,7 @@ impl<R: Read> Read for Paced<R> {
         let count = self.body.read(buffer)?;
         self.waited += begun.elapsed();
         self.count += count;
+        self.note(count);
         if self.waited >= QUIET {
             if count > 0 && self.count < LEAST {
                 return Err(io::ErrorKind::TimedOut.into());
@@ -134,12 +158,24 @@ impl Fetcher {
         Self {
             agent: Agent::with_parts(config, DefaultConnector::new(), guard),
             policy,
+            useful: Arc::new(Mutex::new(Instant::now())),
         }
     }
 
     /// Another one with the same policy, which outlives a shutdown of this one.
     pub fn renew(&self) -> Self {
-        Self::new(self.policy.clone())
+        Self {
+            useful: self.useful.clone(),
+            ..Self::new(self.policy.clone())
+        }
+    }
+
+    /// How long nothing has arrived at a useful pace, here or in a renewed one.
+    pub fn quiet(&self) -> Duration {
+        self.useful
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
     }
 
     /// Fails every request in progress and every later one.
@@ -199,6 +235,9 @@ impl Fetcher {
                     body: response.into_body().into_reader(),
                     waited: Duration::ZERO,
                     count: 0,
+                    useful: self.useful.clone(),
+                    since: Instant::now(),
+                    fresh: 0,
                 }),
             });
         }
@@ -357,6 +396,26 @@ mod tests {
         for path in ["/404", "/500", "/short"] {
             assert_eq!(read(path, None, 100), Err(Failure::Temporary), "{path}");
         }
+    }
+
+    #[test]
+    fn only_a_useful_pace_counts() {
+        let origin = Origin::new(|path, _| match path {
+            "/steady" => Reply::ok(&[7; 8000]).throttle(4000),
+            _ => Reply::ok(&[7; 8000]).trickle(3000),
+        });
+        let first = fetcher(&origin);
+        let next = first.renew();
+        thread::sleep(Duration::from_millis(200));
+        assert!(first.quiet() >= Duration::from_millis(200));
+        let read = |path| next.read(&origin.target(path), None, 8000);
+        assert!(read("/steady").is_ok());
+        assert!(first.quiet() < Duration::from_millis(1500));
+        let before = first.quiet();
+        let begun = Instant::now();
+        assert_eq!(read("/trickle").unwrap_err(), Failure::Temporary);
+        let taken = begun.elapsed();
+        assert!(first.quiet() >= before + taken);
     }
 
     #[test]

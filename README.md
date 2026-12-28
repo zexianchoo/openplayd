@@ -133,7 +133,7 @@ Leave out `--sound` for silent videos, or [choose the output](#choose-where-soun
 - **What plays:** clear, complete videos over HTTP or HTTPS, as one file (such as MP4) or as HLS. Pictures are converted to 1280x720 at 30 per second.
 - **What is refused:** protected or live videos, speeds other than normal, and addresses on your own network or this computer.
 - **Who controls it:** the sender that started the video. Others are refused until it ends or stops.
-- **When the source fails:** the receiver retries. If nothing new can be shown for 12 seconds, it closes the window and tells the sender that playback failed, instead of leaving a frozen picture. The terminal says why, without naming the video.
+- **When the source fails:** the receiver retries. If the source sends nothing or almost nothing and no new picture can be shown for 12 seconds, it closes the window and tells the sender that playback failed, instead of leaving a frozen picture. On a slow connection that keeps sending, it buffers for up to 60 seconds before it gives up. The terminal says why, without naming the video.
 
 To go back, stop it with Ctrl+C and start your previous receiver. Nothing is saved. The [task list](openspec/changes/implement-direct-airplay-playback/tasks.md) has the test results and what is left.
 
