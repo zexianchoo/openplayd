@@ -12,9 +12,11 @@ pub enum HlsPlayer {
 
 /// A checked direct playback configuration. Default: native relay and original
 /// audio if identified, otherwise the declared default or first rendition.
+/// Encrypted playlists are refused unless explicitly enabled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hls {
     languages: Vec<String>,
+    aes128: bool,
 }
 
 impl Hls {
@@ -52,6 +54,19 @@ impl Hls {
         Ok(result)
     }
 
+    /// Permit authorized AES-128 identity keys for whole MPEG-TS VOD segments.
+    /// Keep the host log level at Info or below during playback: verbose HTTP
+    /// diagnostics can reveal signed URLs and cause the receiver to refuse loads.
+    #[must_use]
+    pub fn with_aes128(mut self) -> Self {
+        self.aes128 = true;
+        self
+    }
+
+    pub(super) fn aes128(&self) -> bool {
+        self.aes128
+    }
+
     /// Smaller is better. Prefer exact tags to regional variants at the same
     /// preference index, and preserve playlist order on ties.
     pub(super) fn rank(
@@ -80,6 +95,19 @@ impl Hls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aes128_requires_explicit_opt_in_and_preserves_preferences() {
+        let hls = Hls::new(HlsPlayer::Native, "es:en").unwrap();
+        assert!(!Hls::default().aes128());
+        assert!(!hls.aes128());
+        let enabled = hls.clone().with_aes128();
+        assert!(enabled.aes128());
+        assert_eq!(
+            enabled.rank("en", false, false),
+            hls.rank("en", false, false)
+        );
+    }
 
     #[test]
     fn no_implicit_backend_switch_or_unbounded_preferences() {

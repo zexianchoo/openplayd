@@ -127,12 +127,12 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 [Change](../play-encrypted-hls/tasks.md) · [T16](testing.md#acceptance-matrix)
 
-- [ ] 17.1 [Select supported encryption](../play-encrypted-hls/specs/hls-identity-playlists/spec.md)
-- [ ] 17.2 [Play bounded whole segments](../play-encrypted-hls/specs/hls-segment-playback/spec.md)
+- [x] 17.1 [Select supported encryption](../play-encrypted-hls/specs/hls-identity-playlists/spec.md)
+- [x] 17.2 [Play bounded whole segments](../play-encrypted-hls/specs/hls-segment-playback/spec.md)
 
 ## 18. M17 Session-bound HLS access
 
 [Change](../scope-hls-key-access/tasks.md) · [T17](testing.md#acceptance-matrix)
 
-- [ ] 18.1 [Restrict key requests](../scope-hls-key-access/specs/hls-key-transport/spec.md)
-- [ ] 18.2 [Isolate playback generations](../scope-hls-key-access/specs/hls-key-lifetime/spec.md)
+- [x] 18.1 [Restrict key requests](../scope-hls-key-access/specs/hls-key-transport/spec.md)
+- [x] 18.2 [Isolate playback generations](../scope-hls-key-access/specs/hls-key-lifetime/spec.md)

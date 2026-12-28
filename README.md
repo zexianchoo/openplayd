@@ -14,7 +14,9 @@
   <a href="docs/receiver-guide.md">Receiver guide</a>
 </p>
 
-Try AirPlay screen mirroring in a window, [receive a stream from FFmpeg](docs/receiver-guide.md#receive-a-local-stream) or [play a local HLS recording](docs/receiver-guide.md#pipe-a-local-hls-playlist-to-a-player). **openplayd** is an independent Rust rewrite of [UxPlay](https://github.com/FDH2/UxPlay). Run it from a terminal or [embed it in a Rust app](#rust-library).
+**openplayd** turns your computer into an AirPlay receiver. Mirror a screen in a window, play a video by URL, or listen to lossless audio without opening a video player.
+
+Run it from a terminal or [embed it in a Rust app](#rust-library). It’s an independent Rust rewrite of [UxPlay](https://github.com/FDH2/UxPlay).
 
 ## Quick start
 
@@ -38,7 +40,7 @@ cargo run --release --locked --features discovery,mirroring -- \
 2. Select it and enter the four-digit PIN from the terminal. If the connection succeeds, your desktop appears in an `ffplay` window.
 3. Press **Ctrl+C** in the terminal to stop.
 
-The [Mac test](docs/receiver-guide.md#what-has-been-tested) used the same computer to send and display the screen. iPhone mirroring is unverified.
+[Check device compatibility](docs/receiver-guide.md#what-has-been-tested) before setting up a dedicated receiver.
 
 <a name="try-it"></a>
 
@@ -72,6 +74,8 @@ Content-Length: 0
 
 Stop the listener with **Ctrl+C**. If port 7000 is busy, run `cargo run --locked -- --port 0` and replace `7000` in the Python example with the printed port.
 
+Want to try playback without an Apple device? [Stream from FFmpeg](docs/receiver-guide.md#receive-a-local-stream) or [play a local HLS recording](docs/receiver-guide.md#pipe-a-local-hls-playlist-to-a-player).
+
 ## Receiver modes
 
 ![Mirrored screen, video URL or ALAC stream → paired openplayd session → video frames or PCM audio](docs/assets/routes.svg)
@@ -79,10 +83,10 @@ Stop the listener with **Ctrl+C**. If port 7000 is busy, run `cargo run --locked
 | Goal | Mode | What to expect |
 | :--- | :--- | :--- |
 | Show a screen | [`--mirror`](docs/receiver-guide.md#try-screen-mirroring) | H.264 video in a window, with optional sound. |
-| Play a video by URL | [`--direct`](docs/receiver-guide.md#try-playing-videos-directly) | A complete file or HLS video. No watch pages, live streams, DRM or private network URLs. |
+| Play a video by URL | [`--direct`](docs/receiver-guide.md#try-playing-videos-directly) | A complete file or HLS video, including [opt-in AES-128](docs/receiver-guide.md#encrypted-hls). No watch pages, live streams or DRM. |
 | Listen without video | [`--music`](docs/receiver-guide.md#standalone-music) | Real-time ALAC in 44.1 kHz stereo. Optional cover art in a Unix terminal. |
 
-Direct video and music have only been tested with simulated senders. [Compare test results by mode](docs/receiver-guide.md#what-has-been-tested).
+**Compatibility:** iPhone support is unverified. Direct video and music have been tested with simulated senders only. [See results by mode](docs/receiver-guide.md#what-has-been-tested).
 
 Pairings are temporary by default. To keep them across restarts, [set up persistent pairing](docs/receiver-guide.md#persistent-pairing).
 

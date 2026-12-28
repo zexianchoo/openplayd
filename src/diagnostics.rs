@@ -69,7 +69,7 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(feature = "direct")]
         writeln!(
             out,
-            "  Direct HLS: [--hls-player native] [--lang original|fr:es:en]  Overrides LANGUAGE"
+            "  Direct HLS: [--hls-aes128] [--hls-player native] [--lang original|fr:es:en]  Overrides LANGUAGE"
         )?;
         #[cfg(feature = "pairing")]
         writeln!(

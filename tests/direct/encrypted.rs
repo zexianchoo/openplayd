@@ -171,6 +171,70 @@ fn encrypted_hls_replacement_cannot_reuse_an_expired_key() {
 }
 
 #[test]
+fn encrypted_hls_verbose_host_logging_refuses_before_contact() {
+    // The log facade is process-global. Never change it under another test.
+    const CHILD: &str = "OPENPLAYD_TEST_VERBOSE_HOST";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "encrypted::encrypted_hls_verbose_host_logging_refuses_before_contact",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let origin = Origin::new(|_, _| Reply::status(403));
+    let home = configured(&[&origin], Hls::default().with_aes128());
+    let mut phone = home.phone();
+    log::set_max_level(log::LevelFilter::Trace);
+    refused(
+        &mut phone,
+        &home.room,
+        &origin.url("/film.m3u8?token=fixture"),
+    );
+    assert_eq!(home.room.failed(), Some(Reason::Denied));
+    assert!(origin.hits().is_empty());
+    assert_eq!(log::max_level(), log::LevelFilter::Trace);
+}
+
+#[test]
+fn encrypted_hls_stop_while_authorizing_releases_output_and_allows_replay() {
+    let files = fixtures();
+    let (signal, started) = mpsc::channel();
+    let first = AtomicBool::new(true);
+    let origin = Origin::new(move |path, _| match path {
+        FIRST if first.swap(false, Ordering::SeqCst) => {
+            signal.send(()).unwrap();
+            Reply::hang()
+        }
+        FIRST => Reply::ok(&KEYS[0].to_be_bytes()),
+        NEXT => Reply::ok(&KEYS[1].to_be_bytes()),
+        _ => files
+            .get(path)
+            .map_or_else(|| Reply::status(404), |data| Reply::ok(data)),
+    });
+    let home = configured(&[&origin], Hls::default().with_aes128());
+    let mut phone = home.phone();
+    let url = origin.url("/sealed.m3u8");
+    assert_eq!(phone.play(&url, 0.0), 200);
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    let stop = Instant::now();
+    phone.channel.stop_playback().unwrap();
+    assert!(stop.elapsed() < Duration::from_secs(2));
+    assert_eq!(home.room.open.load(Ordering::SeqCst), 0);
+    assert_eq!(home.room.count(), 0);
+    assert_eq!(home.room.samples.load(Ordering::SeqCst), 0);
+    assert!(phone.info().is_idle);
+    assert_eq!(phone.play(&url, 0.0), 200);
+    assert!(home.room.expect(0, 5)[0] <= 2);
+    assert_eq!(home.room.failed(), None);
+    phone.channel.stop_playback().unwrap();
+}
+
+#[test]
 fn encrypted_hls_is_off_by_default_and_never_fetches_drm_keys() {
     let files = fixtures();
     let origin = Origin::new(move |path, _| {

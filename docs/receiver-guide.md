@@ -140,12 +140,27 @@ cargo run --release --locked --features direct -- --direct --bind 192.168.1.42:7
 
 Enter the four-digit PIN from the terminal on the sending device. By default, openplayd remembers paired senders until it stops. Omit `--sound` for video only, or [choose the output](#choose-where-sound-plays). To allow mirroring as well, use `--mirror --bind 192.168.1.42:7000 --direct --sound` after the `--`.
 
-- **What plays:** clear, complete videos over HTTP or HTTPS, as one file (such as MP4) or as HLS. The default output is 1280x720 at 30 pictures per second.
-- **What is refused:** protected or live videos, speeds other than normal, and addresses on your own network or this computer.
+- **What plays:** complete files (such as MP4) and on-demand HLS over HTTP or HTTPS. By default, media must be unencrypted. The default output is 1280x720 at 30 pictures per second.
+- **What is refused:** DRM, live videos, playback speeds other than normal and unapproved local addresses.
 - **Who controls it:** the sender that started the video. Others are refused until it ends or stops unless `--takeover` is enabled.
 - **When the source fails:** the receiver retries. If the source sends nothing or almost nothing and no new picture can be shown for 12 seconds, it closes the window and tells the sender that playback failed, instead of leaving a frozen picture. On a slow connection that keeps sending, it buffers for up to 60 seconds before it gives up. The terminal says why, without naming the video.
 
 Press **Ctrl+C** to stop, then start your previous receiver. This example never saves pairings to disk or records video.
+
+### Encrypted HLS
+
+If your provider supplies an authorized AES-128 HLS stream, add `--hls-aes128` to direct mode:
+
+```sh
+cargo run --release --locked --features direct -- \
+  --direct --bind 192.168.1.42:7000 --sound --hls-aes128
+```
+
+Use a complete playlist with whole MPEG-TS (`.ts`) segments and identity keys. The media playlist, encrypted segments and key must use HTTPS. The key must come from the same origin as the media playlist. Encrypted segments and keys cannot redirect. Key rotation and signed key URLs work without copying cookies or passwords. If access expires, start the video again with a fresh URL.
+
+This does not support DRM, SAMPLE-AES, encrypted byte ranges or encrypted fragmented MP4. The local `--hls` command still accepts only clear recordings.
+
+In Rust, pass `openplayd::direct::Hls::default().with_aes128()` to `Receiver::with_direct_hls` on the native receiver. Keep the host’s maximum log level at Info or lower throughout playback: verbose HTTP logs can expose signed addresses, so this option refuses to load videos at Debug or Trace.
 
 ## Try it on a Debian 13 TV computer
 

@@ -174,6 +174,7 @@ pub fn playback_options(
 ) -> Result<openplayd::direct::Hls, ()> {
     use openplayd::direct::{Hls, HlsPlayer};
     let mut player = None;
+    let mut aes128 = false;
     let mut tags = None;
     let mut i = 2;
     while i < args.len() {
@@ -194,7 +195,12 @@ pub fn playback_options(
                     _ => return Err(()),
                 });
             }
-            Some("--hls-player" | "--lang") => return Err(()),
+            Some("--hls-aes128") if direct && !aes128 => {
+                aes128 = true;
+                args.remove(i);
+                continue;
+            }
+            Some("--hls-player" | "--lang" | "--hls-aes128") => return Err(()),
             _ => {
                 i += 1;
                 continue;
@@ -203,8 +209,9 @@ pub fn playback_options(
         args.drain(i..=i + 1);
     }
     let player = player.unwrap_or_default();
+    let configure = |hls: Hls| if aes128 { hls.with_aes128() } else { hls };
     if let Some(tags) = tags {
-        return Hls::new(player, &tags).map_err(|_| ());
+        return Hls::new(player, &tags).map(configure).map_err(|_| ());
     }
     // Invalid or unrelated locale settings must not disable a receiver.
     if direct && let Some(value) = language.filter(|s| s.len() <= 527) {
@@ -219,10 +226,10 @@ pub fn playback_options(
             .collect::<Vec<_>>()
             .join(":");
         if let Ok(hls) = Hls::new(player, &tags) {
-            return Ok(hls);
+            return Ok(configure(hls));
         }
     }
-    Hls::new(player, "original").map_err(|_| ())
+    Hls::new(player, "original").map(configure).map_err(|_| ())
 }
 
 #[cfg(test)]
@@ -259,6 +266,17 @@ mod tests {
             assert!(parse(bad, true).is_err());
         }
         assert!(parse("--lang original", false).is_err());
+        assert!(parse("--hls-aes128", false).is_err());
+        assert!(parse("--hls-aes128 --hls-aes128", true).is_err());
+        for (options, tags) in [
+            ("--hls-aes128", "de-DE"),
+            ("--lang fr --hls-aes128 --sound", "fr"),
+        ] {
+            assert_eq!(
+                parse(options, true).unwrap(),
+                Hls::new(HlsPlayer::Native, tags).unwrap().with_aes128()
+            );
+        }
     }
 
     use super::*;

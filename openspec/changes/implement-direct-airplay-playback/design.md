@@ -24,7 +24,8 @@ Requests and events follow UxPlay `026f9ba` and cidermill-airplay 0.10.0. No App
 | Seekable clear file over HTTP or HTTPS that FFmpeg decodes | Plays |
 | Clear, complete HLS with TS or fragmented MP4 segments, separate sound, and YouTube's condensed URLs | Plays |
 | Playlists supplied by the sender, with media over HTTP or HTTPS | Plays |
-| Encrypted or DRM-protected HLS, live or event playlists | Refused with an error |
+| AES-128 identity HLS | Clear-only by default. See [M16](../play-encrypted-hls/design.md) and [M17](../scope-hls-key-access/design.md) for opt-in, authorized VOD restrictions. |
+| Other encrypted HLS, DRM, live or event playlists | Refused with an error |
 | Private, loopback, link-local or metadata address, or this computer, also after a redirect, inside a playlist or by name | Refused before any connection |
 
 Only the sender that started a video controls it. Its other connections may too. Closing the connection that sent `/play` stops the video, so nothing plays on without a sender. Another sender gets 403 for commands and 503 for `/play` until the video ends, fails or stops.
