@@ -109,11 +109,15 @@ class Case:
 # Healthy network
 
 def journey(case):
-    """At least 60 seconds with every kind of seek, then another clip."""
+    """At least 60 seconds with every kind of seek, then another clip.
+
+    Chrome refills an HLS buffer 6.5 s after a seek. A seek within the next few milliseconds
+    can end its playback with an error of its own ("Loaded ranges conflict with media time",
+    7 of 100 times in Chrome 159 on Linux). So the next seek comes after 6 s."""
     case.settled(0, case.open())
-    case.seek(60)  # Forward
-    case.seek(38)  # Backward, then through the part with a motionless background
-    for target, seconds in ((70, 6), (30, 4), (90, 4), (50, 6.5)):  # Four within 14 seconds
+    case.seek(60, 6)  # Forward
+    case.seek(38, 6)  # Backward, then through the part with a motionless background
+    for target, seconds in ((70, 6), (30, 4), (90, 4), (50, 6)):  # Four within 14 seconds
         case.seek(target, seconds)
     for target in (12, 80, 25, 95, 45, 66, 33):  # Scrubbing
         case.player.seek(target)
