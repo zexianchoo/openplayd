@@ -38,6 +38,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak, continuity harness self-test, feature checks and the Debian 13 trial artifact |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
+| `openspec/changes/add-receiver-parity/` | Proposed M10 contracts for persistent trust, standalone ALAC, artwork, session volume and video profiles, with separate T10 device checks |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
 | `src/config.rs` | Default loopback, opt-in discovery and separate native, mirror and direct argument parsing, capability and admission limits, CLI tests |

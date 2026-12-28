@@ -64,3 +64,13 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 - [ ] 10.1 Integrate [native mirror negotiation and synchronized output](../implement-m9-mirroring/specs/mirror-session/spec.md) after M8. Reject unsupported routes, recover from format changes and release both outputs on failure. The opt-in `--mirror` mode is merged with video and optional sound. Format changes are handled but have only been tested with a simulated sender. `--sound DEVICE` selects the sound output, and has only been checked with silence. The shared clock is not built. [Progress](../implement-m9-mirroring/tasks.md).
 - [ ] 10.2 Qualify [physical mirroring](../implement-m9-mirroring/specs/mirror-device/spec.md) on both sender families. Measure speaker and display timing, interruption, stop and reconnect. One Mac has mirrored to `--mirror` in short runs, and has sent sound to a test build, on December 25, 2026. No iPhone has mirrored. This does not meet T9. [Evidence](../implement-m9-mirroring/tasks.md#evidence). Track [direct YouTube AirPlay](../qualify-youtube-playback/tasks.md#2-direct-sender) separately.
+
+## 11. M10 Receiver parity
+
+[Proposal](../add-receiver-parity/proposal.md) · [Tasks and evidence](../add-receiver-parity/tasks.md) · [T10](testing.md#acceptance-matrix). All five are proposed, not shipped.
+
+- [ ] 11.1 [Remember trusted senders](../add-receiver-parity/specs/persistent-pairing/spec.md) across restarts with fresh authorization and revocation.
+- [ ] 11.2 [Play standalone ALAC](../add-receiver-parity/specs/standalone-alac/spec.md) without video and verify lossless decode before gain.
+- [ ] 11.3 [Display now-playing metadata and artwork](../add-receiver-parity/specs/now-playing-artwork/spec.md) only for the current track and owner.
+- [ ] 11.4 [Apply native sender volume](../add-receiver-parity/specs/sender-volume/spec.md) with mute, limits and accurate readback independent of system volume.
+- [ ] 11.5 [Configure video profiles](../add-receiver-parity/specs/video-profiles/spec.md) and verify actual negotiation, geometry, timing and decoder selection.
