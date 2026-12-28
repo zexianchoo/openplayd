@@ -17,6 +17,7 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 import time
 
 from continuity import detector, fixtures
@@ -436,6 +437,14 @@ def self_test():
             link.close()
             start = origin.set(Fault('throttle', value=200_000))
             assert get() == (200, data) and time.time() - start > .4
+            # Two transfers share the slow line.
+            start = origin.set(Fault('throttle', value=400_000))
+            both = [threading.Thread(target=get) for _ in range(2)]
+            for one in both:
+                one.start()
+            for one in both:
+                one.join()
+            assert time.time() - start > .4
             # One reply trickles while the next is healthy, also after the fault is gone.
             origin.set(Fault('trickle', value=1000, count=1))
             link = http.client.HTTPConnection('127.0.0.1', origin.server.server_port, timeout=.1)
