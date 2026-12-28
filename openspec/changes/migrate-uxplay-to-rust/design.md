@@ -6,7 +6,7 @@ The Rust code replaces openplayd's Go probe, not upstream C. M0 adds `src/config
 
 ## Goals / Non-Goals
 
-Preserve sender-visible semantics for supported flows and make cleanup, time and error paths deterministic. Keep the Rust core testable without a display, network multicast or native codecs. Do not port generated parsers, foreign thread shims, protected content handling or every CLI switch. CLI compatibility and feature negotiation are separate decisions.
+Preserve sender-visible semantics for supported flows and make cleanup, time and error paths deterministic. Keep the Rust core testable without a display, network multicast or native codecs. Target the [complete stable feature set](parity.md) through the public Rust library and a CLI that consumes it. Match observable behavior, not implementation details or necessarily option spelling. Do not port generated parsers, foreign thread shims or protected content handling.
 
 ## Decisions
 

@@ -1,5 +1,16 @@
 ## ADDED Requirements
 
+### Requirement: Complete upstream coverage
+The project SHALL track each supported feature of the pinned stable UxPlay release, including platform-specific and optional functionality. A feature SHALL NOT be counted as matched solely because its configuration is accepted or a nearby capability works.
+
+#### Scenario: Verify a release claim
+- **WHEN** a feature is proposed for the compatibility report
+- **THEN** its entry identifies the reference behavior, tested library and CLI paths, platform, backend, comparison result and any missing device evidence
+
+#### Scenario: Missing or changed upstream behavior
+- **WHEN** a feature has no equivalent, lacks required evidence or changes during a reference update
+- **THEN** the inventory records an open gap until requalified and the project does not claim complete parity
+
 ### Requirement: Traceable migration evidence
 Each migrated responsibility SHALL have a source revision, Rust destination, license review and repeatable acceptance case. Reference comparisons SHALL identify intentional differences.
 

@@ -1,6 +1,6 @@
 ## Why
 
-A TV receiver should remember a trusted phone after a restart, play music without mirroring a screen, show the correct cover, and respond to the sender's volume buttons. A fixed video format also leaves capable displays underused. The [pinned UxPlay baseline](../migrate-uxplay-to-rust/design.md) exposes these choices. This proposal targets those five gaps, not full UxPlay compatibility. AOC Media is an optional extension, not a requirement for standalone receiver parity.
+A TV receiver should remember a trusted phone after a restart, play music without mirroring a screen, show the correct cover, and respond to the sender's volume buttons. A fixed video format also leaves capable displays underused. The [pinned UxPlay baseline](../migrate-uxplay-to-rust/design.md) exposes these choices. This milestone covers five gaps in the [full upstream parity roadmap](../migrate-uxplay-to-rust/parity.md). Implement these in the Rust library and use the same behavior from the standalone CLI.
 
 ## What Changes
 
@@ -18,8 +18,6 @@ A TV receiver should remember a trusted phone after a restart, play music withou
 - `sender-volume`: [11.4](specs/sender-volume/spec.md), acknowledged per-session gain and mute.
 - `video-profiles`: [11.5](specs/video-profiles/spec.md), negotiated mirror settings and direct video output.
 
-- `receiver-remote`: [11.6](specs/receiver-remote/spec.md), optional AOC Media integration and playback independent of remote availability. See the [architecture and implementation plan](design.md#implementation-plan).
-
 ### Modified Capabilities
 None in the shipped probe. The new contracts extend opt-in modes only.
 
@@ -27,4 +25,4 @@ None in the shipped probe. The new contracts extend opt-in modes only.
 
 **Proposed M10, not implemented.** See [parent tasks](../migrate-uxplay-to-rust/tasks.md#11-m10-receiver-parity), [T10](../migrate-uxplay-to-rust/testing.md#acceptance-matrix) and [implementation order](tasks.md). Related issues: [pairing #20](https://github.com/zexianchoo/openplayd/issues/20), [audio #5](https://github.com/zexianchoo/openplayd/issues/5), [output #6](https://github.com/zexianchoo/openplayd/issues/6), [mirroring #21](https://github.com/zexianchoo/openplayd/issues/21) and [release #8](https://github.com/zexianchoo/openplayd/issues/8).
 
-No new default listener, storage, LAN announcement, device action or claim of Apple compatibility. No DRM playback, recording, public control endpoint, iOS release or automatic replacement of UxPlay.
+No new default listener, storage, LAN announcement, device action or claim of Apple compatibility. Recording and exports are separate milestones. Protected playback stays excluded.

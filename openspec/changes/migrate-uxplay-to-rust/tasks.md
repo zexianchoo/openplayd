@@ -67,11 +67,10 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 ## 11. M10 Receiver parity
 
-[Proposal](../add-receiver-parity/proposal.md) · [Tasks and evidence](../add-receiver-parity/tasks.md) · [T10](testing.md#acceptance-matrix). The five feature gaps and their remote integration are proposed, not shipped.
+[Proposal](../add-receiver-parity/proposal.md) · [Tasks and evidence](../add-receiver-parity/tasks.md) · [T10](testing.md#acceptance-matrix). These five library features are proposed, not shipped. See the [full baseline inventory and remaining work](parity.md).
 
 - [ ] 11.1 [Remember trusted senders](../add-receiver-parity/specs/persistent-pairing/spec.md) across restarts with fresh authorization and revocation.
 - [ ] 11.2 [Play standalone ALAC](../add-receiver-parity/specs/standalone-alac/spec.md) without video and verify lossless decode before gain.
 - [ ] 11.3 [Display now-playing metadata and artwork](../add-receiver-parity/specs/now-playing-artwork/spec.md) only for the current track and owner.
 - [ ] 11.4 [Apply native sender volume](../add-receiver-parity/specs/sender-volume/spec.md) with mute, limits and accurate readback independent of system volume.
 - [ ] 11.5 [Configure video profiles](../add-receiver-parity/specs/video-profiles/spec.md) and verify actual negotiation, geometry, timing and decoder selection.
-- [ ] 11.6 [Integrate the AOC Media remote](../add-receiver-parity/specs/receiver-remote/spec.md) without coupling playback to the app or controller.

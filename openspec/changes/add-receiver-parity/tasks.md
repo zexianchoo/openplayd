@@ -8,13 +8,11 @@
 - [ ] 11.4 [Sender volume](specs/sender-volume/spec.md): replace constant reads and acknowledged no-ops with applied gain, mute and readback. Measure all supported sound routes and verify the TV mixer stays unchanged.
 - [ ] 11.5 [Video profiles](specs/video-profiles/spec.md): implement profile selection, transforms, decoder checks and delay adjustment. Qualify each supported combination against actual output, including seek and stall recovery.
 
-- [ ] 11.6 [Integrate the optional AOC Media remote](specs/receiver-remote/spec.md): implement status first, verify shared fixtures with the companion agent, then qualify each control separately. Test app closure, stalled clients, lost connectivity and stale commands without interrupting playback.
-
 ## Order and evidence
 
-**Standalone parity is 11.1–11.5.** Qualify those five against UxPlay with the remote disabled. Any controller-facing assertions in those tasks apply only when testing the optional 11.6 integration. Neither the app nor its socket is a prerequisite for receiver parity.
+Follow the [library implementation plan](design.md#implementation-plan). Test each feature through the public Rust API and through the CLI. Check the [upstream inventory](../migrate-uxplay-to-rust/parity.md) before claiming parity.
 
-11.1, 11.2 and 11.5 can start independently on M8/M9. Use ephemeral pairing for 11.2 until 11.1 is ready. Start 11.4 on the existing mirror and direct paths. Finish its music coverage and integrate 11.3 after 11.2. No task requires an iOS change.
+11.1, 11.2 and 11.5 can start independently on M8/M9. Use ephemeral pairing for 11.2 until 11.1 is ready. Start 11.4 on the existing mirror and direct paths. Finish its music coverage and integrate 11.3 after 11.2.
 
 For each task, first add a failing case, then record the revision, exact commands, expected and observed values, platform, route, backend and blockers here. Follow the [comparison protocol](../migrate-uxplay-to-rust/testing.md#differential-replay-protocol-planned). Keep offline, reference and device results separate. Do not check off a row on simulated evidence alone.
 

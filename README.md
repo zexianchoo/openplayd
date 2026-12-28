@@ -4,6 +4,8 @@
 
 Credit for the original receiver goes to [antimof](https://github.com/antimof/UxPlay), [FDH2](https://github.com/FDH2/UxPlay) and [the UxPlay contributors and predecessor projects](https://github.com/FDH2/UxPlay#uxplay-authors). We're rebuilding the C/C++ receiver in Rust, not claiming the original work as ours. This is not an official UxPlay release.
 
+The goal is full [UxPlay feature parity](openspec/changes/migrate-uxplay-to-rust/parity.md) through a reusable Rust library and a standalone CLI built on that library. The roadmap describes work still to do.
+
 **Not yet an AirPlay replacement.** No iPhone or Mac is supported today.
 
 ## What works today
