@@ -1,6 +1,6 @@
-//! Shows mirrored H.264 in an `ffplay` window and plays mirrored sound with a
-//! second `ffplay`, one of each at a time. Writes only queue, so a stalled player
-//! cannot block teardown.
+//! Shows mirrored H.264 or decoded pictures in an `ffplay` window and plays sound
+//! with a second `ffplay`, one of each at a time. Writes only queue, so a stalled
+//! player cannot block teardown.
 use crate::media::eld;
 use std::{
     ffi::{OsStr, OsString},
@@ -30,6 +30,18 @@ const SOUND_LIMIT: usize = 64 * 1024;
 const ARGS: &str = "-hide_banner -loglevel quiet -autoexit -flags low_delay -probesize 32 \
                     -analyzeduration 0 -framerate 60 -sync video -framedrop \
                     -vf setpts=N/1000/TB -x 960 -y 540 -window_title openplayd -f h264 -i -";
+
+/// As [`ARGS`] for decoded pictures, after their size. Each is written when it is
+/// due, so it is also drawn at once.
+#[cfg(feature = "direct")]
+const PICTURE_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -probesize 32 -analyzeduration 0 \
+                            -framerate 60 -sync video -framedrop -vf setpts=N/1000/TB -x 960 -y 540 \
+                            -window_title openplayd -f rawvideo -pixel_format yuv420p -i -";
+
+/// Decoded pictures waiting for the player. With more, writes are refused, so the
+/// video waits for a stalled window instead of running on behind it.
+#[cfg(feature = "direct")]
+const PICTURE_LIMIT: usize = 2;
 
 /// Skips the 44-byte WAV header and names its format instead. FFmpeg's WAV reader
 /// holds back the first 64 KiB, which would delay all sound by about 260 ms.
@@ -62,6 +74,11 @@ const ERROR_LIMIT: usize = 64 * 1024;
 enum Media {
     Video,
     Sound,
+    #[cfg(feature = "direct")]
+    Pictures {
+        width: u32,
+        height: u32,
+    },
 }
 
 /// A player program that has been found to run.
@@ -92,6 +109,20 @@ impl Player {
             device: None,
             busy: Arc::default(),
         })
+    }
+
+    /// The same program for decoded yuv420p pictures, one in each write.
+    #[cfg(feature = "direct")]
+    pub fn for_pictures(&self, picture: crate::direct::Picture) -> Self {
+        Self {
+            program: self.program.clone(),
+            media: Media::Pictures {
+                width: picture.width,
+                height: picture.height,
+            },
+            device: None,
+            busy: Arc::default(),
+        }
     }
 
     /// The same program for the PCM of [`eld`], on the output called `device` or
@@ -191,6 +222,10 @@ impl Player {
         let args = match self.media {
             Media::Video => ARGS,
             Media::Sound => SOUND_ARGS,
+            #[cfg(feature = "direct")]
+            Media::Pictures { width, height } => {
+                &format!("-video_size {width}x{height} {PICTURE_ARGS}")
+            }
         };
         let mut child = self.command(args, self.device.as_deref()).spawn()?;
         let pipe = child.stdin.take();
@@ -270,6 +305,11 @@ impl Write for Window {
                 }
                 // Each write is whole samples, so dropping one keeps the rest aligned.
                 return Ok(bytes.len());
+            }
+            // A player that has exited is noticed by `flush`.
+            #[cfg(feature = "direct")]
+            Media::Pictures { .. } if queued > PICTURE_LIMIT * bytes.len() => {
+                return Err(io::ErrorKind::WouldBlock.into());
             }
             _ => {}
         }
@@ -397,6 +437,30 @@ mod tests {
         while sound.write_all(&[0; size_of::<eld::Pcm>()]).is_ok() {
             assert!(Instant::now() < end, "writes never failed");
             thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn pictures_wait_for_a_stalled_window() {
+        let script = Script::new("pictures", "exec sleep 2");
+        let player = script.player().for_pictures(crate::direct::Picture {
+            width: 1280,
+            height: 720,
+            rate: 30,
+        });
+        let mut window = player.open().unwrap();
+        let picture = vec![0; 1280 * 720 * 3 / 2];
+        for _ in 0..PICTURE_LIMIT {
+            window.write_all(&picture).unwrap();
+        }
+        let refusal = window.write(&picture).unwrap_err();
+        assert_eq!(refusal.kind(), io::ErrorKind::WouldBlock);
+        window.flush().unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while window.flush().is_ok() {
+            assert!(Instant::now() < end, "the exit went unnoticed");
+            thread::sleep(Duration::from_millis(10));
         }
     }
 

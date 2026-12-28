@@ -1,6 +1,6 @@
 # Working on openplayd
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant OpenSpec before editing. This is an independent GPL-3.0-only Rust rewrite of UxPlay. The default daemon is a loopback RTSP probe. Opt-in clear RTP is not Apple screen mirroring. Never present proposed features as available.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant OpenSpec before editing. This is an independent GPL-3.0-only Rust rewrite of UxPlay. The default daemon is a loopback RTSP probe. Opt-in clear RTP is not Apple screen mirroring, and `--direct` has no Apple device evidence. Never present proposed features as available.
 
 ## Repository map
 
@@ -12,14 +12,17 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
 | `scripts/check_youtube.py` | Manual anonymous YouTube player to local audio/video relay check |
 | `scripts/check_continuity.py` | Seek, rebuffer and freeze cases on generated clips, judged from the pictures and sound that come out. `--self-test` needs only Python |
-| `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the not yet run receiver player for that check |
+| `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the player that drives the receiver for that check |
+| `tests/continuity.rs` | Driver for that check, not a test by itself. Joins the direct receiver to a simulated paired sender on loopback and reports every picture and sound, needs `--features direct` |
 | `scripts/check_youtube_playback.py` | Manual anonymous seek, scrub, outage and next-film check inside the YouTube web player, never in CI and never evidence for the receiver |
-| `openspec/changes/implement-direct-airplay-playback/` | Proposed direct video receiver and local seek, buffering and freeze qualification |
+| `openspec/changes/implement-direct-airplay-playback/` | Direct video receiver contract and evidence, and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info`, and hands media requests to `src/mirror/` only when built and enabled |
+| `src/direct/` | Clear videos by URL behind `direct`: address policy, bounded fetches, HLS parsing, loopback relay, FFmpeg decoding, playback engine and the owning sender's requests. Enabled only by `--direct` |
+| `tests/direct.rs` | Videos by URL through paired loopback control, a faulty test origin and real FFmpeg into memory, needs `--features direct` and `ffmpeg` with libx264. One manual `ffplay` run with SDL's dummy drivers |
 | `src/mirror/` | Mirror video and sound negotiation, plist bounds, timing requests, peer-only UDP audio and worker teardown behind `mirroring`. Enabled only by `--mirror`, with sound enabled and advertised only by `--sound`. Sound waits for the matching picture (`sync.rs`), which was never tested with an Apple sender |
 | `tests/native.rs` | Native pairing over loopback TCP against the provider crate's sender, needs `--features discovery,pairing`. Adds simulated mirror video and sound sessions with `mirroring` |
 | `tests/eld_tones.bin` | Synthetic AAC-ELD tones, 12 length-prefixed frames shared by the decoder and session tests |
@@ -37,8 +40,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
-| `src/config.rs` | Default loopback, opt-in discovery and separate native and mirror argument parsing, capability and admission limits, CLI tests |
-| `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker, native and mirror availability diagnostics on stderr |
+| `src/config.rs` | Default loopback, opt-in discovery and separate native, mirror and direct argument parsing, capability and admission limits, CLI tests |
+| `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker, native, mirror and direct diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs for repeatable migration tests |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
@@ -46,9 +49,9 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and native plaintext control with an encryption handover |
 | `src/wire.rs` | Checked borrowed byte reads and network-order integer decoding |
 | `openspec/changes/implement-m1-transport/` | Task-specific bounded reader, RTSP dispatch and body policy contracts with T1 evidence |
-| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter, native TXT record for pairing or opt-in mirroring, provider-loss withdrawal and offline registration tests |
+| `src/discovery/` | Opt-in listener guard, scoped DNS-SD adapter, native TXT record for pairing, opt-in mirroring or opt-in direct playback, provider-loss withdrawal and offline registration tests |
 | `openspec/changes/implement-m2-discovery/` | Discovery acceptance scenarios, T2 evidence and integration boundaries |
-| `src/auth/` | Nonblocking per-session policy interface, expiring decisions, the optional `pairing` provider adapter and fixed FairPlay setup replies behind `mirroring` |
+| `src/auth/` | Nonblocking per-session policy interface, expiring decisions, the optional `pairing` provider adapter and fixed FairPlay setup replies behind `mirroring`. Remembers paired senders in memory only for `--direct` |
 | `src/session/` | Per-connection lifecycle reducer, bounded effects, session registry, authorized paired A/V and ordered shutdown |
 | `tests/pairing.rs` | Simulated T8 pairing against the provider crate's sender, needs `--features pairing` |
 | `tests/sessions.rs` | Synthetic T3 authorization, isolation, queue and teardown fixtures |
@@ -58,7 +61,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/av.rs` | Paired A/V timing, native callbacks, manual wall-clock soak and authorized lifecycle tests |
 | `tests/audio.rs` | Headless T4 synthetic audio, virtual deadlines, queue bounds and flush checks |
 | `openspec/changes/implement-m4-audio/` | Task contracts and T4 evidence for audio timing, reordering and synthetic null output |
-| `src/output/` | Paired audio and video contracts, null counters, optional bounded GStreamer PCM and RGBA adapters and bounded `ffplay` processes for one window and one sound stream, on the default or a named sound output that is checked at startup, behind `mirroring` |
+| `src/output/` | Paired audio and video contracts, null counters, optional bounded GStreamer PCM and RGBA adapters and bounded `ffplay` processes for one H.264 or decoded-picture window and one sound stream, on the default or a named sound output that is checked at startup, behind `mirroring` |
 | `tests/gstreamer.rs` | Headless native PCM and video timing, backpressure, session control, failure and cleanup tests |
 | `tests/t5.rs` | Deterministic synthetic flash, timing and interruption replay |
 | `tests/video.rs` | Fragment, queue, format, recovery and sink lifecycle contracts |
@@ -111,7 +114,7 @@ openspec validate --all --strict --no-interactive
 
 For local `--hls` output changes, also run `python3 scripts/check_hls.py` after the default build with FFmpeg and libx264 available. Keep the input operator-selected, flat, finite and clear. Do not resolve segment URLs or follow segment symlinks.
 
-For native pairing changes, run `cargo test --locked --features discovery,pairing` and `cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings`. For mirroring changes, run both with `discovery,mirroring` as well. Never print a PIN anywhere but the operator's terminal, and never format provider errors or outcomes.
+For native pairing changes, run `cargo test --locked --features discovery,pairing` and `cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings`. For mirroring changes, run both with `discovery,mirroring` as well. For direct playback changes, run both with `direct`, which needs `ffmpeg`. Reach local origins only through `Policy::allowing` in tests, and never log an address, URL or sender. Never print a PIN anywhere but the operator's terminal, and never format provider errors or outcomes.
 
 For optional native output changes, run `cargo test --locked --features gstreamer --test gstreamer` and `cargo clippy --locked --features gstreamer --all-targets -- -D warnings` with the GStreamer SDK and base plugins. Supply trusted bounded sinks explicitly and use only in-memory appsinks in tests. Never select a device automatically.
 

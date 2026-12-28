@@ -5,6 +5,8 @@ pub mod wire;
 
 pub use transport::{Profile, receive, serve};
 pub mod auth;
+#[cfg(feature = "direct")]
+pub mod direct;
 #[cfg(feature = "discovery")]
 pub mod discovery;
 pub mod media;

@@ -130,6 +130,13 @@ refuses "TCP port 7000 is in use" ./try_mirror.sh check
 kill -INT "$pid"
 wait_for grep -q 'COMMAND_EXIT_CODE="0"' "$HOME/start.log"
 echo "started and stopped cleanly"
+export DIRECT=1
+launch
+tr '\0' ' ' <"/proc/$pid/cmdline" | grep -- ' --direct --sound'
+kill -INT "$pid"
+wait_for grep -q 'COMMAND_EXIT_CODE="0"' "$HOME/start.log"
+unset DIRECT
+echo "started with videos by URL"
 
 # One command goes back to UxPlay after a lost terminal, a crash or no stop at all.
 cp /bin/sleep "$HOME/ffplay"

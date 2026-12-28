@@ -15,7 +15,7 @@ import time
 from .detector import Trace, fail
 from .fixtures import read_marker, read_sound
 
-FEATURES = 'discovery,direct'
+FEATURES = 'direct'
 ROOT = __file__.rsplit('/scripts/', 1)[0]
 
 

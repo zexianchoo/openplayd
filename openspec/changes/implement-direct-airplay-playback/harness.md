@@ -15,8 +15,12 @@ replies are never accepted as progress.
 | YouTube | `python3 scripts/check_youtube_playback.py` | YouTube's own web player. No AirPlay and no openplayd |
 | iPhone and Dell | [Device procedure](../qualify-youtube-playback/specs/youtube-device/spec.md) | Physical acceptance. Nothing here replaces it |
 
-Without the direct receiver in the tree, the receiver route prints `BLOCKED` and exits with 2.
-`scripts/continuity/receiver.py` was written against the planned interface and has never run.
+`tests/continuity.rs` joins the receiver to the provider crate's sender over loopback TCP, with PIN
+pairing and encryption. The receiver fetches and decodes from the origin itself. Its two outputs
+report every picture and sound instead of showing them, so `ffplay`, a display and speakers are not
+covered. The script builds the driver itself. By itself the driver tests nothing.
+
+In a tree without the direct receiver this route prints `BLOCKED` and exits with 2.
 
 The routes other than the self-test need FFmpeg with libx264. Reference and YouTube also need
 Google Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--runs N` narrow or

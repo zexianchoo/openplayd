@@ -58,7 +58,7 @@ impl Config {
     }
 }
 
-/// Arguments after a leading `--native` or `--mirror`: exactly `--bind IP:PORT`. Kept out of
+/// Arguments after a leading `--native`, `--mirror` or `--direct`: exactly `--bind IP:PORT`. Kept out of
 /// `Config` so no probe or plain discovery invocation can select native mode.
 pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<SocketAddr, ()> {
     match (args.next(), args.next(), args.next()) {
@@ -69,7 +69,7 @@ pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<Socket
     }
 }
 
-/// Where `--mirror` plays sound.
+/// Where `--mirror` and `--direct` play sound.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Sound {
     Off,
@@ -79,8 +79,22 @@ pub enum Sound {
     Device(OsString),
 }
 
+/// As [`media_options`], after a leading `--mirror`. An optional `--direct` right
+/// after the address also accepts videos by URL.
+pub fn mirror_options(
+    args: impl Iterator<Item = OsString>,
+) -> Result<(SocketAddr, bool, Sound), ()> {
+    let mut args: Vec<_> = args.collect();
+    let direct = args.get(2).is_some_and(|flag| flag == "--direct");
+    if direct {
+        args.remove(2);
+    }
+    let (address, sound) = media_options(args.into_iter())?;
+    Ok((address, direct, sound))
+}
+
 /// As [`native_address`], then an optional `--sound` or `--sound DEVICE`.
-pub fn mirror_options(args: impl Iterator<Item = OsString>) -> Result<(SocketAddr, Sound), ()> {
+pub fn media_options(args: impl Iterator<Item = OsString>) -> Result<(SocketAddr, Sound), ()> {
     let mut args: Vec<_> = args.collect();
     // `--bind IP:PORT` comes first, so its value is never taken for the flag.
     let sound = match args.get(2) {
@@ -167,15 +181,15 @@ mod tests {
         let mirror = |args: &[&str]| mirror_options(args.iter().map(OsString::from));
         let addr = "192.0.2.5:0";
         let parsed = addr.parse().unwrap();
-        assert_eq!(mirror(&["--bind", addr]), Ok((parsed, Sound::Off)));
+        assert_eq!(mirror(&["--bind", addr]), Ok((parsed, false, Sound::Off)));
         assert_eq!(
             mirror(&["--bind", addr, "--sound"]),
-            Ok((parsed, Sound::Default))
+            Ok((parsed, false, Sound::Default))
         );
         let name = "Speakers (Realtek(R) Audio)";
         assert_eq!(
             mirror(&["--bind", addr, "--sound", name]),
-            Ok((parsed, Sound::Device(name.into())))
+            Ok((parsed, false, Sound::Device(name.into())))
         );
         for args in [
             &["--sound"][..],
@@ -194,6 +208,35 @@ mod tests {
     }
 
     #[test]
+    fn direct_playback_needs_its_own_flag() {
+        let addr = "192.0.2.5:0";
+        let parsed = addr.parse().unwrap();
+        let mirror = |args: &[&str]| mirror_options(args.iter().map(OsString::from));
+        let direct = |args: &[&str]| media_options(args.iter().map(OsString::from));
+        assert_eq!(
+            mirror(&["--bind", addr, "--direct", "--sound"]),
+            Ok((parsed, true, Sound::Default))
+        );
+        assert_eq!(
+            mirror(&["--bind", addr, "--direct"]),
+            Ok((parsed, true, Sound::Off))
+        );
+        assert_eq!(
+            direct(&["--bind", addr, "--sound", "Desk"]),
+            Ok((parsed, Sound::Device("Desk".into())))
+        );
+        for args in [
+            &["--bind", addr, "--direct", "--direct"][..],
+            &["--bind", addr, "--sound", "--direct"],
+            &["--bind", addr, "--sound", "Desk", "--direct"],
+            &["--direct", "--bind", addr],
+        ] {
+            assert!(mirror(args).is_err());
+        }
+        assert!(direct(&["--bind", addr, "--direct"]).is_err());
+    }
+
+    #[test]
     fn probe_and_plain_discovery_never_imply_native_mode() {
         for args in [
             &["--native"][..],
@@ -203,6 +246,8 @@ mod tests {
             &["--port", "0", "--native"],
             &["--mirror", "--bind", "192.0.2.5:0"],
             &["--bind", "192.0.2.5:0", "--mirror"],
+            &["--direct", "--bind", "192.0.2.5:0"],
+            &["--bind", "192.0.2.5:0", "--direct"],
         ] {
             assert!(parse(args).is_err());
         }
