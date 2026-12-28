@@ -20,6 +20,10 @@ pub(super) struct Jitter {
 }
 
 impl Jitter {
+    pub fn expect(&mut self, sequence: u16) {
+        self.expected = Some(sequence);
+    }
+
     pub fn queued(&self) -> (usize, usize) {
         (self.pending.len(), self.bytes)
     }

@@ -11,4 +11,4 @@ M10 proposes sender volume and video profiles. Those alone cannot tell a caller 
 
 ## Impact
 
-Related: [#5](https://github.com/zexianchoo/openplayd/issues/5), [#6](https://github.com/zexianchoo/openplayd/issues/6), [#21](https://github.com/zexianchoo/openplayd/issues/21). See the [parity inventory](../migrate-uxplay-to-rust/parity.md), [M10 prerequisites](../add-receiver-parity/tasks.md) and [T12 gate](../migrate-uxplay-to-rust/testing.md#acceptance-matrix). No change to default loopback behavior. This proposal supplies no implementation or playback evidence.
+Related: [#5](https://github.com/zexianchoo/openplayd/issues/5), [#6](https://github.com/zexianchoo/openplayd/issues/6), [#21](https://github.com/zexianchoo/openplayd/issues/21). See the [parity inventory](../migrate-uxplay-to-rust/parity.md), [M10 prerequisites](../add-receiver-parity/tasks.md) and [T12 gate](../migrate-uxplay-to-rust/testing.md#acceptance-matrix). No change to default loopback behavior. See the [offline checkpoints](tasks.md) for the implemented subset and outstanding physical checks.

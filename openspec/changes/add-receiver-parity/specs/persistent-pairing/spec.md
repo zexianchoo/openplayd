@@ -36,5 +36,19 @@ The receiver SHALL protect identity material with owner-only access and atomical
 - **WHEN** the store is full or an update fails before commit
 - **THEN** no durable success is reported, prior records survive and no sender is silently evicted
 
+#### Scenario: Enrollment races a forget
+- **WHEN** an operator forgets all after the sender prepares M5 but before the receiver commits it
+- **THEN** the stale exchange earns neither the M6 success response nor a registration or grant, even if that PIN proof was valid
+
+#### Scenario: Separate operator process
+- **WHEN** another authorized opener commits forget-one while the sender's encrypted connection is idle
+- **THEN** the receiver detects removal without waiting for another sender request, closes that connection and preserves unrelated active registrations
+
+#### Scenario: Wrong protected material or edited registration
+- **WHEN** the credential provider supplies the wrong receiver or registry key or someone changes a registration in otherwise valid JSON
+- **THEN** refuse the store without repairing, replacing or advertising it
+
 #### Verification
 For [11.1](../../tasks.md), use independent simulated senders and a temporary private store. Restart between enroll, verify, revoke and reverify. Interrupt a write, race a late grant against revocation, test the 65th registration and check diagnostics for canaries. Repeat with persistence disabled. Under T10, separately pair an iPhone and a Mac, restart the receiver, reconnect without a PIN, forget one, then both. Require fresh pairing only for forgotten senders.
+
+See [offline commands, storage boundaries and pending qualifications](../../trust.md#evidence).

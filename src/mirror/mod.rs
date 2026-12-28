@@ -1,8 +1,8 @@
 //! Negotiates screen video and sound on a connection that already holds a
 //! pairing grant.
 //!
-//! Sound waits for the picture from the same moment. `--mirror` is the only
-//! option that enables or advertises this, and sound also needs `--sound`. The
+//! By default sound follows the picture clock. Only `--mirror` advertises
+//! mirroring and sound also needs `--sound` or `--null-sound`. The
 //! order of steps was observed from a Mac: `/fp-setup` twice, session `SETUP`,
 //! `RECORD`, then a stream `SETUP` for video and another for sound.
 pub(crate) mod plist;
@@ -14,6 +14,12 @@ use crate::{
     auth::fairplay,
     control::native::{MediaType, Request, Response, Route, Status},
     media::sealed::{SealedVideo, stream_keys},
+    output::video::{
+        Profile,
+        stats::session::{Meter, Observer},
+    },
+    output::{gain, routing},
+    session::ownership::{OutputGate, OutputLease, Route as OutputRoute},
 };
 use ::plist::{Dictionary, Value};
 use cidermill_airplay::pairing::SessionKeys;
@@ -22,7 +28,8 @@ use std::{
     io::{self, Write},
     net::{TcpListener, TcpStream},
 };
-use stream::{Timing, Video};
+pub(crate) use stream::Timing;
+use stream::Video;
 use sync::Picture;
 
 /// Receives Annex B H.264, or the PCM of [`crate::media::eld`]. A write must not
@@ -57,6 +64,8 @@ struct Active {
     picture: Picture,
     video: Option<Video>,
     sound: Option<Sound>,
+    // Last: acknowledge cancellation only after both workers have joined.
+    lease: Option<OutputLease>,
 }
 
 /// One checked entry of a stream `SETUP`.
@@ -71,8 +80,15 @@ pub struct Session<'a> {
     control: TcpStream,
     keys: SessionKeys,
     outputs: &'a Outputs,
+    gain: gain::Settings,
+    routing: routing::Routing,
+    #[cfg(unix)]
+    exports: Option<&'a crate::export::Exports>,
+    profile: Profile,
+    observer: Observer,
     handshake: Handshake,
     active: Option<Active>,
+    admission: Option<(OutputGate, std::time::Instant)>,
 }
 
 impl<'a> Session<'a> {
@@ -81,13 +97,50 @@ impl<'a> Session<'a> {
             control,
             keys,
             outputs,
+            gain: gain::Settings::default(),
+            routing: routing::Routing::default(),
+            #[cfg(unix)]
+            exports: None,
+            profile: Profile::MIRROR,
+            observer: Default::default(),
             handshake: Handshake::Setup,
             active: None,
+            admission: None,
         }
     }
 
+    pub(crate) fn with_admission(
+        mut self,
+        gate: OutputGate,
+        grant_deadline: std::time::Instant,
+    ) -> Self {
+        self.admission = Some((gate, grant_deadline));
+        self
+    }
+
+    pub fn with_routing(mut self, routing: routing::Routing) -> Self {
+        self.routing = routing;
+        self
+    }
+
+    pub fn with_gain(mut self, gain: gain::Settings) -> Self {
+        self.gain = gain;
+        self
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn with_exports(mut self, exports: Option<&'a crate::export::Exports>) -> Self {
+        self.exports = exports;
+        self
+    }
+
+    pub(crate) fn with_profile(mut self, profile: Profile, observer: Observer) -> Self {
+        self.observer = observer;
+        self.profile = profile;
+        self
+    }
+
     /// Whether the sender has begun the handshake that only mirroring needs.
-    #[cfg(feature = "direct")]
     pub fn is_engaged(&self) -> bool {
         self.handshake != Handshake::Setup
     }
@@ -95,7 +148,7 @@ impl<'a> Session<'a> {
     /// Any `Err` status must close the connection after it is sent.
     pub fn handle(&mut self, request: &Request) -> Result<Response, Status> {
         let body = &request.body;
-        match request.route {
+        let response = match request.route {
             Route::FairPlaySetup => self.fairplay(body),
             Route::Setup if self.handshake != Handshake::Done => Err(Status::BadRequest),
             Route::Setup => {
@@ -107,14 +160,35 @@ impl<'a> Session<'a> {
                 }
             }
             _ if self.active.is_none() => Err(Status::BadRequest),
-            Route::GetParameter if body.trim_ascii() == b"volume" => Ok(Response::with_body(
-                Status::Ok,
-                MediaType::Parameters,
-                b"volume: 0.0\r\n".to_vec(),
-            )),
-            Route::Record | Route::GetParameter | Route::SetParameter | Route::Feedback => {
+            Route::Feedback => {
+                if let Some(video) = self.active.as_ref().and_then(|s| s.video.as_ref()) {
+                    video.feedback(body);
+                }
                 Ok(Response::empty(Status::Ok))
             }
+            Route::GetParameter | Route::SetParameter => {
+                if self
+                    .active
+                    .as_ref()
+                    .and_then(|a| a.lease.as_ref())
+                    .is_some_and(|lease| !lease.is_current())
+                {
+                    return Ok(Response::empty(Status::Unavailable));
+                }
+                // A Mac queries the starting level before starting the stream.
+                // Writes require a live sink. Parameter errors are nonterminal.
+                if let Some(sound) = self.active.as_ref().and_then(|a| a.sound.as_ref()) {
+                    Ok(sound.gain.handle(request))
+                } else if request.route == Route::GetParameter && self.outputs.sound.is_some() {
+                    Ok(gain::parameter(
+                        request,
+                        Some(&mut gain::Gain::new(self.gain)),
+                    ))
+                } else {
+                    Ok(Response::empty(Status::Unavailable))
+                }
+            }
+            Route::Record => Ok(Response::empty(Status::Ok)),
             Route::Teardown => {
                 let dict = plist::dictionary(body).unwrap_or_default();
                 match (&mut self.active, dict.get("streams")) {
@@ -124,7 +198,16 @@ impl<'a> Session<'a> {
                 Ok(Response::empty(Status::Ok))
             }
             _ => Err(Status::NotImplemented),
+        };
+        #[cfg(unix)]
+        if response.is_ok()
+            && request.route != Route::Teardown
+            && let Some((id, remote)) = &request.dacp
+            && let Some((g, tap)) = self.active.as_ref().and_then(|a| a.picture.export.as_ref())
+        {
+            let _ = tap.control(*g, id, remote);
         }
+        response
     }
 
     fn fairplay(&mut self, body: &[u8]) -> Result<Response, Status> {
@@ -169,9 +252,10 @@ impl<'a> Session<'a> {
             let active = Active {
                 _events: events,
                 timing: Timing::start(&self.control, port)?,
-                picture: Picture::new(),
+                picture: Picture::new().with_clock(self.routing.mirror_clock()),
                 video: None,
                 sound: None,
+                lease: None,
             };
             Ok((active, port_of_events))
         };
@@ -180,6 +264,12 @@ impl<'a> Session<'a> {
         reply.insert("eventPort".into(), events.into());
         reply.insert("timingPort".into(), active.timing.port().into());
         self.active = Some(active);
+        #[cfg(unix)]
+        if let (Some(active), Some(plan)) = (&mut self.active, self.exports)
+            && plan.exports_control()
+        {
+            active.picture.attach(plan);
+        }
         encode(reply)
     }
 
@@ -195,6 +285,9 @@ impl<'a> Session<'a> {
         let (mut screen, mut key) = (None, None);
         for entry in entries {
             let entry = entry.as_dictionary().ok_or(Status::BadRequest)?;
+            if unsigned(entry, "type") == Some(SCREEN) {
+                check_screen(entry, self.profile)?;
+            }
             let taken = match check(entry, &self.keys, self.outputs)? {
                 Stream::Screen(sealed) => {
                     screen.replace(sealed).is_some() || active.video.is_some()
@@ -206,16 +299,50 @@ impl<'a> Session<'a> {
             }
         }
 
+        if let Some((gate, deadline)) = &self.admission {
+            match &active.lease {
+                Some(lease) if !lease.is_current() => return Err(Status::Unavailable),
+                Some(_) => {}
+                None => {
+                    active.lease = Some(
+                        gate.claim(OutputRoute::Mirror, &self.control, *deadline)
+                            .map_err(|_| Status::Unavailable)?,
+                    )
+                }
+            }
+        }
+        #[cfg(unix)]
+        if active.video.is_none()
+            && active.sound.is_none()
+            && active.picture.export.is_none()
+            && let Some(plan) = self.exports
+        {
+            active.picture.attach(plan);
+        }
         let video = screen
             .map(|sealed| {
-                let output = (self.outputs.video)()?;
-                Video::start(&self.control, sealed, output, active.picture.clone())
+                let output = self.routing.video.open(&self.outputs.video)?;
+                Video::start(
+                    &self.control,
+                    sealed,
+                    output,
+                    active.picture.clone(),
+                    Meter::new(self.profile, self.observer.clone()),
+                )
             })
             .transpose()
             .map_err(|_| Status::Unavailable)?;
         let sound = key
             .zip(self.outputs.sound.as_ref())
-            .map(|(key, open)| Sound::start(&self.control, &key, open()?, active.picture.clone()))
+            .map(|(key, open)| {
+                Sound::start(
+                    &self.control,
+                    &key,
+                    open()?,
+                    active.picture.clone(),
+                    self.gain,
+                )
+            })
             .transpose()
             .map_err(|_| Status::Unavailable)?;
 
@@ -254,7 +381,45 @@ impl Active {
         if all || kinds.contains(&SOUND) {
             self.sound = None;
         }
+        if self.video.is_none() && self.sound.is_none() {
+            #[cfg(unix)]
+            {
+                self.picture.export = None;
+            }
+            self.lease = None;
+        }
     }
+}
+
+/// Some senders only name the stream type. Check explicit offers before
+/// accepting either stream, without requiring extra keys from older senders.
+fn check_screen(entry: &Dictionary, profile: Profile) -> Result<(), Status> {
+    let target = profile.target();
+    for key in ["videoCodec", "codec"] {
+        if let Some(value) = entry.get(key) {
+            match value.as_string() {
+                Some("h264" | "avc1") => (),
+                Some(_) => return Err(Status::NotImplemented),
+                None => return Err(Status::BadRequest),
+            }
+        }
+    }
+    for (name, ceiling) in [
+        ("widthPixels", u64::from(target.width)),
+        ("heightPixels", u64::from(target.height)),
+        ("maxFPS", u64::from(target.fps)),
+    ] {
+        if let Some(value) = entry.get(name) {
+            let offered = value
+                .as_unsigned_integer()
+                .filter(|v| *v != 0)
+                .ok_or(Status::BadRequest)?;
+            if offered > ceiling {
+                return Err(Status::NotImplemented);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn stream_id(entry: &Dictionary) -> Option<u64> {
@@ -298,7 +463,7 @@ fn check(entry: &Dictionary, keys: &SessionKeys, outputs: &Outputs) -> Result<St
     }
 }
 
-fn ports(kind: u64, ports: &[(&str, u16)]) -> Value {
+pub(crate) fn ports(kind: u64, ports: &[(&str, u16)]) -> Value {
     let mut entry = Dictionary::new();
     entry.insert("type".into(), kind.into());
     for (name, port) in ports {
@@ -311,20 +476,31 @@ fn ports(kind: u64, ports: &[(&str, u16)]) -> Value {
 /// gives up before asking for video. These are the values that Mac accepted, and
 /// the identifier is the one UxPlay sends.
 pub fn displays() -> Value {
+    display(Profile::MIRROR)
+}
+
+pub(crate) fn display(profile: Profile) -> Value {
+    let target = profile.target();
     let mut display = Dictionary::new();
     for (key, value) in [
-        ("widthPixels", 1920_u64),
-        ("heightPixels", 1080),
-        ("maxFPS", 30),
+        ("widthPixels", u64::from(target.width)),
+        ("heightPixels", u64::from(target.height)),
+        ("maxFPS", u64::from(target.fps)),
         ("features", 14),
     ] {
         display.insert(key.into(), value.into());
     }
+    // This field is the period of a display refresh in seconds, not the frame cap.
+    display.insert(
+        "refreshRate".into(),
+        (1.0 / f64::from(target.refresh_hz)).into(),
+    );
+    display.insert("overscanned".into(), target.overscan.into());
     display.insert("uuid".into(), "e0ff8a27-6738-3d56-8a16-cc53aacee925".into());
     Value::Array(vec![display.into()])
 }
 
-fn encode(reply: Dictionary) -> Result<Response, Status> {
+pub(crate) fn encode(reply: Dictionary) -> Result<Response, Status> {
     let mut body = Vec::new();
     Value::Dictionary(reply)
         .to_writer_binary(&mut body)

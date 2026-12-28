@@ -89,6 +89,13 @@ impl<P: Provider, S: Shutdown> Registry<P, S> {
             .filter(|s| &s.ticket.session == id)
     }
 
+    /// Absolute grant expiry on the same monotonic timeline as advance_to.
+    pub fn grant_deadline(&self, id: &SessionId) -> Option<Duration> {
+        self.get(id)
+            .filter(|s| matches!(s.state, State::Ready | State::Streaming | State::Paused))
+            .map(|s| s.deadline)
+    }
+
     pub fn state(&self, id: &SessionId) -> Option<State> {
         self.get(id).map(|s| s.state)
     }

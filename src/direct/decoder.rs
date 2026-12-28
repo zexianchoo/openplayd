@@ -93,6 +93,7 @@ impl Decoder {
         start: &Start,
         picture: Picture,
         sound: bool,
+        profile: Option<crate::output::video::Profile>,
     ) -> io::Result<Self> {
         let Picture {
             width,
@@ -112,22 +113,33 @@ impl Decoder {
         if !trims && !start.skip.is_zero() {
             command.args(["-ss", &skip]);
         }
+        if profile.is_some_and(|p| {
+            p.target().decoder == crate::output::video::renderer::Decoder::Software
+        }) {
+            command.args(["-c:v", "h264"]);
+        }
         command.args(["-i", &start.url, "-map", "0:V:0", "-vf"]);
         // Frame `n` is always the picture at `n / rate`.
-        command.arg(format!(
-            "{}fps={rate}:start_time=0,scale=trunc(iw*sar/2)*2:ih,\
+        let geometry = match profile {
+            Some(profile) => profile.geometry(),
+            None => format!(
+                "scale=trunc(iw*sar/2)*2:ih,\
              scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,\
-             pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p",
-            trim("")
-        ));
+             pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p"
+            ),
+        };
+        command.arg(format!("{}fps={rate}:start_time=0,{geometry}", trim("")));
         command.args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
         if sound {
             // Sample `n` is always the sound at `n / SAMPLE_RATE`. Nothing else is
             // written to stderr at this log level.
             command.args(["-map", "0:a:0", "-ac", "2", "-af"]);
             command.arg(format!(
-                "{}aresample={SAMPLE_RATE}:async=1:first_pts=0",
-                trim("a")
+                "{}aresample={SAMPLE_RATE}:async=1:first_pts=0{}",
+                trim("a"),
+                profile
+                    .map(|p| p.audio_filter(SAMPLE_RATE))
+                    .unwrap_or_default()
             ));
             command.args(["-f", "s16le", "pipe:2"]);
         }
@@ -237,6 +249,8 @@ impl Drop for Decoder {
 /// What FFmpeg says about an input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Description {
+    pub codec: Option<crate::output::video::stats::Codec>,
+    pub millifps: Option<u32>,
     pub duration: Option<Duration>,
     pub pictures: bool,
     pub sound: bool,
@@ -281,7 +295,22 @@ fn read_description(text: &str) -> Description {
         if let Some(rest) = line.strip_prefix("Duration: ") {
             out.duration = out.duration.or(clock(rest.split(',').next().unwrap_or("")));
         } else if line.starts_with("Stream #0:") {
-            out.pictures |= line.contains(": Video: ") && !line.contains("(attached pic)");
+            if !out.pictures
+                && !line.contains("(attached pic)")
+                && let Some((_, video)) = line.split_once(": Video: ")
+            {
+                use crate::output::video::stats::Codec;
+                out.pictures = true;
+                out.codec = Some(if video.split([' ', ',']).next() == Some("h264") {
+                    Codec::H264
+                } else {
+                    Codec::Other
+                });
+                out.millifps = video.split(',').find_map(|field| {
+                    let fps = field.trim().strip_suffix(" fps")?.parse::<f64>().ok()?;
+                    (fps > 0.0 && fps <= 255.0).then_some((fps * 1000.0).round() as u32)
+                });
+            }
             out.sound |= line.contains(": Audio: ") && !line.contains(": Audio: none");
         }
     }
@@ -308,13 +337,15 @@ mod tests {
     fn descriptions_come_from_ffmpegs_own_lines() {
         let text = "Input #0, mov, from 'x':\n  Metadata:\n    title           : Duration: 99:00:00\n\
             \x20 Duration: 01:02:03.50, start: 0.000000, bitrate: 1 kb/s\n\
-            \x20 Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 1x1\n\
+            \x20 Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 1x1, 29.97 fps\n\
             \x20 Stream #0:1(und): Audio: aac (LC), 44100 Hz\n";
         assert_eq!(
             read_description(text),
             Description {
                 duration: Some(Duration::from_millis(3_723_500)),
                 pictures: true,
+                codec: Some(crate::output::video::stats::Codec::H264),
+                millifps: Some(29970),
                 sound: true,
             }
         );
@@ -325,6 +356,8 @@ mod tests {
             Description {
                 duration: None,
                 pictures: false,
+                codec: None,
+                millifps: None,
                 sound: true,
             }
         );

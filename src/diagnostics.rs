@@ -40,16 +40,115 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         writeln!(
             out,
-            "  openplayd --mirror --bind IP:PORT [--sound [DEVICE]]  Experimental mirroring, needs a terminal and ffplay\n\
+            "  openplayd --music --bind IP:PORT --sound [DEVICE] [--music-sync yes|no|MS]  Experimental standalone ALAC, needs a terminal and ffplay"
+        )?;
+        #[cfg(all(feature = "discovery", feature = "mirroring", feature = "artwork"))]
+        writeln!(
+            out,
+            "  Append --artwork to --music for optional inline track and cover display in a Unix terminal"
+        )?;
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        writeln!(
+            out,
+            "  openplayd --mirror --bind IP:PORT [--sound [DEVICE]]  Experimental mirroring, needs a terminal, ffplay for physical outputs\n\
              \x20                                           --sound also plays sound, on the default output or the one with\n\
              \x20                                           exactly this name. A test build has received it from one Mac"
+        )?;
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        writeln!(
+            out,
+            "  Media: [--takeover] allow another authorized sender to replace active output\n  Media: [--reset SECONDS] authenticated feedback timeout (15 compatibility, 0 off)\n  Media: [--no-freeze] close on offline reset (default)"
         )?;
         #[cfg(feature = "direct")]
         writeln!(
             out,
             "  openplayd --direct --bind IP:PORT [--sound [DEVICE]]  Experimental clear videos by URL, needs a terminal,\n\
-             \x20                                           ffmpeg and ffplay. No Apple device has tried it. For both, use\n\
+             \x20                                           ffmpeg, ffplay for physical outputs. No Apple device has tried it. For both, use\n\
              \x20                                           --mirror --bind IP:PORT --direct [--sound [DEVICE]]"
+        )?;
+        #[cfg(feature = "direct")]
+        writeln!(
+            out,
+            "  Direct HLS: [--hls-player native] [--lang original|fr:es:en]  Overrides LANGUAGE"
+        )?;
+        #[cfg(feature = "pairing")]
+        writeln!(
+            out,
+            "  openplayd --list-pairings | --forget-pairing HANDLE | --forget-all-pairings"
+        )?;
+        #[cfg(all(feature = "discovery", feature = "pairing"))]
+        writeln!(
+            out,
+            "    --persistent must immediately follow an enabled native mode, before --bind"
+        )?;
+        writeln!(
+            out,
+            "  openplayd --receiver [--check | --simulate-discovery] [OPTIONS]"
+        )?;
+        writeln!(
+            out,
+            "    Loopback OPTIONS only. --check validates settings without starting."
+        )?;
+        writeln!(
+            out,
+            "    --simulate-discovery tests loopback binds and temporary handoff, no radio."
+        )?;
+        writeln!(
+            out,
+            "    -rc FILE -n NAME -nh -m [ID] -p [tcp|udp] [PORTS] -d [1]"
+        )?;
+        writeln!(
+            out,
+            "    Check/simulation only: -ble [FILE] -pw [VALUE] -pin [PIN] -allow ID -block ID -restrict [no]"
+        )?;
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        writeln!(
+            out,
+            "  After --sound [DEVICE]: [--volume 0..1] [--ceiling-db DB] [--gain-db LOW[:HIGH]] [--taper] (default 1, ceiling 0 dB, flat -30:0, no boost)"
+        )?;
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        writeln!(
+            out,
+            "  Media routing: [--null-sound instead of --sound] [--null-video | --no-video]\n  With audio: [--latency SECONDS] (report only, 0..10, default 0.25)\n  Mirrored audio: [--mirror-sync yes|no|MS] (default yes, -999..999, positive delays sound)"
+        )?;
+        writeln!(
+            out,
+            "  --check-video [--mirror-video PROFILE] [--direct-video PROFILE]  Check targets only, no devices or sockets"
+        )?;
+        writeln!(
+            out,
+            "  --mirror-video WxH[@Hz][:fps][,overscan]   Mirror request (default 1920x1080@60:30)"
+        )?;
+        writeln!(
+            out,
+            "  --direct-video WxH[@Hz][:fps]             Direct output (default 1280x720@60:30)"
+        )?;
+        writeln!(
+            out,
+            "  Video options separated by commas: hflip,vflip,rotate=90|180|270,crop. Direct only: delay=-500..500 ms"
+        )?;
+        writeln!(
+            out,
+            "  Renderer: decoder=auto|software (H.264),bt709,rgb=default|full|off. No hardware fallback."
+        )?;
+        writeln!(
+            out,
+            "  Display: fullscreen,display=default. Mirror only: reports (sender statistics)."
+        )?;
+        #[cfg(all(unix, feature = "discovery", feature = "mirroring"))]
+        writeln!(
+            out,
+            "  Mirror or music only: --export-owned-clear DIR [-mp4 [BASE]] [-admp [COUNT] [BASE]] [-artp LOOPBACK:PORT PT]\n  Mirror only: [-vdmp [COUNT] [BASE]] [-vrtp LOOPBACK:PORT PT] [-dacp [FILE]]. Owned, clear media only; off by default."
+        )?;
+        #[cfg(all(
+            unix,
+            feature = "discovery",
+            feature = "mirroring",
+            feature = "artwork"
+        ))]
+        writeln!(
+            out,
+            "  Music export suffix: [-ca COVER_FILE] [-md TRACK_FILE]. Use a private directory."
         )?;
         writeln!(out, "  openplayd -h, --help | -v, --version")?;
         writeln!(
@@ -75,6 +174,9 @@ pub enum Event {
     #[cfg(all(feature = "discovery", feature = "pairing"))]
     NeedsTerminal,
     MirrorUsage,
+    MusicUsage,
+    #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
+    MusicUnavailable,
     DirectUsage,
     #[cfg(not(feature = "direct"))]
     DirectUnavailable,
@@ -86,6 +188,10 @@ pub enum Event {
     MirrorUnavailable,
     #[cfg(all(feature = "discovery", feature = "mirroring"))]
     PlayerMissing,
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    DesktopUnavailable,
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    VideoStage(openplayd::output::video::renderer::Stage),
     #[cfg(all(feature = "discovery", feature = "mirroring"))]
     SoundUnavailable,
     #[cfg(all(feature = "discovery", feature = "mirroring"))]
@@ -124,6 +230,9 @@ pub fn stderr(event: Event) {
             "usage: openplayd --mirror --bind IP:PORT [--direct] [--sound [DEVICE]]"
         }
         Event::DirectUsage => "usage: openplayd --direct --bind IP:PORT [--sound [DEVICE]]",
+        Event::MusicUsage => "usage: openplayd --music --bind IP:PORT --sound [DEVICE]",
+        #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
+        Event::MusicUnavailable => "standalone ALAC unavailable in this build",
         #[cfg(not(feature = "direct"))]
         Event::DirectUnavailable => "playing videos by URL is unavailable in this build",
         #[cfg(feature = "direct")]
@@ -132,6 +241,13 @@ pub fn stderr(event: Event) {
         Event::Playback(notice) => playback(notice),
         #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
         Event::MirrorUnavailable => "screen mirroring unavailable in this build",
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        Event::DesktopUnavailable => "desktop policy unavailable with this player",
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        Event::VideoStage(stage) => match stage {
+            openplayd::output::video::renderer::Stage::Decoder => "video decoder unavailable",
+            _ => "video conversion unavailable",
+        },
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         Event::PlayerMissing => "cannot run ffplay (install FFmpeg)",
         #[cfg(all(feature = "discovery", feature = "mirroring"))]

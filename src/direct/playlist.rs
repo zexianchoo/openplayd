@@ -7,7 +7,7 @@
 //! 026f9ba0a59d41002958e32f594c50d4be12c687, `lib/airplay_video.c`
 //! (LGPL-2.1-or-later, Copyright (c) 2024 fduncanh). Rewritten for this parser
 //! on 2026-12-26.
-use super::{Reason, target::Target};
+use super::{Hls, Reason, target::Target};
 use std::{collections::HashMap, time::Duration};
 
 pub const MAX_PLAYLIST: usize = 2 * 1024 * 1024;
@@ -65,7 +65,7 @@ pub enum Playlist {
 }
 
 /// `height` is the tallest picture worth fetching.
-pub fn parse(text: &[u8], base: &Target, height: u32) -> Result<Playlist, Reason> {
+pub fn parse(text: &[u8], base: &Target, height: u32, hls: &Hls) -> Result<Playlist, Reason> {
     if text.len() > MAX_PLAYLIST {
         return Err(Reason::TooLarge);
     }
@@ -92,7 +92,7 @@ pub fn parse(text: &[u8], base: &Target, height: u32) -> Result<Playlist, Reason
         }
     }
     match lines.iter().any(|l| l.starts_with("#EXT-X-STREAM-INF:")) {
-        true => master(&lines, base, height).map(Playlist::Master),
+        true => master(&lines, base, height, hls).map(Playlist::Master),
         false => media(&lines, base).map(Playlist::Media),
     }
 }
@@ -121,7 +121,7 @@ fn attributes(list: &str) -> Result<HashMap<&str, &str>, Reason> {
     Ok(out)
 }
 
-fn master(lines: &[&str], base: &Target, height: u32) -> Result<Choice, Reason> {
+fn master(lines: &[&str], base: &Target, height: u32, hls: &Hls) -> Result<Choice, Reason> {
     struct Variant<'a> {
         uri: &'a str,
         audio: Option<&'a str>,
@@ -180,26 +180,38 @@ fn master(lines: &[&str], base: &Target, height: u32) -> Result<Choice, Reason> 
             return Err(Reason::TooLarge);
         }
     }
-    let best = variants
+    // A missing group is not an in-band track. Resolve the group before
+    // ranking the variant, without fetching any unselected playlists.
+    let (best, sound) = variants
         .into_iter()
-        .max_by_key(|variant| variant.rank)
+        .filter_map(|variant| {
+            let Some(group) = variant.audio else {
+                return Some((variant, None));
+            };
+            let members = sounds.iter().filter(|s| s.get("GROUP-ID") == Some(&group));
+            // The decoder can only address one in-band audio track unambiguously.
+            let muxed = members.clone().filter(|s| !s.contains_key("URI")).count();
+            let selected = members
+                .filter(|s| match s.get("URI") {
+                    Some(uri) => !uri.is_empty(),
+                    None => muxed == 1,
+                })
+                .min_by_key(|s| {
+                    let yes = |name| s.get(name) == Some(&"YES");
+                    hls.rank(
+                        s.get("LANGUAGE").copied().unwrap_or_default(),
+                        yes("ORIGINAL"),
+                        yes("DEFAULT"),
+                    )
+                })?;
+            Some((variant, selected.get("URI").copied()))
+        })
+        .max_by_key(|(variant, _)| variant.rank)
         .ok_or(Reason::Unsupported)?;
     let join = |uri: &str| base.join(uri).ok_or(Reason::Denied);
-    let sound = best.audio.and_then(|group| {
-        sounds
-            .iter()
-            .filter(|sound| sound.get("GROUP-ID") == Some(&group))
-            // The first of the best ones.
-            .rev()
-            .max_by_key(|sound| {
-                let yes = |name| sound.get(name) == Some(&"YES");
-                (yes("DEFAULT"), yes("AUTOSELECT"))
-            })?
-            .get("URI")
-    });
     Ok(Choice {
         video: join(best.uri)?,
-        sound: sound.map(|uri| join(uri)).transpose()?,
+        sound: sound.map(join).transpose()?,
     })
 }
 
@@ -356,7 +368,12 @@ mod tests {
     }
 
     fn read(body: &str) -> Result<Playlist, Reason> {
-        parse(format!("#EXTM3U\n{body}").as_bytes(), &base(), 1080)
+        parse(
+            format!("#EXTM3U\n{body}").as_bytes(),
+            &base(),
+            1080,
+            &Hls::default(),
+        )
     }
 
     fn list(body: &str) -> Result<Media, Reason> {
@@ -442,7 +459,7 @@ mod tests {
             assert_eq!(list(&body).unwrap_err(), reason, "{body}");
         }
         assert_eq!(
-            parse(b"<html>", &base(), 1080).unwrap_err(),
+            parse(b"<html>", &base(), 1080, &Hls::default()).unwrap_err(),
             Reason::Unsupported
         );
     }
@@ -454,7 +471,10 @@ mod tests {
         assert!(list(&many(MAX_SEGMENTS)).is_ok());
         assert_eq!(list(&many(MAX_SEGMENTS + 1)).unwrap_err(), Reason::TooLarge);
         let long = vec![b'\n'; MAX_PLAYLIST + 1];
-        assert_eq!(parse(&long, &base(), 1080).unwrap_err(), Reason::TooLarge);
+        assert_eq!(
+            parse(&long, &base(), 1080, &Hls::default()).unwrap_err(),
+            Reason::TooLarge
+        );
         let stretch = "#EXTINF:86000,\na\n#EXTINF:86000,\na\n#EXT-X-ENDLIST\n";
         assert_eq!(list(stretch).unwrap_err(), Reason::TooLarge);
     }
@@ -482,6 +502,20 @@ mod tests {
         assert_eq!(muxed.sound, None);
         assert_eq!(
             read("#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"mp4a.40.2\"\nx\n").unwrap_err(),
+            Reason::Unsupported
+        );
+    }
+
+    #[test]
+    fn identified_original_precedes_default_and_missing_groups_are_not_muxed() {
+        let selected = choice(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,DEFAULT=YES,URI=default.m3u8\n\
+             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,ORIGINAL=YES,URI=original.m3u8\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=2,AUDIO=g\nv.m3u8\n",
+        );
+        assert_eq!(selected.sound, base().join("original.m3u8"));
+        assert_eq!(
+            read("#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=missing\nx\n").unwrap_err(),
             Reason::Unsupported
         );
     }

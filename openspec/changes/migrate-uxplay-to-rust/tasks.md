@@ -67,17 +67,19 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 ## 11. M10 Receiver parity
 
-[Proposal](../add-receiver-parity/proposal.md) · [Tasks and evidence](../add-receiver-parity/tasks.md) · [T10](testing.md#acceptance-matrix). These five library features are proposed, not shipped. See the [full baseline inventory and remaining work](parity.md).
+[Proposal](../add-receiver-parity/proposal.md) · [Tasks and evidence](../add-receiver-parity/tasks.md) · [T10](testing.md#acceptance-matrix). These five library features have experimental implementations, not a supported release. See the [full baseline inventory and remaining work](parity.md).
 
 - [ ] 11.1 [Remember trusted senders](../add-receiver-parity/specs/persistent-pairing/spec.md) across restarts with fresh authorization and revocation.
-- [ ] 11.2 [Play standalone ALAC](../add-receiver-parity/specs/standalone-alac/spec.md) without video and verify lossless decode before gain.
+- [ ] 11.2 [Play standalone ALAC](../add-receiver-parity/specs/standalone-alac/spec.md) without video and verify lossless decode before gain. [Offline evidence](../add-receiver-parity/music.md), device checks pending.
 - [ ] 11.3 [Display now-playing metadata and artwork](../add-receiver-parity/specs/now-playing-artwork/spec.md) only for the current track and owner.
-- [ ] 11.4 [Apply native sender volume](../add-receiver-parity/specs/sender-volume/spec.md) with mute, limits and accurate readback independent of system volume.
+- [ ] 11.4 [Apply native sender volume](../add-receiver-parity/specs/sender-volume/spec.md) with mute, limits and accurate readback independent of system volume. [Offline checkpoint](../add-receiver-parity/tasks.md#114-sender-volume-checkpoint).
 - [ ] 11.5 [Configure video profiles](../add-receiver-parity/specs/video-profiles/spec.md) and verify actual negotiation, geometry, timing and decoder selection.
 
 ## 12. M11 Receiver configuration and access
 
 [Proposal](../configure-receiver-access/proposal.md) · [Tasks and evidence](../configure-receiver-access/tasks.md) · [T11](testing.md#acceptance-matrix)
+
+[Offline M11 checks](../configure-receiver-access/tasks.md#offline-evidence-2026-12-28) exercise the CLI and public policies. Reference, physical and native provider integration gates remain open.
 
 - [ ] 12.1 [Receiver startup](../configure-receiver-access/specs/receiver-startup/spec.md): resolve files and arguments, check information exits and safe diagnostics.
 - [ ] 12.2 [Receiver identity and ports](../configure-receiver-access/specs/receiver-identity-ports/spec.md): exercise name and ID selection, port expansion and concurrent receivers.
@@ -88,8 +90,8 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 [Proposal](../configure-media-output/proposal.md) · [Tasks and evidence](../configure-media-output/tasks.md) · [T12](testing.md#acceptance-matrix)
 
-- [ ] 13.1 [Output routing and synchronization](../configure-media-output/specs/output-routing-sync/spec.md): verify sink selection, suppression, latency and both clocks.
-- [ ] 13.2 [Session gain curve](../configure-media-output/specs/session-gain-curve/spec.md): extend 11.4 and measure initial, flat and tapered levels.
+- [ ] 13.1 [Output routing and synchronization](../configure-media-output/specs/output-routing-sync/spec.md): verify sink selection, suppression, latency and both clocks. [Offline checkpoint](../configure-media-output/tasks.md#131-routing-and-sync-checkpoint).
+- [ ] 13.2 [Session gain curve](../configure-media-output/specs/session-gain-curve/spec.md): extend 11.4 and measure initial, flat and tapered levels. [Offline checkpoint](../configure-media-output/tasks.md#132-gain-curve-checkpoint).
 - [ ] 13.3 [Renderer selection](../configure-media-output/specs/renderer-selection/spec.md): qualify decode, conversion, color and both sink branches.
 - [ ] 13.4 [Display and frame reporting](../configure-media-output/specs/display-frame-reporting/spec.md): extend 11.5 and verify window behavior, rates and reports.
 

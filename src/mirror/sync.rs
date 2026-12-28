@@ -5,7 +5,7 @@
 //! it arrives, so sound waits until its sender time has reached the screen too.
 //! Without a believable match, sound plays at once, as it does without video.
 //! The delay inside the players and the speakers is not included.
-use crate::media::eld;
+use crate::{media::eld, output::routing::Sync};
 use cidermill_airplay::audio::rtp::SyncPacket;
 use std::{
     sync::{Arc, Mutex, PoisonError},
@@ -28,6 +28,9 @@ const NANOS: i64 = 1_000_000_000;
 /// When sender times reach the screen. Shared by one session's video and sound.
 #[derive(Clone)]
 pub struct Picture {
+    clock: Sync,
+    #[cfg(unix)]
+    pub export: Option<(u64, Arc<crate::export::Tap>)>,
     start: Instant,
     delays: Arc<Mutex<Delays>>,
 }
@@ -45,9 +48,28 @@ struct Delays {
 impl Picture {
     pub fn new() -> Self {
         Self {
+            clock: Sync::ON,
+            #[cfg(unix)]
+            export: None,
             start: Instant::now(),
             delays: Arc::default(),
         }
+    }
+
+    pub fn with_clock(mut self, clock: Sync) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    #[cfg(unix)]
+    pub fn attach(&mut self, plan: &crate::export::Exports) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let g = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.export = plan
+            .start(crate::export::Source::OwnedMirror(g))
+            .ok()
+            .map(|tap| (g, Arc::new(tap)));
     }
 
     /// Notes that the frame with this header timestamp was shown at `at`.
@@ -112,6 +134,11 @@ impl Lineup {
         }
     }
 
+    #[cfg(unix)]
+    pub fn export(&self) -> Option<&(u64, Arc<crate::export::Tap>)> {
+        self.picture.export.as_ref()
+    }
+
     /// Reads a control packet, and returns whether it was a sync packet. These
     /// are not encrypted, so a forged one can shift sound by up to `HOLD_LIMIT`.
     pub fn sync(&mut self, packet: &[u8]) -> bool {
@@ -126,10 +153,17 @@ impl Lineup {
         true
     }
 
+    /// Additional queue time from the trusted operator, not the sender.
+    pub fn extra_hold(&self) -> Duration {
+        let ms = self.picture.clock.milliseconds().unwrap_or(0).max(0);
+        Duration::from_millis(ms as u64)
+    }
+
     /// Whether the frame that starts at `sample` still has to wait.
     pub fn is_early(&self, sample: u32, now: Instant) -> bool {
-        self.due_in(sample, now)
-            .is_some_and(|due| due > 0 && Duration::from_nanos(due.unsigned_abs()) <= HOLD_LIMIT)
+        self.due_in(sample, now).is_some_and(|due| {
+            due > 0 && Duration::from_nanos(due.unsigned_abs()) <= HOLD_LIMIT + self.extra_hold()
+        })
     }
 
     /// Whether the frame that starts at `sample` is overdue by more than `limit`.
@@ -141,12 +175,14 @@ impl Lineup {
     }
 
     fn due_in(&self, sample: u32, now: Instant) -> Option<i64> {
+        let adjustment = i64::from(self.picture.clock.milliseconds()?) * 1_000_000;
         let anchor = self.anchor?;
         // Samples wrap around, so this is the shorter way between the two.
         let samples = sample.wrapping_sub(anchor.sample).cast_signed();
         let offset = i64::from(samples) * NANOS / i64::from(eld::RATE);
         self.picture
             .due_in(anchor.sender.saturating_add(offset), now)
+            .map(|due| due.saturating_add(adjustment))
     }
 }
 
@@ -181,6 +217,24 @@ mod tests {
         let mut lineup = Lineup::new(picture.clone());
         assert!(lineup.sync(&sync(sample, ntp)));
         (lineup, picture, start)
+    }
+
+    #[test]
+    fn configured_offsets_shift_the_matching_picture_once() {
+        use crate::output::routing::Sync;
+        for ms in [-999i16, -20, 0, 40, 999] {
+            let (mut lineup, _, start) = lineup(2000 * MS, 0, stamp(100_000));
+            lineup.picture.clock = Sync::offset(ms).unwrap();
+            let due = start + Duration::from_millis((2000 + ms) as u64);
+            assert!(lineup.is_early(0, due - MS));
+            assert!(!lineup.is_early(0, due + MS));
+            if ms > 0 {
+                assert!(lineup.is_early(0, start + 1800 * MS));
+            }
+            lineup.picture.clock = Sync::Off;
+            assert!(!lineup.is_early(0, due - MS));
+            assert!(!lineup.is_late(0, MS, due + 100 * MS));
+        }
     }
 
     #[test]

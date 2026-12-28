@@ -17,6 +17,11 @@ use super::{
 use crate::{
     control::native::{MediaType, Request, Response, Route, Status},
     mirror::plist::dictionary,
+    output::{
+        gain, routing,
+        video::{Profile, stats::session::Observer},
+    },
+    session::ownership::{OutputGate, OutputLease, Ownership, Route as OutputRoute},
 };
 use plist::{Dictionary, Value};
 use std::{
@@ -37,6 +42,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Who started the current video.
 struct Owner {
+    gain: gain::Control,
+    lease: OutputLease,
     controller: Vec<u8>,
     session: Option<String>,
     connection: u64,
@@ -48,6 +55,9 @@ struct Owner {
 pub struct Stage {
     outputs: Arc<Outputs>,
     player: Player,
+    hls: super::Hls,
+    profile: Option<Profile>,
+    probing: Mutex<()>,
     /// Held while a command is applied, so commands cannot overtake each other.
     owner: Mutex<Option<Owner>>,
     desk: Arc<Desk>,
@@ -55,10 +65,18 @@ pub struct Stage {
 }
 
 impl Stage {
-    pub fn new(outputs: Outputs) -> Self {
+    pub fn new(
+        outputs: Outputs,
+        hls: super::Hls,
+        profile: Option<Profile>,
+        observer: Observer,
+    ) -> Self {
         let outputs = Arc::new(outputs);
         Self {
-            player: Player::new(outputs.clone()),
+            player: Player::new(outputs.clone(), hls.clone(), profile, observer),
+            profile,
+            hls,
+            probing: Mutex::new(()),
             outputs,
             owner: Mutex::default(),
             desk: Arc::default(),
@@ -71,9 +89,22 @@ impl Stage {
     }
 
     /// `controller` is the identifier that the sender proved.
-    pub fn join(&self, controller: Vec<u8>, peer: SocketAddr, local: SocketAddr) -> Session<'_> {
+    pub fn join(
+        &self,
+        controller: Vec<u8>,
+        peer: SocketAddr,
+        local: SocketAddr,
+        gate: OutputGate,
+        control: std::net::TcpStream,
+        grant_deadline: Instant,
+    ) -> Session<'_> {
         Session {
             stage: self,
+            gain: Default::default(),
+            video: Default::default(),
+            gate,
+            control,
+            grant_deadline,
             controller,
             connection: self.connections.fetch_add(1, Ordering::Relaxed),
             peer: peer.ip(),
@@ -197,6 +228,11 @@ fn question(target: &Target, id: u64, session: Option<&str>) -> Option<Vec<u8>> 
 /// One authorized connection. Dropping it stops the video that it started.
 pub struct Session<'a> {
     stage: &'a Stage,
+    gain: gain::Settings,
+    video: routing::Video,
+    gate: OutputGate,
+    control: std::net::TcpStream,
+    grant_deadline: Instant,
     controller: Vec<u8>,
     connection: u64,
     peer: IpAddr,
@@ -216,6 +252,12 @@ impl Drop for Session<'_> {
 type Answer = Result<Response, Status>;
 
 impl Session<'_> {
+    pub fn with_output(mut self, gain: gain::Settings, video: routing::Video) -> Self {
+        self.gain = gain;
+        self.video = video;
+        self
+    }
+
     /// A refusal leaves the connection and any current video as they were.
     pub fn handle(&mut self, request: &Request) -> Response {
         let result = match request.route {
@@ -233,17 +275,9 @@ impl Session<'_> {
                 reply([("errorCode", Value::from(0))])
             }
             Route::Setup => self.setup(&request.body),
-            Route::GetParameter if request.body.trim_ascii() == b"volume" => {
-                Ok(Response::with_body(
-                    Status::Ok,
-                    MediaType::Parameters,
-                    b"volume: 0.0\r\n".to_vec(),
-                ))
-            }
+            Route::GetParameter | Route::SetParameter => self.parameter(request),
             Route::Record if self.events.is_none() => Err(Status::BadRequest),
-            Route::Record | Route::Feedback | Route::GetParameter | Route::SetParameter => {
-                Ok(Response::empty(Status::Ok))
-            }
+            Route::Record | Route::Feedback => Ok(Response::empty(Status::Ok)),
             Route::Teardown => {
                 self.events = None;
                 self.end(|_| true);
@@ -275,15 +309,39 @@ impl Session<'_> {
     fn end(&self, also: impl Fn(&Owner) -> bool) {
         let mut owner = lock(&self.stage.owner);
         if owner
-            .take_if(|o| o.connection == self.connection && also(o))
-            .is_some()
+            .as_ref()
+            .is_some_and(|o| o.connection == self.connection && also(o))
         {
-            let _ = self.stage.player.stop();
+            let _ = self.release(&mut owner);
         }
     }
 
+    fn release(&self, owner: &mut Option<Owner>) -> Result<(), Status> {
+        if let Some(previous) = owner.take()
+            && let Err(reason) = self.stage.player.stop()
+        {
+            previous.lease.failed();
+            return Err(refused(reason));
+        }
+        Ok(())
+    }
+
     fn owns(&self, owner: &Owner, request: &Request) -> bool {
-        owner.controller == self.controller && !differ(&owner.session, &request.session)
+        owner.lease.is_current()
+            && owner.controller == self.controller
+            && !differ(&owner.session, &request.session)
+    }
+
+    fn parameter(&self, request: &Request) -> Answer {
+        let owner = lock(&self.stage.owner);
+        let owner = owner.as_ref().ok_or(Status::Unavailable)?;
+        if !self.owns(owner, request) {
+            return Err(Status::Forbidden);
+        }
+        if self.stage.player.status().phase != Phase::Ready {
+            return Err(Status::Unavailable);
+        }
+        Ok(owner.gain.handle(request))
     }
 
     /// Runs `command` if this sender owns the video.
@@ -366,19 +424,12 @@ impl Session<'_> {
         if matches!(target.scheme(), Scheme::Sender(_)) && !target.file().ends_with(".m3u8") {
             return Err(Status::BadRequest);
         }
-        let mut owner = lock(&self.stage.owner);
-        let busy = matches!(
-            self.stage.player.status().phase,
-            Phase::Loading | Phase::Ready
-        );
-        if busy
-            && owner
-                .as_ref()
-                .is_some_and(|owner| owner.controller != self.controller)
-        {
-            return Err(Status::Unavailable);
-        }
-        let item = Item {
+        let track = gain::Track::new(self.gain);
+        let gain = track.control();
+        let mut item = Item {
+            gain: track,
+            video: self.video,
+            prepared: None,
             target,
             start: wish.start,
             playing: wish.playing,
@@ -389,8 +440,68 @@ impl Session<'_> {
                 session: request.session.clone(),
             }),
         };
-        self.stage.player.load(item).map_err(refused)?;
+        let mut owner = lock(&self.stage.owner);
+        if owner
+            .as_ref()
+            .is_some_and(|o| o.controller != self.controller)
+            && matches!(
+                self.stage.player.status().phase,
+                Phase::Failed(_) | Phase::Ended
+            )
+        {
+            self.release(&mut owner)?;
+        }
+        let lease =
+            if let Some(current) = owner.as_mut().filter(|o| o.controller == self.controller) {
+                current
+                    .lease
+                    .replace(&self.control, self.grant_deadline)
+                    .map_err(|_| Status::Unavailable)?;
+                owner.take().ok_or(Status::InternalError)?.lease
+            } else {
+                // Do not hold the owner lock across the probe or while waiting for
+                // the old connection's Drop to stop the player and release its lease.
+                let snapshot = self.gate.snapshot().map_err(|_| Status::Unavailable)?;
+                drop(owner);
+                let _probe = if snapshot.is_some() {
+                    if self.gate.policy() == Ownership::Hold {
+                        return Err(Status::Unavailable);
+                    }
+                    let permit = self
+                        .stage
+                        .probing
+                        .try_lock()
+                        .map_err(|_| Status::Unavailable)?;
+                    item.prepare(
+                        self.stage.outputs.clone(),
+                        self.stage.hls.clone(),
+                        self.stage.profile,
+                        self.grant_deadline,
+                    )
+                    .map_err(|_| Status::Unavailable)?;
+                    Some(permit)
+                } else {
+                    None
+                };
+                let lease = self
+                    .gate
+                    .acquire(
+                        OutputRoute::Direct,
+                        &self.control,
+                        self.grant_deadline,
+                        Some(snapshot),
+                    )
+                    .map_err(|_| Status::Unavailable)?;
+                owner = lock(&self.stage.owner);
+                lease
+            };
+        if let Err(reason) = self.stage.player.load(item) {
+            lease.failed();
+            return Err(refused(reason));
+        }
         *owner = Some(Owner {
+            gain,
+            lease,
             controller: self.controller.clone(),
             session: request.session.clone(),
             connection: self.connection,
@@ -438,9 +549,8 @@ impl Session<'_> {
             // Stopping twice is no mistake.
             None => return Ok(Response::empty(Status::Ok)),
             Some(owner) if !self.owns(owner, request) => return Err(Status::Forbidden),
-            Some(_) => *owner = None,
+            Some(_) => self.release(&mut owner)?,
         }
-        self.stage.player.stop().map_err(refused)?;
         Ok(Response::empty(Status::Ok))
     }
 
@@ -476,8 +586,7 @@ impl Session<'_> {
                     return Err(Status::Forbidden);
                 }
                 if uuid.is_some() && current.item.as_deref() == uuid {
-                    *owner = None;
-                    self.stage.player.stop().map_err(refused)?;
+                    self.release(&mut owner)?;
                 }
                 Ok(Response::empty(Status::Ok))
             }

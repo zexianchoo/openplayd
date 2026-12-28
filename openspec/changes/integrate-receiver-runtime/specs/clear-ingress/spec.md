@@ -21,3 +21,10 @@ The receiver SHALL drive audio expiry while idle, bound every control or media f
 #### Scenario: Incomplete fragmented H.264
 - **WHEN** a FU-A start is followed by TEARDOWN or EOF without its end
 - **THEN** the capture fails and any TEARDOWN response reports an error
+
+#### Scenario: Final reply to a departing publisher
+- **WHEN** the output writer accepts a complete TEARDOWN reply and then closes
+- **THEN** the receiver submits the bounded reply as one buffer rather than separate formatting fragments
+- **AND** if a short write is followed by an error, the error still fails the publication
+
+Run `cargo test --locked --lib teardown_submits_a_complete_reply` and `cargo test --locked --test ingress`. This controls the application's writes, not TCP packetization. See the [M15 paired observations](../../../qualify-receiver-e2e/specs/public-receiver-lifecycle/spec.md#paired-functional-observations-2026-12-28).

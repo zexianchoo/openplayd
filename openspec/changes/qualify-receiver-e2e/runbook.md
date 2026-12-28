@@ -22,6 +22,8 @@ Keep routine jobs silent, noninteractive, loopback-only and free of displays, re
 
 ## Offline execution
 
+**Short functional check, 16.2.** See the [CLI and public consumer sender](../../../scripts/e2e/README.md) for build commands. `python3 -B -m scripts.e2e.sender` needs the 16.1 consumer with clear ingress. `--entry cli` runs the executable alone. Probe refusal, PCM and decoded H.264 over loopback are not evidence of native playback or device timing.
+
 **Existing commands** from the repository root. Use Python 3.10+, Rust and FFmpeg with libx264. The [continuity harness](../implement-direct-airplay-playback/harness.md) uses a simulated paired sender, the real direct receiver and FFmpeg, with outputs in memory. It does not exercise the shipped CLI, an Apple sender, TLS, physical sinks or a public service. The self-test does not run a player.
 
 ```sh
@@ -67,6 +69,8 @@ Use time-coded 120 s clips with unique frame IDs and audio markers. Keep a monot
 
 ## Reference comparison
 
+`python3 -B -m scripts.e2e.reference --list` checks local inventory coverage. `--compare reference.json candidate.json` compares normalized, previously collected observations. It never starts UxPlay. See [record formats](../../../scripts/e2e/README.md).
+
 **Planned, 16.3.** Use the [frozen build record](../migrate-uxplay-to-rust/reference.md) and [comparison protocol](../migrate-uxplay-to-rust/testing.md#differential-replay-protocol-planned). Map every documented switch, configuration default and implicit sender behavior to its task, case, platform and expected observations. Compare the pinned help, manual and parser when updating the inventory. A new, removed or unmapped behavior requires review before moving the pin.
 
 Run the unmodified reference first, restore baseline, then run the candidate with equivalent settings, sender, fixture, sink and timing method. Use safe authorized flows only. Compare discovery, decisions, negotiated formats, observed media, failure behavior and cleanup. Normalize incidental values such as session IDs, not meaningful differences. Retain paired records with exact revisions and feature flags. Mark unmatched prerequisites blocked and deliberate deviations different, never passed. Prove the comparison detects a missing mapping and a changed expected result.
@@ -84,7 +88,18 @@ Run the unmodified reference first, restore baseline, then run the candidate wit
 
 The optional `python3 scripts/check_youtube_playback.py` checks the anonymous web player only, not the receiver. Run it manually only when approved. Record unavailable media, blocked seeks and platform restrictions without crediting a native route.
 
+## Web movie handoff
+
+**Required for direct MP4 and direct HLS, 16.4.** Apply all [physical preconditions and rollback steps](#physical-journeys). Use an authorized HTTPS test site with a normal watch page, native HTML video controls and separate clear MP4 and finite HLS fixtures. Use the marked 120 s clips and [measurement limits](#measurements). Never relax address or TLS policy. No commercial subscription, saved browser profile or third-party content is required.
+
+1. As a control, play the page locally in an isolated browser. Verify distinct decoded pictures, a held frame during pause, a changed marker after a seek and progress on resume. Close the browser and remove trial data. This is a browser result only.
+2. On the actual Apple sender, navigate to the page in Safari, not the asset. Select the receiver in the video player's AirPlay picker. Observe the receiver's direct session and confirm the expected media format. Verify the physical journey for each format separately, including 60 s of actual moving picture and corresponding sound. Record browser and sender versions, fixture digest, marker readings, first failure and recovery. Never store page addresses, cookies, tokens or private media.
+3. Test a page with external playback disabled and an unsupported media fixture. Record an absent picker as blocked, never a pass. Confirm no receiver-side page navigation or scraping, no credentials requested and no unauthorized playback. Try a fresh supported clip; verify no old frames, audio or requests survive replacement or stop. Restore and verify the prior route.
+4. Save independent `cli/device` and `cli/web-device` reports for the exact candidate. A browser-only player, a shared page opened on another computer, a synthetic sender or a mirror cannot fill the web-device cell. Record any observed fallback separately.
+
 ## Soaks and release evidence
+
+`python3 -B -m scripts.e2e.release claim.json` emits mandatory cases and manual checks. Add `--attempts attempts.json --artifacts reports` to verify one reviewed combination. This [offline validator](../../../scripts/e2e/README.md) does not collect the required soaks or operate devices.
 
 **Planned, 16.5.** Run 100 complete authorized connect, play, stop and reconnect cycles per claimed route. The existing OPTIONS soak is not this test. Record queue peaks against configured bounds, sample resident memory every ten cycles and investigate growth. Require zero leaks, deadlocks, panics and unexpected disconnects. Apply the teardown budget every cycle.
 

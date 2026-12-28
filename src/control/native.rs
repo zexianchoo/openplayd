@@ -17,6 +17,8 @@ pub enum Route {
     FairPlaySetup,
     Setup,
     Record,
+    Pause,
+    Flush,
     GetParameter,
     SetParameter,
     Feedback,
@@ -72,6 +74,13 @@ pub struct Echo {
     pub cseq: Option<CSeq>,
 }
 
+#[cfg(all(feature = "discovery", feature = "mirroring"))]
+impl Echo {
+    pub fn order(&self) -> Option<u64> {
+        self.cseq.as_ref()?.0.parse().ok()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     pub route: Route,
@@ -82,6 +91,11 @@ pub struct Request {
     pub query: String,
     /// `X-Apple-Session-ID`
     pub session: Option<String>,
+    /// Original parameter headers, never included in Debug.
+    pub parameter_type: Option<String>,
+    pub rtp_info: Option<String>,
+    #[cfg(all(unix, feature = "mirroring"))]
+    pub(crate) dacp: Option<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -138,10 +152,12 @@ impl Route {
         Self::PairVerify,
     ];
 
-    const MIRROR: [Self; 7] = [
+    const MEDIA: [Self; 9] = [
         Self::FairPlaySetup,
         Self::Setup,
         Self::Record,
+        Self::Pause,
+        Self::Flush,
         Self::GetParameter,
         Self::SetParameter,
         Self::Feedback,
@@ -162,7 +178,7 @@ impl Route {
     ];
 
     fn is_media(self) -> bool {
-        Self::MIRROR.contains(&self) || self.is_direct()
+        Self::MEDIA.contains(&self) || self.is_direct()
     }
 
     pub fn is_direct(self) -> bool {
@@ -182,7 +198,7 @@ impl Route {
     fn body_len(self) -> RangeInclusive<usize> {
         match self {
             Self::Info => 0..=1024,
-            Self::Options | Self::PinStart => 0..=0,
+            Self::Options | Self::PinStart | Self::Pause | Self::Flush => 0..=0,
             Self::PairSetup | Self::PairVerify => 1..=4096,
             Self::FairPlaySetup => 16..=164,
             Self::Setup => 1..=4096,
@@ -217,6 +233,8 @@ impl Route {
             Self::FairPlaySetup | Self::Feedback => "POST",
             Self::Setup => "SETUP",
             Self::Record => "RECORD",
+            Self::Pause => "PAUSE",
+            Self::Flush => "FLUSH",
             Self::GetParameter => "GET_PARAMETER",
             Self::SetParameter => "SET_PARAMETER",
             Self::Teardown => "TEARDOWN",
@@ -238,6 +256,8 @@ impl Route {
             Self::Feedback => "/feedback",
             Self::Setup
             | Self::Record
+            | Self::Pause
+            | Self::Flush
             | Self::GetParameter
             | Self::SetParameter
             | Self::Teardown => "rtsp://",
@@ -330,11 +350,13 @@ struct Head {
     echo: Echo,
     query: String,
     session: Option<String>,
+    parameter_type: Option<String>,
+    rtp_info: Option<String>,
     length: usize,
 }
 
 impl Head {
-    fn parse(bytes: &[u8], accepts: Accepts) -> Result<Self, Reject> {
+    fn parse(bytes: &[u8], accepts: Accepts, music: bool) -> Result<Self, Reject> {
         let fields = Fields::parse(bytes, accepts.http).ok_or(Reject {
             status: Status::BadRequest,
             echo: Echo::default(),
@@ -349,14 +371,29 @@ impl Head {
         };
         let route = Route::ALL
             .into_iter()
-            .chain(Route::MIRROR.into_iter().filter(|_| accepts.media))
+            .chain(Route::MEDIA.into_iter().filter(|_| accepts.media))
             .chain(Route::DIRECT.into_iter().filter(|_| accepts.direct))
             .find(|r| r.matches(fields.method, fields.path))
             .ok_or_else(|| reject(Status::AuthorizationRequired))?;
-        if fields.length > *route.body_len().end() {
+        let limit = if music && !fields.http && route == Route::SetParameter {
+            match fields
+                .content_type
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "application/x-dmap-tagged" => 0..=64 * 1024,
+                "image/jpeg" | "image/png" => 1..=4 * 1024 * 1024,
+                "image/none" => 0..=0,
+                _ => route.body_len(),
+            }
+        } else {
+            route.body_len()
+        };
+        if fields.length > *limit.end() {
             return Err(reject(Status::TooLarge));
         }
-        if fields.length < *route.body_len().start() {
+        if fields.length < *limit.start() {
             return Err(reject(Status::BadRequest));
         }
         let mut content_type = None;
@@ -380,6 +417,11 @@ impl Head {
                 _ => String::new(),
             },
             session: fields.session.map(str::to_owned),
+            parameter_type: fields
+                .content_type
+                .filter(|_| matches!(route, Route::GetParameter | Route::SetParameter))
+                .map(str::to_owned),
+            rtp_info: fields.rtp_info.map(str::to_owned),
             echo,
         })
     }
@@ -392,6 +434,7 @@ struct Fields<'a> {
     http: bool,
     cseq: Option<&'a str>,
     session: Option<&'a str>,
+    rtp_info: Option<&'a str>,
     length: usize,
     content_type: Option<&'a str>,
 }
@@ -416,7 +459,7 @@ impl<'a> Fields<'a> {
             return None;
         }
         let (mut cseq, mut length, mut content_type) = (None, None, None);
-        let mut session = None;
+        let (mut session, mut rtp_info) = (None, None);
         for line in lines {
             let (name, value) = line.split_once(':')?;
             if name.is_empty()
@@ -434,6 +477,8 @@ impl<'a> Fields<'a> {
                 &mut content_type
             } else if name.eq_ignore_ascii_case("X-Apple-Session-ID") {
                 &mut session
+            } else if name.eq_ignore_ascii_case("RTP-Info") {
+                &mut rtp_info
             } else if name.eq_ignore_ascii_case("Transfer-Encoding") {
                 return None;
             } else {
@@ -459,6 +504,7 @@ impl<'a> Fields<'a> {
             http,
             cseq,
             session,
+            rtp_info,
             // Only overflow can fail here, and it exceeds every route's limit.
             length: length.parse().unwrap_or(usize::MAX),
             content_type,
@@ -470,14 +516,24 @@ impl<'a> Fields<'a> {
 /// calls: complete requests are drained before more bytes are needed.
 #[derive(Default)]
 pub struct Decoder {
+    #[cfg(all(unix, feature = "mirroring"))]
+    pub(crate) capture_control: bool,
+    #[cfg(all(unix, feature = "mirroring"))]
+    pending_control: Option<(String, String)>,
     buffer: Vec<u8>,
     /// Accepted header whose body is still arriving.
     head: Option<Head>,
     rejected: Option<Reject>,
     accepts: Accepts,
+    music: bool,
 }
 
 impl Decoder {
+    /// Only after the encrypted owner's supported audio stream has opened.
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    pub fn music_parameters(&mut self, active: bool) {
+        self.music = active;
+    }
     pub fn accepting(accepts: Accepts) -> Self {
         Self {
             accepts,
@@ -520,7 +576,20 @@ impl Decoder {
                 }
                 return Ok(None);
             };
-            self.head = Some(Head::parse(&self.buffer[..at + 4], self.accepts)?);
+            self.head = Some(Head::parse(
+                &self.buffer[..at + 4],
+                self.accepts,
+                self.music,
+            )?);
+            #[cfg(all(unix, feature = "mirroring"))]
+            if self.capture_control
+                && self
+                    .head
+                    .as_ref()
+                    .is_some_and(|head| Route::MEDIA.contains(&head.route))
+            {
+                self.pending_control = control_fields(&self.buffer[..at]);
+            }
             self.buffer.drain(..at + 4);
         }
         let buffered = self.buffer.len();
@@ -533,8 +602,41 @@ impl Decoder {
             echo: head.echo,
             query: head.query,
             session: head.session,
+            parameter_type: head.parameter_type,
+            rtp_info: head.rtp_info,
+            #[cfg(all(unix, feature = "mirroring"))]
+            dacp: self.pending_control.take(),
             body: self.buffer.drain(..head.length).collect(),
         }))
+    }
+}
+
+// This bounded header has already passed Fields. Incomplete or repeated private
+// fields invalidate an earlier snapshot without changing the protocol response.
+#[cfg(all(unix, feature = "mirroring"))]
+fn control_fields(header: &[u8]) -> Option<(String, String)> {
+    let (mut id, mut remote) = (None, None);
+    for line in std::str::from_utf8(header).ok()?.split("\r\n").skip(1) {
+        let (name, value) = line.split_once(':')?;
+        let value = value.trim_matches([' ', '\t']);
+        let (slot, max) = if name.eq_ignore_ascii_case("DACP-ID") {
+            (&mut id, 16)
+        } else if name.eq_ignore_ascii_case("Active-Remote") {
+            (&mut remote, 10)
+        } else {
+            continue;
+        };
+        if value.len() > max || slot.replace(value).is_some() {
+            return Some(Default::default());
+        }
+    }
+    if id.is_none() && remote.is_none() {
+        None
+    } else {
+        Some((
+            id.unwrap_or_default().into(),
+            remote.unwrap_or_default().into(),
+        ))
     }
 }
 
@@ -542,6 +644,27 @@ impl Decoder {
 mod tests {
     use super::*;
 
+    #[cfg(all(unix, feature = "mirroring"))]
+    #[test]
+    fn control_fields_are_opt_in_bounded_and_redacted() {
+        let request=b"RECORD rtsp://local RTSP/1.0\r\nCSeq: 1\r\nDACP-ID: F00D\r\nactive-remote: 123456\r\n\r\n";
+        for enabled in [false, true] {
+            let mut d = Decoder::accepting(Accepts {
+                media: true,
+                ..Accepts::default()
+            });
+            d.capture_control = enabled;
+            d.push(request);
+            let r = d.next_request().unwrap().unwrap();
+            assert_eq!(r.dacp.is_some(), enabled);
+            let redacted = format!("{r:?}");
+            assert!(!redacted.contains("F00D") && !redacted.contains("123456"));
+        }
+        assert_eq!(
+            control_fields(b"x\r\nDACP-ID: a\r\nDACP-ID: b"),
+            Some(Default::default())
+        );
+    }
     const OCTETS: &str = "Content-Type: application/octet-stream\r\n";
     const PLIST: &str = "Content-Type: application/x-apple-binary-plist\r\n";
     const VALID: &[u8] = b"GET /info RTSP/1.0\r\nCSeq: 9\r\n\r\n";
@@ -653,6 +776,7 @@ mod tests {
             "CSeq: 1\r\nContent-Length:",
             "CSeq: 1\r\nTransfer-Encoding: chunked",
             "CSeq: 1\r\nContent-Type: a\r\nContent-Type: a",
+            "CSeq: 1\r\nRTP-Info: x\r\nrtp-info: x",
             "CSeq: 1\r\nCSeq: 1",
             "CSeq: 4294967296",
             "CSeq: +1",
@@ -767,6 +891,8 @@ mod tests {
             ("POST /fp-setup", 16, Route::FairPlaySetup),
             ("SETUP rtsp://192.0.2.1/7", 558, Route::Setup),
             ("RECORD rtsp://192.0.2.1/7", 0, Route::Record),
+            ("PAUSE rtsp://x/7", 0, Route::Pause),
+            ("FLUSH rtsp://x/7", 0, Route::Flush),
             ("GET_PARAMETER rtsp://192.0.2.1/7", 8, Route::GetParameter),
             ("SET_PARAMETER rtsp://192.0.2.1/7", 20, Route::SetParameter),
             ("POST /feedback", 0, Route::Feedback),
@@ -783,6 +909,7 @@ mod tests {
             assert_eq!((request.route, request.body.len()), (route, len));
         }
         for (line, len, expected) in [
+            ("FLUSH rtsp://x/7", 1, Status::TooLarge),
             ("SETUP /info", 1, Status::AuthorizationRequired),
             ("SETUP rtsp://x/1", 4097, Status::TooLarge),
             ("SETUP rtsp://x/1", 0, Status::BadRequest),
@@ -794,6 +921,40 @@ mod tests {
             });
             decoder.push(&wire(line, "", &vec![0; len]));
             assert_eq!(decoder.next_request().unwrap_err().status, expected);
+        }
+    }
+
+    #[test]
+    fn music_parameter_limits_are_specific_to_open_streams() {
+        let parse = |mime: &str, length: usize, music| {
+            let header = format!(
+                "SET_PARAMETER rtsp://x/1 RTSP/1.0\r\nCSeq: 7\r\nContent-Type: {mime}\r\nContent-Length: {length}\r\n\r\n"
+            );
+            Head::parse(
+                header.as_bytes(),
+                Accepts {
+                    media: true,
+                    ..Default::default()
+                },
+                music,
+            )
+            .map(|h| h.length)
+            .map_err(|e| e.status)
+        };
+        for (mime, min, max) in [
+            ("application/x-dmap-tagged", 0, 65536),
+            ("image/jpeg", 1, 4194304),
+            ("IMAGE/PNG", 1, 4194304),
+            ("image/none", 0, 0),
+            ("text/parameters", 0, 1024),
+        ] {
+            assert_eq!(parse(mime, min, true), Ok(min));
+            assert_eq!(parse(mime, max, true), Ok(max));
+            assert_eq!(parse(mime, max + 1, true), Err(Status::TooLarge));
+            assert_eq!(parse(mime, 1025, false), Err(Status::TooLarge));
+            if min > 0 {
+                assert_eq!(parse(mime, 0, true), Err(Status::BadRequest));
+            }
         }
     }
 }

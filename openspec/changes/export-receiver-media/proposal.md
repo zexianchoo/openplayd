@@ -1,6 +1,6 @@
 ## Why
 
-M14 proposes explicit output choices for owned clear media without making reception permission to save or retransmit it. No implementation or T14 result is claimed.
+M14 proposes explicit output choices for owned clear media without making reception permission to save or retransmit it. See [experimental Unix paths](usage.md) and [offline evidence](evidence.md). T14 qualification remains open.
 
 ## What Changes
 

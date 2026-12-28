@@ -78,8 +78,10 @@ pub fn load(
     height: u32,
     fetcher: &Fetcher,
     host: &dyn Host,
+    hls: &super::Hls,
 ) -> Result<Source, Reason> {
     let loader = Loader {
+        hls,
         height,
         fetcher,
         host,
@@ -103,6 +105,7 @@ pub fn load(
 }
 
 struct Loader<'a> {
+    hls: &'a super::Hls,
     height: u32,
     fetcher: &'a Fetcher,
     host: &'a dyn Host,
@@ -157,7 +160,7 @@ impl Loader<'_> {
             }
             _ => self.retry(|| self.fetcher.read(target, None, MAX_PLAYLIST))?,
         };
-        playlist::parse(&text, &base, self.height)
+        playlist::parse(&text, &base, self.height, self.hls)
     }
 
     fn media(&self, master: &Target, target: &Target) -> Result<Media, Reason> {
@@ -211,7 +214,7 @@ mod tests {
 
     fn try_load(origin: &Origin, target: &Target, host: &Sender) -> Result<Source, Reason> {
         let fetcher = Fetcher::new(Policy::public().allowing([origin.address]));
-        load(target, 1080, &fetcher, host)
+        load(target, 1080, &fetcher, host, &Default::default())
     }
 
     fn pages(path: &str, range: Range) -> Reply {

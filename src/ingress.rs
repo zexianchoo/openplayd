@@ -1,11 +1,6 @@
 //! The output profile is selected by the local operator, never by the publisher.
-use openplayd::{Profile, receive};
-use std::{
-    ffi::OsString,
-    io::{self, Write},
-    net::{Ipv4Addr, TcpListener},
-    process::ExitCode,
-};
+use openplayd::{Profile, receiver::Ingress};
+use std::{ffi::OsString, io, net::Ipv4Addr, process::ExitCode};
 
 pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     match listen(args) {
@@ -49,17 +44,9 @@ fn listen(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     if args.next().is_some() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-    eprintln!("openplayd: RTSP on {}", listener.local_addr()?);
-    let mut out = io::BufWriter::new(io::stdout().lock());
-    // Only PCM has a fixed output format across publishers. Release the
-    // listener before serving the last (by default only) connection.
-    for _ in 1..count {
-        receive(listener.accept()?.0, profile, &mut out)?;
-        out.flush()?;
-    }
-    let (socket, _) = listener.accept()?;
-    drop(listener);
-    receive(socket, profile, &mut out)?;
-    out.flush()
+    let running = Ingress::new((Ipv4Addr::LOCALHOST, port).into(), profile, count)
+        .and_then(|input| input.start(|_| Ok(io::BufWriter::new(io::stdout()))))
+        .map_err(io::Error::other)?;
+    eprintln!("openplayd: RTSP on {}", running.local_addr());
+    running.wait().map_err(io::Error::other)
 }

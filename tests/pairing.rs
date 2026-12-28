@@ -513,3 +513,193 @@ fn no_pin_or_key_reaches_logs_or_debug_output() {
         assert!(!seen.contains(&*text), "raw identifying bytes leaked");
     }
 }
+
+#[cfg(unix)]
+#[path = "fixtures/trust.rs"]
+mod fixture;
+#[path = "../src/auth/cli.rs"]
+mod trust_cli;
+#[cfg(unix)]
+mod persistent {
+    use super::*;
+    use fixture::{Private, Vault};
+    use openplayd::auth::trust::Store;
+    use std::{
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
+
+    #[test]
+    fn verified_setup_never_acknowledges_an_uncommitted_registration() {
+        use cidermill_airplay::rand_core::Rng;
+        let dir = Private::new();
+        let vault = Vault::default();
+        let store = Store::open(&dir.0, &vault).unwrap();
+        let pairing = Pairing::new(LIFETIME).with_trust(store.clone());
+        let mut sessions = Sessions::new(2, TIMEOUT);
+        let mut owner = admit(&mut sessions, &pairing, 1);
+        let pin = show_pin(&mut owner.requests, START);
+        let original = pair(&mut owner.requests, &pin, START);
+        let file = dir.0.join("pairings.json");
+        let permissions = fs::metadata(&file).unwrap().permissions();
+
+        // All three senders know the PIN and complete the provider's M5.
+        // None may get M6 or a grant when durable enrollment is refused.
+        for case in ["conflict", "stale", "unsafe"] {
+            let mut other = admit(&mut sessions, &pairing, 2);
+            let pin = show_pin(&mut other.requests, START);
+            let id = if case == "conflict" {
+                original.client_id.clone()
+            } else {
+                b"trust-canary".to_vec()
+            };
+            let (mut ephemeral, mut seed) = ([0; 32], [0; 32]);
+            OsRng.fill_bytes(&mut ephemeral);
+            OsRng.fill_bytes(&mut seed);
+            let mut sender = PairSetup::with_identity(SetupMode::Pin, id, ephemeral, seed);
+            sender.set_pin(&pin);
+            let mut body = sender.start().unwrap();
+            for _ in 0..2 {
+                let reply = other
+                    .requests
+                    .handle("/pair-setup", &body.encode(), START)
+                    .unwrap();
+                let PairSetupStep::Send(next) = sender.handle(&message(&reply)).unwrap() else {
+                    panic!("incomplete synthetic setup");
+                };
+                body = next;
+            }
+            if case == "stale" {
+                store.forget_all().unwrap();
+            }
+            if case == "unsafe" {
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            let before = fs::read(&file).unwrap();
+            let error = other
+                .requests
+                .handle("/pair-setup", &body.encode(), START)
+                .unwrap_err();
+            assert_eq!(error, Error::Closed);
+            assert!(fs::read(&file).unwrap() == before);
+            let diagnostic = format!("{pairing:?}{error:?}{error}{:?}", other.requests);
+            assert!(!diagnostic.contains("trust-canary") && !diagnostic.contains(&pin));
+            sessions.advance_to(START).unwrap();
+            other.record.assert_cleaned_once();
+            fs::set_permissions(&file, permissions.clone()).unwrap();
+            if case == "conflict" {
+                assert!(
+                    verify(&mut owner.requests, &original, START)
+                        .1
+                        .channel
+                        .is_some()
+                );
+            }
+        }
+        assert!(
+            Store::existing(&dir.0, &vault)
+                .unwrap()
+                .list()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn private_restart_never_regenerates_missing_credentials_or_resets_damage() {
+        let dir = Private::new();
+        let vault = Vault::default();
+        let file = dir.0.join("pairings.json");
+        let open = || Store::open(&dir.0, &vault);
+        drop(open().unwrap());
+        assert_eq!(fs::metadata(&dir.0).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        let before = fs::read(&file).unwrap();
+        assert!(Store::open(&dir.0, &Vault::default()).is_err());
+        drop(open().unwrap());
+        for path in [&file, &dir.0] {
+            let mode = fs::metadata(path).unwrap().permissions();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(open().is_err());
+            fs::set_permissions(path, mode).unwrap();
+        }
+        assert_eq!(before, fs::read(&file).unwrap());
+        fs::write(&file, b"{damaged").unwrap();
+        assert!(open().is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"{damaged");
+        fs::remove_file(&file).unwrap();
+        assert!(open().is_err());
+    }
+
+    #[test]
+    fn restart_requires_fresh_proof_and_revocation_cancels_live_and_late_grants() {
+        let dir = Private::new();
+        let vault = Vault::default();
+        let open = || Store::open(&dir.0, &vault).unwrap();
+        let receiver = |store| Pairing::new(LIFETIME).with_trust(store).with_memory();
+        let (first, second, identity, key, old_keys) = {
+            let store = open();
+            let pairing = receiver(store.clone());
+            let mut sessions = Sessions::new(2, TIMEOUT);
+            let mut a = admit(&mut sessions, &pairing, 1);
+            let mut b = admit(&mut sessions, &pairing, 2);
+            let pin = show_pin(&mut a.requests, START);
+            let first = pair(&mut a.requests, &pin, START);
+            let (_, reply) = verify(&mut a.requests, &first, START);
+            let pin = show_pin(&mut b.requests, START);
+            let second = pair(&mut b.requests, &pin, START);
+            assert_eq!(store.list().unwrap().len(), 2);
+            (
+                first,
+                second,
+                pairing.identifier().to_owned(),
+                pairing.public_key(),
+                reply.keys.unwrap(),
+            )
+        };
+        let store = open();
+        let pairing = receiver(store.clone());
+        assert!(pairing.identifier() == identity && pairing.public_key() == key);
+        let mut sessions = Sessions::new(3, TIMEOUT);
+        let mut a = admit(&mut sessions, &pairing, 1);
+        let mut b = admit(&mut sessions, &pairing, 2);
+        let mut late = admit(&mut sessions, &pairing, 3);
+        sessions.advance_to(START).unwrap();
+        assert_eq!(sessions.state(&a.id), Some(State::Authorizing));
+        let mut forged = first.clone();
+        forged.client_secret = [7; 32];
+        let (_, refused) = verify(&mut a.requests, &forged, START);
+        assert!(refused.channel.is_none());
+        let (_, reply) = verify(&mut a.requests, &first, START);
+        assert!(reply.keys.unwrap().read_key != old_keys.read_key);
+        verify(&mut b.requests, &second, START);
+        sessions.advance_to(START).unwrap();
+        sessions.step(&a.id, Start).unwrap();
+        sessions.step(&b.id, Start).unwrap();
+        verify(&mut late.requests, &first, START);
+        let handles = store.list().unwrap();
+        let mut display = Vec::new();
+        trust_cli::run(&store, "--list-pairings", None, &mut display).unwrap();
+        assert!(display == format!("{}\n{}\n", handles[0], handles[1]).as_bytes());
+        trust_cli::run(&store, "--forget-pairing", Some(&handles[0]), &mut display).unwrap();
+        sessions.advance_to(TICK).unwrap();
+        a.record.assert_cleaned_once();
+        late.record.assert_cleaned_once();
+        assert_eq!(sessions.state(&b.id), Some(State::Streaming));
+        assert!(store.list().unwrap() == handles[1..]);
+        drop((a, b, late, pairing, store, sessions));
+
+        let store = open();
+        let pairing = receiver(store.clone());
+        let mut sessions = Sessions::new(2, TIMEOUT);
+        let mut a = admit(&mut sessions, &pairing, 1);
+        let mut b = admit(&mut sessions, &pairing, 2);
+        assert!(verify(&mut a.requests, &first, START).1.channel.is_none());
+        assert!(verify(&mut b.requests, &second, START).1.channel.is_some());
+        sessions.advance_to(START).unwrap();
+        trust_cli::run(&store, "--forget-all-pairings", None, &mut display).unwrap();
+        sessions.advance_to(TICK).unwrap();
+        b.record.assert_cleaned_once();
+        assert!(open().list().unwrap().is_empty());
+    }
+}

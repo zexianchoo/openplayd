@@ -1,21 +1,18 @@
 mod config;
 mod diagnostics;
+#[cfg(all(unix, feature = "discovery", feature = "mirroring"))]
+#[path = "export/cli.rs"]
+mod export_cli;
 mod ingress;
+#[path = "auth/cli.rs"]
+mod trust_cli;
 
 use config::{
-    Capabilities, Config, Endpoint, MAX_CONNECTIONS, Sound, media_options, mirror_options,
-    native_address,
+    Capabilities, Config, Endpoint, Sound, media_options, mirror_options, native_address,
 };
 use diagnostics::Event;
-use std::{
-    env,
-    io::{self, ErrorKind},
-    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
-    process::ExitCode,
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
+use openplayd::receiver::{Error, Receiver, SessionOutcome};
+use std::{env, io, net::SocketAddr, process::ExitCode, sync::mpsc, time::Duration};
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
@@ -31,6 +28,46 @@ fn main() -> ExitCode {
             Err(_) => ExitCode::FAILURE,
         };
     }
+    if matches!(
+        mode,
+        Some("--list-pairings" | "--forget-pairing" | "--forget-all-pairings")
+    ) {
+        let request: Vec<_> = args.take(3).collect();
+        if matches!(trust_cli::manage(&request), Some(Ok(()))) {
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("openplayd: pairing management failed");
+        return ExitCode::FAILURE;
+    }
+
+    if mode == Some("--check-video") {
+        use std::io::Write;
+        let Ok(video) = config::VideoOptions::inspect(args.skip(1)) else {
+            eprintln!("openplayd: invalid or unsupported video profile");
+            return ExitCode::FAILURE;
+        };
+        let mut out = io::stdout().lock();
+        for profile in [video.mirror, video.direct].into_iter().flatten() {
+            let target = profile.target();
+            if writeln!(
+                out,
+                "{:?} target {}x{} refresh={}Hz fps={} overscan={} transform={:?} delay={}ms decoder={:?} color={:?} fullscreen={} reports={}",
+                profile.route(),
+                target.width,
+                target.height,
+                target.refresh_hz,
+                target.fps,
+                target.overscan,
+                target.transform,
+                target.delay_ms, target.decoder, target.color, target.fullscreen, target.sender_reports
+            )
+            .is_err()
+            {
+                return ExitCode::FAILURE;
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
     if mode == Some("--hls") {
         args.next();
         if let (Some(path), None) = (args.next(), args.next())
@@ -41,42 +78,42 @@ fn main() -> ExitCode {
         eprintln!("openplayd: local HLS failed (usage: --hls PATH)");
         return ExitCode::FAILURE;
     }
+    if mode == Some("--receiver") {
+        return config::startup::run(args.skip(1));
+    }
     if mode == Some("--receive") {
         return ingress::run(args.skip(1));
     }
-    let result = if matches!(mode, Some("--native" | "--mirror" | "--direct")) {
-        let options = match mode {
-            Some("--mirror") => mirror_options(args.skip(1))
-                .map(|(addr, direct, sound)| {
-                    let mirror = true;
-                    (
-                        addr,
-                        Some(Media {
-                            mirror,
-                            direct,
-                            sound,
-                        }),
-                    )
-                })
-                .map_err(|()| Event::MirrorUsage),
-            Some("--direct") => media_options(args.skip(1))
-                .map(|(addr, sound)| {
-                    let (mirror, direct) = (false, true);
-                    (
-                        addr,
-                        Some(Media {
-                            mirror,
-                            direct,
-                            sound,
-                        }),
-                    )
-                })
-                .map_err(|()| Event::DirectUsage),
-            _ => native_address(args.skip(1))
+    let result = if matches!(mode, Some("--native" | "--mirror" | "--direct" | "--music")) {
+        let mode = mode.map(str::to_owned);
+        let mut native_args: Vec<_> = args.skip(1).take(770).collect();
+        let Ok(persistent) = trust_cli::persistent(&mut native_args) else {
+            diagnostics::stderr(Event::NativeUsage);
+            return ExitCode::FAILURE;
+        };
+        if native_args.len() > 768 || native_args.iter().any(|a| a == "--") {
+            diagnostics::stderr(Event::NativeUsage);
+            return ExitCode::FAILURE;
+        }
+        let args = native_args.into_iter();
+        let options = match mode.as_deref() {
+            Some("--mirror") => Media::parse(true, false, args).map_err(|()| Event::MirrorUsage),
+            Some("--direct") => Media::parse(false, false, args).map_err(|()| Event::DirectUsage),
+            Some("--music") => Media::parse(false, true, args).map_err(|()| Event::MusicUsage),
+            _ => native_address(args)
                 .map(|addr| (addr, None))
                 .map_err(|()| Event::NativeUsage),
         };
-        options.and_then(|(addr, media)| run_native(addr, media, diagnostics::stderr))
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        if let Ok((_, Some(media))) = &options
+            && (media.policy.desktop.retain
+                || media.policy.desktop.freeze_offline
+                || media.policy.explicit_inhibition)
+        {
+            diagnostics::stderr(Event::DesktopUnavailable);
+            return ExitCode::FAILURE;
+        }
+        options.and_then(|(addr, media)| run_native(addr, media, persistent, diagnostics::stderr))
     } else {
         Config::parse(args)
             .map_err(|_| Event::Usage)
@@ -102,20 +139,114 @@ fn stop_signal() -> Result<mpsc::Receiver<()>, Event> {
     Ok(stopped)
 }
 
-/// What `--mirror` or `--direct` was asked for.
+/// Explicit native media choices. Music is standalone.
 #[cfg_attr(
     not(all(feature = "discovery", feature = "mirroring")),
     expect(dead_code, reason = "refused in this build")
 )]
 struct Media {
+    #[cfg(all(unix, feature = "discovery", feature = "mirroring"))]
+    exports: Option<openplayd::export::Exports>,
     mirror: bool,
     direct: bool,
+    music: bool,
+    #[cfg(feature = "artwork")]
+    artwork: bool,
     sound: Sound,
+    audio: config::audio::Options,
+    #[cfg(all(feature = "discovery", feature = "mirroring"))]
+    policy: config::OutputPolicy,
+    #[cfg(feature = "direct")]
+    hls: openplayd::direct::Hls,
+    video: config::VideoOptions,
+}
+
+impl Media {
+    fn parse(
+        mirror: bool,
+        music: bool,
+        args: impl Iterator<Item = std::ffi::OsString>,
+    ) -> Result<(SocketAddr, Option<Self>), ()> {
+        #[cfg(all(unix, feature = "discovery", feature = "mirroring"))]
+        let (suffix, args) = {
+            let mut args: Vec<_> = args.collect();
+            (export_cli::split(&mut args)?, args.into_iter())
+        };
+        let (video, mut args) = config::VideoOptions::take(args)?;
+        #[cfg(all(feature = "discovery", feature = "mirroring"))]
+        let policy = config::output_policy(&mut args)?;
+        #[cfg(feature = "direct")]
+        let hls = {
+            let direct = !music && (!mirror || args.get(2).is_some_and(|s| s == "--direct"));
+            config::playback_options(&mut args, direct, env::var("LANGUAGE").ok().as_deref())?
+        };
+        #[cfg(feature = "artwork")]
+        let artwork = music
+            && args
+                .last()
+                .is_some_and(|arg| arg == "--artwork" || arg == "-ca");
+        #[cfg(feature = "artwork")]
+        if artwork {
+            args.pop();
+        }
+        let audio = config::audio::Options::parse(&mut args)?;
+        if (!music && audio.music_sync_set)
+            || (music
+                && (audio.routing.video != openplayd::output::routing::Video::Display
+                    || audio.null_sound))
+        {
+            return Err(());
+        }
+        if !mirror && audio.mirror_sync_set {
+            return Err(());
+        }
+        let (addr, direct, sound) = if mirror {
+            mirror_options(args.into_iter())?
+        } else {
+            let (addr, sound) = media_options(args.into_iter())?;
+            (addr, !music, sound)
+        };
+        video.check(mirror, direct)?;
+        if audio.routing.video != openplayd::output::routing::Video::Display
+            && [video.mirror, video.direct]
+                .into_iter()
+                .flatten()
+                .any(|profile| profile.target().fullscreen)
+        {
+            return Err(());
+        }
+        let sound = if audio.null_sound { Sound::Null } else { sound };
+        if music && sound == Sound::Off {
+            return Err(());
+        }
+        Ok((
+            addr,
+            Some(Self {
+                #[cfg(all(unix, feature = "discovery", feature = "mirroring"))]
+                exports: export_cli::plan(suffix, direct, music, &sound)?,
+                music,
+                #[cfg(feature = "artwork")]
+                artwork,
+                mirror,
+                direct,
+                sound,
+                audio,
+                video,
+                #[cfg(all(feature = "discovery", feature = "mirroring"))]
+                policy,
+                #[cfg(feature = "direct")]
+                hls,
+            }),
+        ))
+    }
 }
 
 #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
 impl Media {
     fn unavailable(&self) -> Event {
+        if self.music {
+            return Event::MusicUnavailable;
+        }
         match self.direct {
             true => Event::DirectUnavailable,
             false => Event::MirrorUnavailable,
@@ -124,13 +255,18 @@ impl Media {
 }
 
 #[cfg(not(all(feature = "discovery", feature = "pairing")))]
-fn run_native(_: SocketAddr, media: Option<Media>, _: fn(Event)) -> Result<(), Event> {
+fn run_native(_: SocketAddr, media: Option<Media>, _: bool, _: fn(Event)) -> Result<(), Event> {
     Err(media.map_or(Event::NativeUnavailable, |media| media.unavailable()))
 }
 
 #[cfg(all(feature = "discovery", feature = "pairing"))]
-fn run_native(addr: SocketAddr, media: Option<Media>, log: fn(Event)) -> Result<(), Event> {
-    use openplayd::{discovery::AdvertisedListener, native::Receiver};
+fn run_native(
+    addr: SocketAddr,
+    media: Option<Media>,
+    persistent: bool,
+    log: fn(Event),
+) -> Result<(), Event> {
+    use openplayd::native;
     use std::io::{IsTerminal, Write};
 
     // The PIN is for a person at this terminal. Never let it reach a log file.
@@ -138,17 +274,20 @@ fn run_native(addr: SocketAddr, media: Option<Media>, log: fn(Event)) -> Result<
         return Err(Event::NeedsTerminal);
     }
     let stopped = stop_signal()?;
-    let receiver = Receiver::new(|pin| {
+    let receiver = native::Receiver::new(|pin| {
         let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
     });
-    let receiver = std::sync::Arc::new(match media {
+    let receiver = if persistent {
+        trust_cli::enable(receiver).map_err(|_| Event::NativeUnavailable)?
+    } else {
+        receiver
+    };
+    let receiver = match media {
         Some(media) => with_players(receiver, media, log)?,
         None => receiver,
-    });
-    let identity = receiver.identity().map_err(|_| Event::NativeUnavailable)?;
-    let listener =
-        AdvertisedListener::bind_native(addr, Some(identity)).map_err(advertise_error)?;
-    run_advertised(listener, log, stopped, move |stream| receiver.serve(stream))
+    };
+    let host = Receiver::advertised(addr).map_err(|_| Event::DiscoveryFailed)?;
+    serve(host.with_native(receiver), log, stopped)
 }
 
 #[cfg(all(feature = "discovery", feature = "mirroring"))]
@@ -159,57 +298,180 @@ fn with_players(
 ) -> Result<openplayd::native::Receiver, Event> {
     use openplayd::{
         mirror::{OpenOutput, Output, Outputs},
-        output::player::Player,
+        output::{player::Player, video::Profile},
     };
+    use std::io::ErrorKind;
 
     #[cfg(not(feature = "direct"))]
     if media.direct {
         return Err(Event::DirectUnavailable);
     }
-    let player = Player::find("ffplay").map_err(|_| Event::PlayerMissing)?;
-    let sound = |player: &Player| match &media.sound {
-        Sound::Off => None,
-        Sound::Default => Some(player.for_sound(None)),
-        Sound::Device(name) => Some(player.for_sound(Some(name.clone()))),
+    if media.video.mirror.is_some() || media.video.direct.is_some() {
+        receiver.observe_video(|report| {
+            use std::io::Write;
+            let _ = writeln!(io::stderr().lock(),
+                "video: {:?} local={:?} observed_fps={:?} sender_fps={:?} input_fps={:?} codec={:?} decoder={:?} decoded={:?}",
+                report.profile.route(), report.local, report.observed_fps, report.sender_fps,
+                report.input_fps, report.codec, report.decoder, report.decoded);
+        });
+    }
+    let mut receiver = receiver.with_ownership(media.policy.ownership);
+    if let Some(timeout) = media.policy.feedback {
+        receiver = receiver.with_feedback_timeout(timeout);
+    }
+    let routing = media.audio.routing;
+    let receiver = receiver.with_gain(media.audio.gain).with_routing(routing);
+    let physical = routing.video == openplayd::output::routing::Video::Display
+        || matches!(media.sound, Sound::Default | Sound::Device(_));
+    let player = physical
+        .then(|| Player::find("ffplay"))
+        .transpose()
+        .map_err(|_| Event::PlayerMissing)?;
+    let display = if routing.video == openplayd::output::routing::Video::Display {
+        player.as_ref()
+    } else {
+        None
     };
-    if let Some(sound) = sound(&player) {
-        sound.check_sound().map_err(|e| match e.kind() {
-            ErrorKind::Unsupported => Event::SoundNotSelectable,
-            ErrorKind::NotFound => Event::SoundUnavailable,
-            _ => Event::SoundCheckFailed,
-        })?;
+    if let (Some(player), Some(profile)) = (display, media.video.mirror) {
+        player.check_video(profile).map_err(Event::VideoStage)?;
+    }
+    #[cfg(feature = "direct")]
+    if let Some(profile) = media.video.direct {
+        if let Some(player) = display {
+            player
+                .check_picture_player(profile)
+                .map_err(Event::VideoStage)?;
+        }
+        Player::find("ffmpeg")
+            .map_err(|_| Event::DecoderMissing)?
+            .check_video(profile)
+            .map_err(Event::VideoStage)?;
+    }
+    let checked = |e: io::Error| match e.kind() {
+        ErrorKind::Unsupported => Event::SoundNotSelectable,
+        ErrorKind::NotFound => Event::SoundUnavailable,
+        _ => Event::SoundCheckFailed,
+    };
+    if media.music {
+        let device = match media.sound {
+            Sound::Default => None,
+            Sound::Device(name) => Some(name),
+            Sound::Off | Sound::Null => return Err(Event::MusicUsage),
+        };
+        let output =
+            openplayd::music::Output::player(player.as_ref().ok_or(Event::PlayerMissing)?, device);
+        #[cfg(all(unix, feature = "artwork"))]
+        let output = export_cli::music_artwork(output, media.exports.as_ref(), media.artwork);
+        #[cfg(unix)]
+        let output = match media.exports {
+            Some(plan) => plan.music(output),
+            None => output,
+        };
+        #[cfg(all(not(unix), feature = "artwork"))]
+        let output = if media.artwork {
+            output.with_artwork(openplayd::output::now_playing::Terminal::open)
+        } else {
+            output
+        };
+        return receiver.with_music(output).map_err(checked);
     }
     let opens =
         |player: Player| -> OpenOutput { Box::new(move || Ok(Box::new(player.open()?) as Output)) };
+    let sound = media
+        .sound
+        .select(|device| {
+            let player = player
+                .as_ref()
+                .ok_or(ErrorKind::NotFound)?
+                .for_sound(device.map(Into::into));
+            player.check_sound()?;
+            Ok(opens(player))
+        })
+        .map_err(|e| match e.kind() {
+            ErrorKind::Unsupported => Event::SoundNotSelectable,
+            ErrorKind::NotFound => Event::SoundUnavailable,
+            _ => Event::SoundCheckFailed,
+        })?
+        .map(std::sync::Arc::new);
+    let sound = || {
+        sound
+            .clone()
+            .map(|open| Box::new(move || open()) as OpenOutput)
+    };
+    // Never substitute a real display if the headless route is lost.
+    let video = |player: Option<Player>| -> OpenOutput {
+        player
+            .map(opens)
+            .unwrap_or_else(|| Box::new(|| Err(ErrorKind::Unsupported.into())))
+    };
     #[cfg(feature = "direct")]
     let receiver = if media.direct {
-        use openplayd::direct::{self, Picture, Policy};
+        use openplayd::direct::{self, Policy};
 
         // Running it is the same check for any program of FFmpeg.
-        Player::find("ffmpeg").map_err(|_| Event::DecoderMissing)?;
-        let picture = Picture {
-            width: 1280,
-            height: 720,
-            rate: 30,
-        };
-        receiver.with_direct(direct::Outputs {
+        if media.video.direct.is_none() {
+            Player::find("ffmpeg").map_err(|_| Event::DecoderMissing)?;
+        }
+        let picture = media
+            .video
+            .direct
+            .unwrap_or(Profile::DIRECT)
+            .picture()
+            .map_err(|_| Event::DirectUsage)?;
+        let window = display
+            .map(|player| {
+                let window = player.for_pictures(picture);
+                match media.video.direct {
+                    Some(profile) => window.with_profile(profile).map_err(|_| Event::DirectUsage),
+                    None => Ok(window),
+                }
+            })
+            .transpose()?;
+        let outputs = direct::Outputs {
             decoder: "ffmpeg".into(),
             picture,
-            video: opens(player.for_pictures(picture)),
-            sound: sound(&player).map(opens),
+            video: video(window),
+            sound: sound(),
             policy: Policy::public(),
             notice: Box::new(move |notice| log(Event::Playback(notice))),
-        })
+        };
+        match media.video.direct {
+            Some(profile) => receiver
+                .with_direct_hls_profile(outputs, media.hls, profile)
+                .map_err(|_| Event::DirectUsage)?,
+            None => receiver.with_direct_hls(outputs, media.hls),
+        }
     } else {
         receiver
     };
     if !media.mirror {
         return Ok(receiver);
     }
-    Ok(receiver.with_mirroring(Outputs {
-        sound: sound(&player).map(opens),
-        video: opens(player),
-    }))
+    #[cfg(unix)]
+    let receiver = match media.exports {
+        Some(plan) => receiver.with_exports(plan),
+        None => receiver,
+    };
+    let window = match (
+        player.filter(|_| routing.video == openplayd::output::routing::Video::Display),
+        media.video.mirror,
+    ) {
+        (Some(player), Some(profile)) => Some(
+            player
+                .with_profile(profile)
+                .map_err(|_| Event::MirrorUsage)?,
+        ),
+        (player, _) => player,
+    };
+    receiver
+        .with_mirror_profile(
+            Outputs {
+                sound: sound(),
+                video: video(window),
+            },
+            media.video.mirror.unwrap_or(Profile::MIRROR),
+        )
+        .map_err(|_| Event::MirrorUsage)
 }
 
 #[cfg(all(feature = "discovery", feature = "pairing", not(feature = "mirroring")))]
@@ -221,177 +483,54 @@ fn with_players(
     Err(media.unavailable())
 }
 
-#[cfg(feature = "discovery")]
-fn advertise_error(err: io::Error) -> Event {
-    match err.kind() {
-        ErrorKind::AddrInUse => Event::PortInUse,
-        // What macOS returns when Local Network access is denied.
-        ErrorKind::HostUnreachable => Event::LanBlocked,
-        _ => Event::DiscoveryFailed,
-    }
-}
-
-#[cfg(feature = "discovery")]
-fn run_advertised(
-    mut listener: openplayd::discovery::AdvertisedListener,
-    log: fn(Event),
-    stopped: mpsc::Receiver<()>,
-    serve: impl Fn(TcpStream) -> io::Result<()> + Clone + Send + 'static,
-) -> Result<(), Event> {
-    log(Event::Listening(
-        listener.local_addr().map_err(|_| Event::ListenerFailed)?,
-    ));
-    let mut checked = std::time::Instant::now();
-    let result = admit(serve, log, stopped, || {
-        if checked.elapsed() >= Duration::from_secs(1) {
-            listener
-                .check_interface()
-                .map_err(|_| Event::InterfaceFailed)?;
-            checked = std::time::Instant::now();
-        }
-        poll_accept(listener.accept())
-    });
-    listener.shutdown().map_err(|_| Event::WithdrawalFailed)?;
-    result
-}
-
 fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
     let stopped = stop_signal()?;
-    let serve = match config.capabilities {
-        Capabilities::OptionsOnly => openplayd::serve,
-    };
-    match config.endpoint {
-        Endpoint::Loopback(addr) => {
-            let listener = TcpListener::bind(addr).map_err(|err| match err.kind() {
-                ErrorKind::AddrInUse => Event::PortInUse,
-                _ => Event::BindFailed,
-            })?;
-            listener
-                .set_nonblocking(true)
-                .map_err(|_| Event::ListenerFailed)?;
-            log(Event::Listening(
-                listener.local_addr().map_err(|_| Event::ListenerFailed)?,
-            ));
-            admit(serve, log, stopped, || {
-                let accepted = poll_accept(listener.accept())?;
-                if let Some(stream) = &accepted {
-                    stream
-                        .set_nonblocking(false)
-                        .map_err(|_| Event::ListenerFailed)?;
-                }
-                Ok(accepted)
-            })
-        }
+    let Capabilities::OptionsOnly = config.capabilities;
+    let host = match config.endpoint {
+        Endpoint::Loopback(addr) => Receiver::loopback(addr.into()).map_err(|_| Event::Usage)?,
         #[cfg(feature = "discovery")]
         Endpoint::Advertised(addr) => {
-            use openplayd::discovery::AdvertisedListener;
-
-            let listener = AdvertisedListener::bind(true, Some(addr))
-                .map_err(advertise_error)?
-                .ok_or(Event::DiscoveryFailed)?;
-            run_advertised(listener, log, stopped, serve)
+            Receiver::advertised(addr).map_err(|_| Event::DiscoveryFailed)?
         }
-    }
+    };
+    serve(host, log, stopped)
 }
 
-fn poll_accept(result: io::Result<(TcpStream, SocketAddr)>) -> Result<Option<TcpStream>, Event> {
-    match result {
-        Ok((stream, _)) => Ok(Some(stream)),
-        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => Ok(None),
-        Err(_) => Err(Event::ListenerFailed),
-    }
-}
-
-struct Workers(Vec<(TcpStream, thread::JoinHandle<()>)>);
-
-impl Workers {
-    fn reap(&mut self) -> Result<(), Event> {
-        for i in (0..self.0.len()).rev() {
-            if self.0[i].1.is_finished() {
-                let (_, worker) = self.0.swap_remove(i);
-                worker.join().map_err(|_| Event::WorkerFailed)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Workers {
-    fn drop(&mut self) {
-        // Wake every blocked read/write before waiting for any worker.
-        for (socket, _) in &self.0 {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
-        for (_, worker) in self.0.drain(..) {
-            let _ = worker.join();
-        }
-    }
-}
-
-fn admit(
-    serve: impl Fn(TcpStream) -> io::Result<()> + Clone + Send + 'static,
-    log: fn(Event),
-    stopped: mpsc::Receiver<()>,
-    mut accept: impl FnMut() -> Result<Option<TcpStream>, Event>,
-) -> Result<(), Event> {
-    let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
-    while let Err(mpsc::TryRecvError::Empty) = stopped.try_recv() {
-        workers.reap()?;
-        let Some(stream) = accept()? else {
-            if matches!(
-                stopped.recv_timeout(Duration::from_millis(10)),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            ) {
-                continue;
-            }
-            break;
-        };
-        if workers.0.len() >= MAX_CONNECTIONS {
-            continue;
-        }
-        let cancel = stream.try_clone().map_err(|_| Event::WorkerFailed)?;
-        let serve = serve.clone();
-        let worker = thread::Builder::new()
-            .spawn(move || {
-                if serve(stream).is_err() {
-                    log(Event::ConnectionFailed);
-                }
-            })
-            .map_err(|_| Event::WorkerFailed)?;
-        workers.0.push((cancel, worker));
-    }
-    Ok(())
-}
-
-#[cfg(all(test, feature = "discovery", target_os = "macos"))]
-#[test]
-fn denied_local_network_access_is_explained() {
-    const EHOSTUNREACH: i32 = 65;
-    let err = io::Error::from_raw_os_error(EHOSTUNREACH);
-    assert!(matches!(advertise_error(err), Event::LanBlocked));
-}
-
-#[test]
-fn stop_cancels_active_reads_before_returning() {
-    use std::io::Read;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (tx, rx) = mpsc::sync_channel(1);
-    let mut accepted = Some(listener.accept().unwrap().0);
-    assert!(
-        admit(
-            openplayd::serve,
-            |_| {},
-            rx,
-            || {
-                tx.send(()).unwrap();
-                Ok(accepted.take())
-            }
+fn serve(host: Receiver, log: fn(Event), stopped: mpsc::Receiver<()>) -> Result<(), Event> {
+    let mut running = host.start().map_err(diagnostic)?;
+    log(Event::Listening(running.local_addr()));
+    while !running.is_finished()
+        && matches!(
+            stopped.recv_timeout(Duration::from_millis(10)),
+            Err(mpsc::RecvTimeoutError::Timeout)
         )
-        .is_ok()
-    );
-    client
-        .set_read_timeout(Some(Duration::from_millis(500)))
-        .unwrap();
-    assert_eq!(client.read(&mut [0]).unwrap(), 0);
+    {
+        for event in running.outcomes().try_iter().take(64) {
+            if event == SessionOutcome::Failed {
+                log(Event::ConnectionFailed);
+            }
+        }
+    }
+    running.shutdown().map_err(diagnostic)
+}
+
+fn diagnostic(error: Error) -> Event {
+    match error {
+        Error::InvalidConfig => Event::Usage,
+        Error::PortInUse => Event::PortInUse,
+        Error::Bind => Event::BindFailed,
+        Error::Listener | Error::ShutdownTimeout => Event::ListenerFailed,
+        Error::Worker => Event::WorkerFailed,
+        Error::Sink | Error::Publication => Event::ConnectionFailed,
+        #[cfg(feature = "discovery")]
+        Error::Discovery => Event::DiscoveryFailed,
+        #[cfg(feature = "discovery")]
+        Error::LanBlocked => Event::LanBlocked,
+        #[cfg(feature = "discovery")]
+        Error::Interface => Event::InterfaceFailed,
+        #[cfg(feature = "discovery")]
+        Error::Withdrawal => Event::WithdrawalFailed,
+        #[cfg(all(feature = "discovery", feature = "pairing"))]
+        Error::Provider => Event::NativeUnavailable,
+    }
 }

@@ -9,6 +9,7 @@ use crate::media::{
     eld::{self, EldDecoder},
     sealed_audio::SealedAudio,
 };
+use crate::output::gain;
 use std::{
     collections::VecDeque,
     io,
@@ -51,6 +52,7 @@ const RESENT_BURST: usize = 16;
 
 /// Dropping this stops and joins its thread, then closes the output.
 pub struct Sound {
+    pub(super) gain: gain::Control,
     data_port: u16,
     control_port: u16,
     stop: Arc<AtomicBool>,
@@ -65,12 +67,13 @@ impl Sound {
         keys: &[[u8; 32]],
         output: Output,
         picture: Picture,
+        settings: gain::Settings,
     ) -> io::Result<Self> {
         let mut local = control.local_addr()?;
         local.set_port(0);
         let peer = control.peer_addr()?.ip();
         let control = control.try_clone()?;
-        Self::spawn(local, peer, keys, output, picture, move || {
+        Self::spawn(local, peer, keys, output, picture, settings, move || {
             let _ = control.shutdown(Shutdown::Both);
         })
     }
@@ -81,6 +84,7 @@ impl Sound {
         keys: &[[u8; 32]],
         output: Output,
         picture: Picture,
+        settings: gain::Settings,
         failed: impl FnOnce() + Send + 'static,
     ) -> io::Result<Self> {
         let data = UdpSocket::bind(local)?;
@@ -88,7 +92,8 @@ impl Sound {
         let resent = UdpSocket::bind(local)?;
         resent.set_nonblocking(true)?;
         let (data_port, control_port) = (data.local_addr()?.port(), resent.local_addr()?.port());
-        let speaker = Speaker::new(output, picture)?;
+        let speaker = Speaker::new(output, picture, settings)?;
+        let gain = speaker.gain.control();
         let sealed = SealedAudio::new(keys);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
@@ -98,6 +103,7 @@ impl Sound {
             }
         })?;
         Ok(Self {
+            gain,
             data_port,
             control_port,
             stop,
@@ -138,6 +144,7 @@ struct Held {
 
 /// Holds frames in playing order until they are due, then decodes them.
 struct Speaker {
+    gain: gain::Track,
     decoder: EldDecoder,
     output: Output,
     lineup: Lineup,
@@ -164,8 +171,11 @@ impl AudioSink for Speaker {
 }
 
 impl Speaker {
-    fn new(output: Output, picture: Picture) -> io::Result<Self> {
+    fn new(output: Output, picture: Picture, settings: gain::Settings) -> io::Result<Self> {
+        let gain = gain::Track::new(settings);
+        gain.enable();
         Ok(Self {
+            gain,
             decoder: EldDecoder::new().ok_or(io::ErrorKind::Unsupported)?,
             output,
             lineup: Lineup::new(picture),
@@ -192,7 +202,11 @@ impl Speaker {
     fn play(&mut self, clock: impl Fn() -> Instant) {
         while let Some(frame) = self.held.front() {
             let now = clock();
-            if self.held.len() <= HELD && self.lineup.is_early(frame.sample, now) {
+            // Preserve the original bound by default. Up to 92 extra AAC
+            // frames cover the largest positive operator adjustment (999 ms).
+            let extra = (self.lineup.extra_hold().as_millis() as usize * eld::RATE as usize)
+                .div_ceil(1000 * eld::FRAME);
+            if self.held.len() <= HELD + extra && self.lineup.is_early(frame.sample, now) {
                 return;
             }
             let late = self.lineup.is_late(frame.sample, OVERDUE, now);
@@ -207,13 +221,22 @@ impl Speaker {
                 }
             }
             let dropped = self.waits && late;
+            #[cfg(unix)]
+            if !dropped && let Some((g, tap)) = self.lineup.export() {
+                let _ = tap.eld(*g, &frame.payload);
+            }
             // A dropped frame is still decoded, because the next one builds on it.
             if self.failure.is_none()
-                && let Some(pcm) = self.decoder.decode(&frame.payload)
+                && let Some(mut pcm) = self.decoder.decode(&frame.payload)
                 && !dropped
-                && let Err(e) = self.output.write_all(&pcm)
             {
-                self.failure = Some(e.kind());
+                #[cfg(unix)]
+                if let Some((g, tap)) = self.lineup.export() {
+                    let _ = tap.pcm(*g, frame.sample, &pcm);
+                }
+                if let Err(e) = self.gain.write(&mut self.output, &mut pcm) {
+                    self.failure = Some(e.kind());
+                }
             }
             self.held.pop_front();
         }
@@ -339,9 +362,17 @@ mod tests {
         let output = Box::new(Heard(output));
         let picture = Picture::new();
         let shown = picture.clone();
-        let sound = Sound::spawn(local, peer.into(), &[KEY], output, shown, move || {
-            fail.send(()).unwrap();
-        });
+        let sound = Sound::spawn(
+            local,
+            peer.into(),
+            &[KEY],
+            output,
+            shown,
+            Default::default(),
+            move || {
+                fail.send(()).unwrap();
+            },
+        );
         Rig {
             picture,
             sound: sound.unwrap(),
@@ -588,7 +619,8 @@ mod tests {
         let start = Instant::now();
         picture.shown(100 << 32, start + 200 * MS);
         let (output, heard) = mpsc::channel();
-        let mut speaker = Speaker::new(Box::new(Heard(output)), picture).unwrap();
+        let mut speaker =
+            Speaker::new(Box::new(Heard(output)), picture, Default::default()).unwrap();
         let zero = RtpTimestamp::new(0);
         let sync = SyncPacket::new(
             true,

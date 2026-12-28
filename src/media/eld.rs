@@ -55,7 +55,7 @@ thread_local!(static QUIET: Cell<bool> = const { Cell::new(false) });
 
 /// Runs `work`, turning a panic into `None`. The message is not printed,
 /// because it can contain numbers taken from the sender's audio.
-fn contain<T>(work: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn contain<T>(work: impl FnOnce() -> T) -> Option<T> {
     static HOOK: Once = Once::new();
     HOOK.call_once(|| {
         let print = panic::take_hook();

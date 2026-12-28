@@ -5,8 +5,8 @@
 //! (GPL-3.0-or-later), `receiver/advertisement.rs` and `features.rs`. No code
 //! was copied. Differences from its audio receiver, all deliberate:
 //!
-//! - No `_raop._tcp` record. Its keys (`cn`, `et`, `md`, `tp`) describe an
-//!   audio service, and native sessions offer sound only inside mirroring.
+//! - No `_raop._tcp` record. Its keys (`cn`, `et`, `md`, `tp`) describe
+//!   a separate audio service, not the paired realtime route served here.
 //! - No `gid`, `gcgl` or `igl`, which describe multiroom groups, and no `acl`.
 //! - `flags` omits "audio cable attached" and `model` names no Apple product.
 //!
@@ -28,6 +28,9 @@ pub const MIRROR_FEATURES: u64 = FEATURES | 1 << 7 | 1 << 14 | 1 << 30 | 1 << 40
 /// in stereo). A real Mac asked for sound with both, and with neither one alone.
 #[cfg(feature = "mirroring")]
 pub const SOUND_FEATURES: u64 = 1 << 9 | 1 << 21;
+/// Audio, ALAC and unified advertisement. No screen or buffered audio.
+#[cfg(feature = "mirroring")]
+pub const MUSIC_FEATURES: u64 = 1 << 9 | 1 << 19 | 1 << 30;
 /// Opt-in direct playback only: bit 0 (video by URL) and bit 4 (HLS). What an
 /// Apple sender needs to offer it was never tested.
 #[cfg(feature = "direct")]
@@ -49,7 +52,7 @@ pub struct NativeIdentity {
     device_id: String,
     pairing_id: String,
     public_key: [u8; 32],
-    features: u64,
+    pub(crate) features: u64,
 }
 
 impl NativeIdentity {

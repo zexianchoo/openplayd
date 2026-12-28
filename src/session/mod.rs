@@ -1,5 +1,8 @@
 //! Connection lifecycle model. Used by clear ingress, never by the default probe.
+pub mod desktop;
 mod events;
+pub mod feedback;
+pub mod ownership;
 mod registry;
 mod state;
 
@@ -48,7 +51,9 @@ impl<P: Provider, S: Shutdown> Session<P, S> {
                 }
                 Poll::Ready(_) => Event::Denied,
             },
-            State::Ready | State::Streaming | State::Paused if now >= self.deadline => {
+            State::Ready | State::Streaming | State::Paused
+                if now >= self.deadline || self.provider.revoked() =>
+            {
                 Event::Expired
             }
             _ => return Ok(()),

@@ -307,3 +307,185 @@ fn stale_fragments_cannot_disrupt_reassembly_or_rewind_pts() {
     assert_eq!(video.sink().formats, 2);
     assert_eq!(video.sink().last_pts, Some(Duration::from_millis(7)));
 }
+
+#[test]
+fn opens_the_selected_factories_or_releases_both_branches() {
+    use openplayd::output::video::renderer::*;
+    use std::rc::Rc;
+    struct Fake {
+        live: Rc<()>,
+        missing: Option<Stage>,
+        actual: Negotiated,
+    }
+    impl Registry for Fake {
+        type Handle = (Rc<()>, &'static str);
+        fn open(&mut self, stage: Stage, name: &'static str) -> Option<Self::Handle> {
+            (self.missing != Some(stage)).then(|| (self.live.clone(), name))
+        }
+        fn negotiate(&mut self, _: &mut [Self::Handle], _: Color) -> Result<Negotiated, Stage> {
+            Ok(self.actual)
+        }
+    }
+    let mut backend = Fake {
+        live: Rc::new(()),
+        missing: None,
+        actual: Negotiated {
+            decoder: Decoder::Software,
+            format: PixelFormat::Yuv420p,
+            full_rgb: false,
+            bt709: false,
+        },
+    };
+    let color = Color::default();
+    let auto = Factories::default();
+    for missing in [
+        Stage::Parser,
+        Stage::Decoder,
+        Stage::Converter,
+        Stage::VideoSink,
+        Stage::AudioSink,
+    ] {
+        backend.missing = Some(missing);
+        assert_eq!(auto.start(&mut backend, color).err(), Some(missing));
+        assert_eq!(Rc::strong_count(&backend.live), 1);
+    }
+    backend.missing = None;
+    for (decoder, name) in [
+        (Decoder::Automatic, "decodebin"),
+        (Decoder::Software, "avdec_h264"),
+        (Decoder::V4l2, "v4l2h264dec"),
+        (Decoder::VideoToolbox, "vtdec_hw"),
+    ] {
+        if decoder != Decoder::Automatic {
+            backend.actual.decoder = decoder;
+        }
+        let plan = Factories { decoder, ..auto };
+        let pipeline = plan.start(&mut backend, color).unwrap();
+        assert_eq!(pipeline.handles[1].1, name);
+        assert_eq!(
+            pipeline.handles[2].1,
+            if decoder == Decoder::V4l2 {
+                "v4l2convert"
+            } else {
+                "videoconvert"
+            }
+        );
+        assert_eq!(pipeline.actual.decoder, backend.actual.decoder);
+    }
+    let software = Factories {
+        decoder: Decoder::Software,
+        ..auto
+    };
+    assert_eq!(
+        software.start(&mut backend, color).err(),
+        Some(Stage::Decoder)
+    );
+    assert_eq!(
+        auto.start(
+            &mut backend,
+            Color {
+                rgb: Rgb::Full,
+                ..color
+            }
+        )
+        .err(),
+        Some(Stage::Converter)
+    );
+    assert_eq!(Rc::strong_count(&backend.live), 1);
+}
+
+#[test]
+fn profile_counts_are_per_session_and_never_derived_from_sender_reports() {
+    use openplayd::output::video::{
+        Capabilities, Error, Profile, Route,
+        stats::{Counts, Delivery, Frames},
+    };
+    let mut target = Profile::DIRECT.target();
+    target.fullscreen = true;
+    target.sender_reports = true;
+    target.overscan = true;
+    target.fps = 24;
+    let mut display = Capabilities::PLAYER;
+    display.fullscreen = false;
+    assert_eq!(target.resolve(Route::Mirror, display), Err(Error::Display));
+    display.fullscreen = true;
+    display.display = Some(2);
+    assert_eq!(target.resolve(Route::Mirror, display), Err(Error::Display));
+    target.display = Some(2);
+    let profile = target.resolve(Route::Mirror, display).unwrap();
+    let mut frames = Frames::new(profile);
+    for n in 0..48 {
+        let at = Duration::from_secs_f64(f64::from(n) / 24.0);
+        frames.record(
+            at,
+            if n % 16 == 0 {
+                Delivery::Dropped
+            } else {
+                Delivery::Presented
+            },
+        );
+    }
+    let local = frames.report();
+    assert_eq!(
+        local.local,
+        Counts {
+            received: 48,
+            submitted: 45,
+            presented: 45,
+            dropped: 3
+        }
+    );
+    assert!((local.observed_fps.unwrap() - 24.0).abs() < 0.001);
+    assert_eq!(local.sender_fps, None);
+    frames.sender(24.0);
+    for bad in [-0.1, f64::NAN, 256.0] {
+        frames.sender(bad);
+    }
+    assert_eq!(frames.report().local, local.local);
+    assert_eq!(frames.report().sender_reports, 1);
+    assert_eq!(frames.report().sender_fps, Some(24.0));
+    assert_eq!(Frames::new(profile).report().local, Counts::default());
+    let mut disabled = Frames::new(Profile::MIRROR);
+    disabled.sender(24.0);
+    assert_eq!(disabled.report().sender_reports, 0);
+}
+
+#[test]
+fn targets_are_route_local_and_checked_before_use() {
+    use openplayd::output::video::{Capabilities, Error, Profile, Route};
+    let mut request = Profile::MIRROR.target();
+    let direct = Profile::DIRECT.target();
+    assert_eq!((direct.width, direct.height, direct.fps), (1280, 720, 30));
+    assert_eq!(
+        (request.width, request.height, request.fps),
+        (1920, 1080, 30)
+    );
+    let mut caps = Capabilities::PLAYER;
+    request.fps = 60;
+    assert_eq!(request.resolve(Route::Mirror, caps), Err(Error::Rate));
+    caps.max_fps = 60;
+    let fast = request.resolve(Route::Mirror, caps).unwrap();
+    #[cfg(feature = "direct")]
+    {
+        assert_eq!(fast.picture(), Err(Error::Route));
+        let picture = request
+            .resolve(Route::Direct, caps)
+            .unwrap()
+            .picture()
+            .unwrap();
+        assert_eq!(
+            (picture.width, picture.height, picture.rate),
+            (1920, 1080, 60)
+        );
+    }
+    caps.frame_bytes -= 1;
+    assert_eq!(request.resolve(Route::Mirror, caps), Err(Error::Memory));
+    request.overscan = true;
+    assert_eq!(request.resolve(Route::Direct, caps), Err(Error::Route));
+    for width in [0, 1919, 3840, u32::MAX] {
+        request.width = width;
+        assert_eq!(request.resolve(Route::Mirror, caps), Err(Error::Dimensions));
+    }
+    assert_eq!(fast.target().fps, 60);
+    assert_eq!(fast.target().width, 1920);
+}

@@ -1,6 +1,9 @@
 //! Workers of one mirror session. Dropping either stops and joins its thread.
 use super::{Output, sync::Picture};
-use crate::media::sealed::{Packet, SealedVideo};
+use crate::{
+    media::sealed::{Packet, SealedVideo},
+    output::video::stats::{Delivery, session::Meter},
+};
 use std::{
     io::{self, Read},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
@@ -19,8 +22,8 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// that read in Windows CI.
 const STOP_POLL: Duration = Duration::from_millis(100);
 
-#[derive(Default)]
 struct Shared {
+    meter: Meter,
     stop: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
 }
@@ -45,6 +48,7 @@ impl Video {
         video: SealedVideo,
         output: Output,
         picture: Picture,
+        meter: Meter,
     ) -> io::Result<Self> {
         let mut local = control.local_addr()?;
         local.set_port(0);
@@ -53,7 +57,11 @@ impl Video {
         let port = listener.local_addr()?.port();
         let peer = control.peer_addr()?;
         let control = control.try_clone()?;
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            meter,
+            stop: AtomicBool::default(),
+            socket: Mutex::default(),
+        });
         let state = shared.clone();
         let worker = thread::Builder::new().spawn(move || {
             if receive(listener, peer, video, output, &picture, &state).is_err() {
@@ -69,6 +77,9 @@ impl Video {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+    pub fn feedback(&self, body: &[u8]) {
+        self.shared.meter.feedback(body);
     }
 }
 
@@ -131,6 +142,10 @@ fn receive(
             match packet {
                 Packet::Codec { sps, annex_b } => {
                     output.write_all(&annex_b)?;
+                    #[cfg(unix)]
+                    if let Some((g, tap)) = &picture.export {
+                        let _ = tap.picture(*g, 0, false, &annex_b);
+                    }
                     // Only a new sequence set needs a full picture to start from.
                     if format != sps {
                         format = sps;
@@ -149,15 +164,27 @@ fn receive(
                     }
                     wait_for_idr &= !idr;
                     if wait_for_idr {
+                        shared.meter.record(Delivery::Dropped);
                         // The picture depends on the old format, but later ones may
                         // need its sets. The player still has to be open.
                         output.write_all(&sets)?;
                         output.flush()?;
                     } else {
-                        output.write_all(&annex_b)?;
+                        let write = output.write_all(&annex_b);
+                        shared.meter.record(if write.is_ok() {
+                            Delivery::Submitted
+                        } else {
+                            Delivery::Dropped
+                        });
+                        write?;
                         picture.shown(timestamp, Instant::now());
+                        #[cfg(unix)]
+                        if let Some((g, tap)) = &picture.export {
+                            let _ = tap.picture(*g, timestamp, true, &annex_b);
+                        }
                     }
                 }
+                Packet::Performance(bytes) => shared.meter.feedback(&bytes),
                 Packet::Other => {}
             }
         }
@@ -222,7 +249,12 @@ impl Timing {
             let start = Instant::now();
             loop {
                 // Lost requests and answers are normal here, so errors are too.
-                while socket.recv_from(&mut [0; 128]).is_ok() {}
+                // A busy peer must not keep the timing worker alive on teardown.
+                for _ in 0..32 {
+                    if socket.recv_from(&mut [0; 128]).is_err() {
+                        break;
+                    }
+                }
                 let _ = socket.send_to(&request(start.elapsed()), sender);
                 let wait = stopped.recv_timeout(Duration::from_secs(2));
                 if wait != Err(RecvTimeoutError::Timeout) {
