@@ -5,15 +5,23 @@
 # It uses a headless labwc session and a PulseAudio null output, not a TV or PipeWire.
 set -euo pipefail
 
-if [[ ${1-} != --inside ]]; then
-    bundle=$(realpath "$1")
-    here=$(cd "$(dirname "$0")" && pwd)
+prepare_image() {
     docker build -t openplayd-debian-check - <<'D'
 FROM debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg labwc wlr-randr pulseaudio pulseaudio-utils iproute2 procps util-linux bsdutils \
     libgl1-mesa-dri libegl1 libegl-mesa0 && useradd -m tv
 D
+}
+
+if [[ ${1-} != --inside ]]; then
+    # CI can split setup and testing on the same ephemeral runner. Local use stays one command.
+    case ${1-} in
+        --prepare) prepare_image; exit 0 ;;
+        --prepared) bundle=$(realpath "$2") ;;
+        *) bundle=$(realpath "$1"); prepare_image ;;
+    esac
+    here=$(cd "$(dirname "$0")" && pwd)
     # Announcements stay inside this container.
     exec docker run --rm --network none --cap-add NET_ADMIN \
         -v "$bundle:/bundle.tar.gz:ro" -v "$here:/scripts:ro" \
