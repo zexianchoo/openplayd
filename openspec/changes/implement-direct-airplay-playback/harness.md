@@ -59,7 +59,7 @@ Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s 
 | `plant-repeat`, `plant-gap`, `plant-seek` | A picture that repeats or stops while sound goes on is found, also after a seek |
 | `plant-silence` | Sound that stops while the picture goes on is found |
 | `journey` | Forward, backward, four seeks within 14 s, scrubbing, paused and near-end seeks, the end, next clip |
-| `delay`, `drop`, `missing-once`, `stall-4s`, `throttle` | Recovery from a late, cut, refused, stalled or slow input. `throttle` counts rebuffers |
+| `delay`, `drop`, `missing-once`, `stall-4s`, `throttle` | Recovery from a late, cut, refused, stalled or slow input. `throttle` measures how long pictures are missing |
 | `seek-while-starved`, `pause-while-starved`, `stop-while-starved` | The last request wins during a stall. Stop, then reconnect |
 | `trickle-back`, `trickle-seeks` | A reply that delivers one byte at a time. Seek away and back, or 20 seeks before the input heals |
 | `failed-replacement` | The next clip fails, the old one must not keep playing, then go back and seek |
