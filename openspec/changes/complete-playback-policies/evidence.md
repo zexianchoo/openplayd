@@ -112,3 +112,13 @@ reset and retained probe progress handle. All ran with RUST_TEST_THREADS=1.
 Formatting of touched Rust paths, map (72 components), diff whitespace and
 strict OpenSpec validation (23 items) passed. Full suites, lint and continuity
 remain integration gates. Host contention rules out timing qualification.
+
+### 14.2 Portable takeover observation, PR #55
+
+Windows run 52397823815 timed out reading the receiver socket while its clone
+was shut down. Both takeover tests now observe EOF on the previous sender's
+socket instead. They still require the same two-second bound, grant and lease
+checks, and reject stale contenders. No receiver behavior changed. On macOS
+all four `cargo test --locked --lib session::ownership::` cases passed, then
+passed 50 more runs of the test executable. This tests loopback shutdown,
+not a real sender or a timing qualification.

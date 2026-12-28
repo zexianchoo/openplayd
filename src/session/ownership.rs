@@ -301,7 +301,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let reader = listener.accept().unwrap().0;
-        reader.set_read_timeout(Some(RELEASE_LIMIT)).unwrap();
+        // Observe the FIN at the sender. A read already blocked on the
+        // receiver can time out on Windows after shutdown on a clone.
+        peer.set_read_timeout(Some(RELEASE_LIMIT)).unwrap();
         (reader, peer)
     }
 
@@ -374,7 +376,7 @@ mod tests {
     fn a_grant_expiring_during_cleanup_cannot_start_the_candidate() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let gate = OutputGate::new(Ownership::Takeover);
-        let (mut a, _a) = pair();
+        let (a, mut peer) = pair();
         let (b, _b) = pair();
         let start = Instant::now();
         let grant = start + Duration::from_secs(10);
@@ -382,7 +384,7 @@ mod tests {
         let expired = Arc::new(AtomicBool::new(false));
         let clock = expired.clone();
         let worker = thread::spawn(move || {
-            assert_eq!(a.read(&mut [0]).unwrap(), 0);
+            assert_eq!(peer.read(&mut [0]).unwrap(), 0);
             clock.store(true, Ordering::SeqCst);
             drop(lease);
         });
@@ -401,7 +403,7 @@ mod tests {
     #[test]
     fn takeover_waits_for_release_and_rejects_stale_contenders() {
         let gate = OutputGate::new(Ownership::Takeover);
-        let (mut a, _a) = pair();
+        let (a, mut peer) = pair();
         let (b, _b) = pair();
         let (c, _c) = pair();
         let grant = Instant::now() + Duration::from_secs(10);
@@ -414,7 +416,7 @@ mod tests {
         assert!(lease.is_current());
         let contender = gate.clone();
         let worker = thread::spawn(move || contender.claim(Route::Music, &b, grant));
-        assert_eq!(a.read(&mut [0]).unwrap(), 0);
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
         assert!(!lease.is_current());
         assert!(!worker.is_finished());
         assert_eq!(
