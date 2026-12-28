@@ -1,6 +1,6 @@
 ## Why
 
-A TV receiver should remember a trusted phone after a restart, play music without mirroring a screen, show the correct cover, and respond to the sender's volume buttons. A fixed video format also leaves capable displays underused. The [pinned UxPlay baseline](../migrate-uxplay-to-rust/design.md) exposes these choices. This proposal targets those five gaps, not full UxPlay compatibility.
+A TV receiver should remember a trusted phone after a restart, play music without mirroring a screen, show the correct cover, and respond to the sender's volume buttons. A fixed video format also leaves capable displays underused. The [pinned UxPlay baseline](../migrate-uxplay-to-rust/design.md) exposes these choices. This proposal targets those five gaps, not full UxPlay compatibility. AOC Media is an optional extension, not a requirement for standalone receiver parity.
 
 ## What Changes
 

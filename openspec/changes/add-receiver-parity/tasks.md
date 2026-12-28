@@ -12,6 +12,8 @@
 
 ## Order and evidence
 
+**Standalone parity is 11.1–11.5.** Qualify those five against UxPlay with the remote disabled. Any controller-facing assertions in those tasks apply only when testing the optional 11.6 integration. Neither the app nor its socket is a prerequisite for receiver parity.
+
 11.1, 11.2 and 11.5 can start independently on M8/M9. Use ephemeral pairing for 11.2 until 11.1 is ready. Start 11.4 on the existing mirror and direct paths. Finish its music coverage and integrate 11.3 after 11.2. No task requires an iOS change.
 
 For each task, first add a failing case, then record the revision, exact commands, expected and observed values, platform, route, backend and blockers here. Follow the [comparison protocol](../migrate-uxplay-to-rust/testing.md#differential-replay-protocol-planned). Keep offline, reference and device results separate. Do not check off a row on simulated evidence alone.
