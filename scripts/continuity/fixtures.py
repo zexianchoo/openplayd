@@ -107,13 +107,18 @@ def build(folder, clip, plant=None, seconds=None):
     return name
 
 
+def tone(clip, second, count):
+    """`count` samples of a clip's sound, from `second` on."""
+    base = START_HZ[clip]
+    return array('h', (int(9000 * math.sin(2 * math.pi * (base * t + SWEEP / 2 * t * t)))
+                       for t in (second + i / RATE for i in range(count)))).tobytes()
+
+
 def check_codec():
     """The sound reading must be exact enough to judge 150 ms."""
-    for clip, base in START_HZ.items():
+    for clip in START_HZ:
         for second in (0, 7.31, SECONDS[clip] - 1):
-            tone = array('h', (int(9000 * math.sin(2 * math.pi * (base * t + SWEEP / 2 * t * t)))
-                               for t in (second + i / RATE for i in range(WINDOW))))
-            found = read_tone(tone)
+            found = read_tone(array('h', tone(clip, second, WINDOW)))
             assert found and found[0] == clip and abs(found[1] - second - .02) < .02, (clip, found)
         assert all(read_marker(marker(clip, n)) == (clip, n / FPS) for n in range(3000))
     assert read_tone(array('h', bytes(2 * WINDOW))) is None

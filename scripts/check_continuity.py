@@ -385,9 +385,29 @@ CASES = {
 ONLY = {'slow-6s-segments': 'hls'}  # No meaning in the other format
 
 
+def check_speaker():
+    """Sound that arrives 0.1 s late once is late from then on. Early sound has to wait."""
+    from continuity.receiver import Speaker
+    piece = fixtures.RATE // 25
+
+    def heard(arrivals):
+        speaker = Speaker()
+        return [point for n, t in enumerate(arrivals)
+                for point in speaker.hear(t, fixtures.tone('a', n / 25, piece))]
+    for arrivals, late in (([n / 25 for n in range(50)], 0),
+                           ([n / 25 + .1 * (n >= 25) for n in range(50)], .1),
+                           ([n / 25 - .1 * (n >= 25) for n in range(50)], 0)):
+        points = heard([100 + t for t in arrivals])
+        assert len(points) > 45, len(points)
+        found = [t - 100 - media for t, _, media in points]
+        assert all(abs(f) < .03 for f in found[:20]), found
+        assert all(abs(f - late) < .03 for f in found[-20:]), (late, found)
+
+
 def self_test():
     fixtures.check_codec()
     detector.self_test()
+    check_speaker()
     with tempfile.TemporaryDirectory() as folder:
         Path(folder, 'x.mp4').write_bytes(data := os.urandom(100_000))
         origin = Origin(folder, pace=0)
