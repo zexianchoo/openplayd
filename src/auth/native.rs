@@ -92,7 +92,15 @@ pub struct Reply {
     pub channel: Option<EncryptedTransport>,
     /// Present with `channel`. A mirror stream key is derived from these.
     pub keys: Option<SessionKeys>,
+    /// Present with `channel`: the identifier the sender proved.
+    pub controller: Option<Vec<u8>>,
 }
+
+/// Senders that paired, by identifier and public key.
+type Known = Arc<Mutex<Vec<(Vec<u8>, [u8; 32])>>>;
+
+/// Forgets the oldest beyond this.
+const MAX_KNOWN: usize = 16;
 
 impl fmt::Debug for Reply {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -113,6 +121,7 @@ pub struct Pairing {
     clock: Arc<AtomicU64>,
     lifetime: Duration,
     short_pin: bool,
+    known: Option<Known>,
 }
 
 impl Pairing {
@@ -131,7 +140,19 @@ impl Pairing {
             clock,
             lifetime,
             short_pin: false,
+            known: None,
         }
+    }
+
+    /// Lets a paired sender verify again without a PIN until this process ends.
+    /// Playing a video by URL takes more than one connection.
+    #[cfg_attr(
+        not(feature = "direct"),
+        allow(dead_code, reason = "only direct playback uses it")
+    )]
+    pub fn with_memory(mut self) -> Self {
+        self.known = Some(Arc::default());
+        self
     }
 
     /// Uses four-digit PINs. The one Mac tested failed with six. Guess limits
@@ -217,6 +238,7 @@ impl Pairing {
                 setups,
                 verify: PairVerifyServer::new(self.identity.accessory()),
                 controller: None,
+                known: self.known.clone(),
             })),
         }));
         let requests = Requests {
@@ -381,6 +403,8 @@ struct Exchange {
     verify: PairVerifyServer,
     /// The sender paired on this attempt, by identifier and public key.
     controller: Option<(Vec<u8>, [u8; 32])>,
+    /// Those of earlier attempts, if they are remembered.
+    known: Option<Known>,
 }
 
 impl Exchange {
@@ -400,11 +424,19 @@ impl Exchange {
                     // A resumed session would skip this attempt's decision.
                     Ok(resume::refusal())
                 } else {
-                    let controller = &self.controller;
+                    let earlier = self
+                        .known
+                        .as_ref()
+                        .map(|known| known.lock().unwrap_or_else(PoisonError::into_inner).clone());
+                    let controllers: Vec<_> = self
+                        .controller
+                        .iter()
+                        .chain(earlier.iter().flatten())
+                        .collect();
                     self.verify.handle(&message, &mut OsRng, &|id| {
-                        controller
-                            .as_ref()
-                            .filter(|(known, _)| known == id)
+                        controllers
+                            .iter()
+                            .find(|(known, _)| known == id)
                             .map(|(_, key)| *key)
                     })
                 }
@@ -449,17 +481,26 @@ impl Exchange {
                 controller,
                 controller_key,
             } => {
+                if let Some(known) = &self.known {
+                    let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+                    known.retain(|(id, _)| *id != controller);
+                    if known.len() == MAX_KNOWN {
+                        known.remove(0);
+                    }
+                    known.push((controller.clone(), controller_key));
+                }
                 self.controller = Some((controller, controller_key));
                 (reply(200, Some(body)), Progress::Pending)
             }
             PairingOutcome::Encrypt {
                 reply: body,
                 keys,
-                controller: Some(_),
+                controller: Some(controller),
             } => (
                 Reply {
                     channel: Some(EncryptedTransport::new(&keys)),
                     keys: Some(*keys),
+                    controller: Some(controller),
                     ..reply(200, Some(body))
                 },
                 Progress::Verified,
@@ -497,5 +538,6 @@ fn reply(status: u16, body: Option<Tlv8>) -> Reply {
         pin: None,
         channel: None,
         keys: None,
+        controller: None,
     }
 }

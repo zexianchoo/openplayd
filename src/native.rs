@@ -1,8 +1,9 @@
 //! Native admission: joins the bounded wire contract, the pairing provider and
-//! the session registry. Media routes exist only with [`Receiver::with_mirroring`].
+//! the session registry. Media routes exist only with [`Receiver::with_mirroring`]
+//! and [`Receiver::with_direct`].
 use crate::{
     auth::native::{NativeProvider, Pairing, Requests},
-    control::native::{Decoder, MediaType, Reject, Request, Response, Route, Status},
+    control::native::{Accepts, Decoder, MediaType, Reject, Request, Response, Route, Status},
     discovery::native::{FEATURES, MODEL, NativeIdentity},
     session::{Command, ConnectionId, Phase, Registry, SessionId, Shutdown, State},
     transport::native::{MAX_IDLE, NativeControl, REQUEST_LIMIT, write_by},
@@ -21,6 +22,9 @@ const GRANT_LIFETIME: Duration = Duration::from_secs(4 * 3600);
 /// Longest single wait on an authorized connection. A failed video worker closes
 /// the socket, and Windows may not wake a read that is already blocked.
 const CLOSE_POLL: Duration = Duration::from_secs(1);
+/// The same while requests to the sender may have to go out.
+#[cfg(feature = "direct")]
+const EVENT_POLL: Duration = Duration::from_millis(20);
 
 /// One pairing identity shared by every connection of this process.
 pub struct Receiver {
@@ -31,6 +35,18 @@ pub struct Receiver {
     show_pin: Box<dyn Fn(&str) + Send + Sync>,
     #[cfg(feature = "mirroring")]
     mirror: Option<crate::mirror::Outputs>,
+    #[cfg(feature = "direct")]
+    direct: Option<crate::direct::Stage>,
+}
+
+/// What a verified sender proved and derived.
+struct Verified {
+    socket: TcpStream,
+    channel: EncryptedTransport,
+    #[cfg_attr(not(feature = "mirroring"), expect(dead_code))]
+    keys: SessionKeys,
+    #[cfg_attr(not(feature = "direct"), expect(dead_code))]
+    controller: Vec<u8>,
 }
 
 type Sessions = Registry<NativeProvider, Close>;
@@ -70,6 +86,8 @@ impl Receiver {
             show_pin: Box::new(show_pin),
             #[cfg(feature = "mirroring")]
             mirror: None,
+            #[cfg(feature = "direct")]
+            direct: None,
         }
     }
 
@@ -77,10 +95,41 @@ impl Receiver {
     /// Experimental. Advertises exactly those, and shortens PINs.
     #[cfg(feature = "mirroring")]
     pub fn with_mirroring(mut self, outputs: crate::mirror::Outputs) -> Self {
-        let features = mirror_features(&outputs);
-        self.pairing = self.pairing.describe(features, MODEL).with_short_pin();
         self.mirror = Some(outputs);
+        let features = self.features();
+        self.pairing = self.pairing.describe(features, MODEL).with_short_pin();
         self
+    }
+
+    /// Lets a paired sender play videos by URL. Experimental. Advertises exactly
+    /// that, shortens PINs and remembers paired senders until the process ends.
+    #[cfg(feature = "direct")]
+    pub fn with_direct(mut self, outputs: crate::direct::Outputs) -> Self {
+        self.direct = Some(crate::direct::Stage::new(outputs));
+        let features = self.features();
+        self.pairing = self
+            .pairing
+            .describe(features, MODEL)
+            .with_short_pin()
+            .with_memory();
+        self
+    }
+
+    /// Claims only what this receiver serves.
+    #[cfg(feature = "mirroring")]
+    fn features(&self) -> u64 {
+        let mut features = FEATURES;
+        if let Some(outputs) = &self.mirror {
+            features |= mirror_features(outputs);
+        }
+        #[cfg(feature = "direct")]
+        if let Some(stage) = &self.direct {
+            features |= crate::discovery::native::DIRECT_FEATURES;
+            if stage.has_sound() {
+                features |= crate::discovery::native::DIRECT_SOUND;
+            }
+        }
+        features
     }
 
     /// The public identity to advertise.
@@ -91,9 +140,8 @@ impl Receiver {
             self.pairing.public_key(),
         )?;
         #[cfg(feature = "mirroring")]
-        if let Some(outputs) = &self.mirror {
-            return Ok(identity.claiming(mirror_features(outputs)));
-        }
+        return Ok(identity.claiming(self.features()));
+        #[cfg(not(feature = "mirroring"))]
         Ok(identity)
     }
 
@@ -117,10 +165,13 @@ impl Receiver {
 
         let deadline = started + self.auth_timeout;
         let control = NativeControl::new(socket, self.origin + deadline);
+        #[cfg(feature = "direct")]
+        let control = match self.direct {
+            Some(_) => control.accepting_http(),
+            None => control,
+        };
         match self.authorize(control, requests, &mut sessions, &id)? {
-            Some((socket, channel, keys)) => {
-                self.authorized(socket, channel, keys, &mut sessions, &id)
-            }
+            Some(verified) => self.authorized(verified, &mut sessions, &id),
             None => Ok(()),
         }
     }
@@ -131,7 +182,7 @@ impl Receiver {
         mut requests: Requests,
         sessions: &mut Sessions,
         id: &SessionId,
-    ) -> io::Result<Option<(TcpStream, EncryptedTransport, SessionKeys)>> {
+    ) -> io::Result<Option<Verified>> {
         loop {
             let Some(request) = control.receive(MAX_IDLE)? else {
                 return Ok(None);
@@ -162,14 +213,21 @@ impl Receiver {
             } else {
                 Response::with_body(status, MediaType::OctetStream, reply.body)
             };
-            if let (Some(channel), Some(keys)) = (reply.channel, reply.keys) {
+            if let (Some(channel), Some(keys), Some(controller)) =
+                (reply.channel, reply.keys, reply.controller)
+            {
                 // The registry decides before the sender learns it succeeded.
                 sessions.advance_to(now).map_err(|_| denied())?;
                 if sessions.state(id) != Some(State::Ready) {
                     return Err(denied());
                 }
                 control.reply(&response)?;
-                return Ok(Some((control.into_encrypted()?, channel, keys)));
+                return Ok(Some(Verified {
+                    socket: control.into_encrypted()?,
+                    channel,
+                    keys,
+                    controller,
+                }));
             }
             // A refusal still has to reach the sender before cleanup closes it.
             control.reply(&response)?;
@@ -180,72 +238,113 @@ impl Receiver {
         }
     }
 
-    /// Keeps an authorized control channel open. Without mirroring only `/info`
-    /// has a handler. Every return path drops the mirror session.
+    /// Keeps an authorized control channel open. Without mirroring or direct
+    /// playback only `/info` has a handler. Every return path drops both sessions.
     fn authorized(
         &self,
-        mut socket: TcpStream,
-        mut channel: EncryptedTransport,
-        #[cfg_attr(not(feature = "mirroring"), expect(unused_variables))] keys: SessionKeys,
+        verified: Verified,
         sessions: &mut Sessions,
         id: &SessionId,
     ) -> io::Result<()> {
         let expiry = self.now() + self.grant_lifetime;
-        #[cfg(not(feature = "mirroring"))]
-        let mut decoder = Decoder::default();
+        let Verified {
+            mut socket,
+            mut channel,
+            ..
+        } = verified;
+        #[cfg_attr(not(feature = "mirroring"), expect(unused_mut))]
+        let mut accepts = Accepts::default();
         #[cfg(feature = "mirroring")]
-        let (mut decoder, mut mirror) = match &self.mirror {
-            Some(outputs) => (
-                Decoder::mirroring(),
-                Some(crate::mirror::Session::new(
-                    socket.try_clone()?,
-                    keys,
-                    outputs,
-                )),
-            ),
-            None => (Decoder::default(), None),
+        let mut mirror = match &self.mirror {
+            Some(outputs) => {
+                accepts.media = true;
+                let control = socket.try_clone()?;
+                Some(crate::mirror::Session::new(control, verified.keys, outputs))
+            }
+            None => None,
         };
+        #[cfg(feature = "direct")]
+        let mut direct = match &self.direct {
+            Some(stage) => {
+                accepts = Accepts {
+                    media: true,
+                    direct: true,
+                    http: true,
+                };
+                let (peer, local) = (socket.peer_addr()?, socket.local_addr()?);
+                Some(stage.join(verified.controller, peer, local))
+            }
+            None => None,
+        };
+        let mut decoder = Decoder::accepting(accepts);
         let mut chunk = [0; 4096];
         let mut started: Option<Duration> = None;
         loop {
             // The registry owns the grant, so expiry is its decision.
             self.check_grant(sessions, id)?;
+            #[cfg(feature = "direct")]
+            while let Some(event) = direct.as_ref().and_then(crate::direct::Session::outgoing) {
+                let sealed = channel.seal(&event).map_err(|_| denied())?;
+                let deadline = expiry.min(self.now() + REQUEST_LIMIT);
+                write_by(&mut socket, &sealed, self.origin + deadline)?;
+            }
             // Never format provider errors: open the frame or drop the peer.
             while let Some(plain) = channel.open_next().map_err(|_| denied())? {
+                // Only replies to our requests arrive here, and nothing in them matters.
+                #[cfg(feature = "direct")]
+                if direct.as_ref().is_some_and(|d| d.is_reversed()) {
+                    continue;
+                }
                 decoder.push(&plain);
                 loop {
-                    let (response, cseq, close) = match decoder.next_request() {
+                    let (response, echo, close) = match decoder.next_request() {
                         Ok(None) => break,
                         Ok(Some(Request {
                             route: Route::Info,
-                            cseq,
+                            echo,
                             ..
-                        })) => (self.info()?, Some(cseq), false),
+                        })) => (self.info()?, echo, false),
+                        #[cfg(feature = "direct")]
+                        Ok(Some(request))
+                            if direct.is_some()
+                                && request.route != Route::Options
+                                && (request.route.is_direct()
+                                    || !mirror.as_ref().is_some_and(|m| {
+                                        m.is_engaged()
+                                            || direct.as_ref().is_some_and(|d| d.declines(&request))
+                                    })) =>
+                        {
+                            self.check_grant(sessions, id)?;
+                            let handled = direct.as_mut().map(|d| d.handle(&request));
+                            let response =
+                                handled.unwrap_or(Response::empty(Status::NotImplemented));
+                            (response, request.echo, false)
+                        }
                         #[cfg(feature = "mirroring")]
                         Ok(Some(request)) if mirror.is_some() => {
                             // Media must not start on a grant that just ended.
                             self.check_grant(sessions, id)?;
                             let handled = mirror.as_mut().map(|m| m.handle(&request));
                             match handled.unwrap_or(Err(Status::NotImplemented)) {
-                                Ok(response) => (response, Some(request.cseq), false),
-                                Err(status) => (Response::empty(status), Some(request.cseq), true),
+                                Ok(response) => (response, request.echo, false),
+                                Err(status) => (Response::empty(status), request.echo, true),
                             }
                         }
-                        Ok(Some(Request { cseq, .. })) => {
-                            (Response::empty(Status::NotImplemented), Some(cseq), true)
+                        Ok(Some(Request { echo, .. })) => {
+                            (Response::empty(Status::NotImplemented), echo, true)
                         }
-                        Err(Reject { status, cseq }) => {
+                        Err(Reject { status, echo }) => {
                             let status = match status {
                                 Status::AuthorizationRequired => Status::NotImplemented,
                                 other => other,
                             };
-                            (Response::empty(status), cseq, true)
+                            (Response::empty(status), echo, true)
                         }
                     };
                     // One frame can hold many requests, so check before each reply.
                     self.check_grant(sessions, id)?;
                     let sealed = channel
-                        .seal(&response.encode(cseq.as_ref()))
+                        .seal(&response.encode(&echo))
                         .map_err(|_| denied())?;
                     let deadline = expiry.min(self.now() + REQUEST_LIMIT);
                     write_by(&mut socket, &sealed, self.origin + deadline)?;
@@ -264,7 +363,13 @@ impl Receiver {
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            socket.set_read_timeout(Some(remaining.min(CLOSE_POLL)))?;
+            #[cfg_attr(not(feature = "direct"), expect(unused_mut))]
+            let mut poll = CLOSE_POLL;
+            #[cfg(feature = "direct")]
+            if direct.as_ref().is_some_and(|d| d.is_reversed()) {
+                poll = EVENT_POLL;
+            }
+            socket.set_read_timeout(Some(remaining.min(poll)))?;
             match socket.read(&mut chunk) {
                 Ok(0) if started.is_none() => return Ok(()),
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -295,7 +400,11 @@ impl Receiver {
 
     fn info(&self) -> io::Result<Response> {
         #[cfg(feature = "mirroring")]
-        let displays = self.mirror.as_ref().map(|_| crate::mirror::displays());
+        let shows = self.mirror.is_some();
+        #[cfg(feature = "direct")]
+        let shows = shows || self.direct.is_some();
+        #[cfg(feature = "mirroring")]
+        let displays = shows.then(crate::mirror::displays);
         #[cfg(not(feature = "mirroring"))]
         let displays = None;
         let body = self.pairing.info(&self.identity()?.txt(), displays)?;

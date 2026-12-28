@@ -16,6 +16,10 @@ No Apple device is supported yet. One Mac has mirrored its screen to the experim
 
 Delay and frame rate were not measured. Sound through a speaker, sound and picture timing, rotation, reconnect, long runs, other players and iPhone mirroring were not tested. This is not a T9 pass.
 
+## `--direct` with a simulated sender
+
+**No Apple device or YouTube app has tried it.** On December 26, 2026, on macOS arm64 with FFmpeg 8.0, a simulated sender played generated videos from a loopback server. See the [task evidence](openspec/changes/implement-direct-airplay-playback/tasks.md#evidence). The advertised feature bits (0 and 4, and 9 with sound) and the request formats come from other programs, not from observing an Apple sender.
+
 ## Temporary probe with a real Mac
 
 **These are probe results, not support.** The probe is test code on the `m9/probe` branch, not in `main`. All runs were on December 25, 2026. The receiver ran on the same Mac as the sender. The sender reported `AirPlay/1015.8.1`. Its model and macOS version are not in the run notes.

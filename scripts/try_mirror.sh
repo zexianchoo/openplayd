@@ -9,6 +9,7 @@
 # Optional variables: ADDRESS (LAN IPv4 address), PORT (default 7000), OUTPUT (exact
 # sound output name, default: the system's default output) and, for `back`, SERVICE
 # (UxPlay's user service, found by its name if there is only one).
+# DIRECT=1 also plays clear videos that a sender names by URL, which no Apple device has tried.
 # MIN_MEMORY_MB replaces the memory limit below.
 set -u
 
@@ -22,6 +23,8 @@ openplayd=$folder/openplayd
 port=${PORT:-7000}
 address=${ADDRESS:-}
 output=${OUTPUT:-}
+direct=()
+[[ ${DIRECT:-0} == 1 ]] && direct=(--direct)
 # Room for both players and openplayd's video queue. See design.md for the measurement.
 min_memory=${MIN_MEMORY_MB:-400}
 failed=0
@@ -155,6 +158,8 @@ fi
 
 if ! command -v ffplay >/dev/null; then
     bad "ffplay is missing: sudo apt install ffmpeg"
+elif [[ ${#direct[@]} != 0 ]] && ! command -v ffmpeg >/dev/null; then
+    bad "ffmpeg is missing: sudo apt install ffmpeg"
 else
     # Opens the output with a moment of silence, as openplayd does when it starts.
     unset SDL_AUDIO_DEVICE_NAME
@@ -208,4 +213,4 @@ check_uxplay
 echo "Choose 'openplayd' on the sender, then type the PIN shown below. Press Ctrl+C to stop."
 # The ffplay in this folder fills the screen, then becomes the real one.
 export PATH=$folder/bin:$PATH OPENPLAYD_TRIAL=$folder
-exec "$openplayd" --mirror --bind "$address:$port" --sound ${output:+"$output"}
+exec "$openplayd" --mirror --bind "$address:$port" "${direct[@]}" --sound ${output:+"$output"}

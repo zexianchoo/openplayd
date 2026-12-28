@@ -3,7 +3,8 @@ mod diagnostics;
 mod ingress;
 
 use config::{
-    Capabilities, Config, Endpoint, MAX_CONNECTIONS, Sound, mirror_options, native_address,
+    Capabilities, Config, Endpoint, MAX_CONNECTIONS, Sound, media_options, mirror_options,
+    native_address,
 };
 use diagnostics::Event;
 use std::{
@@ -43,16 +44,39 @@ fn main() -> ExitCode {
     if mode == Some("--receive") {
         return ingress::run(args.skip(1));
     }
-    let result = if matches!(mode, Some("--native" | "--mirror")) {
+    let result = if matches!(mode, Some("--native" | "--mirror" | "--direct")) {
         let options = match mode {
             Some("--mirror") => mirror_options(args.skip(1))
-                .map(|(addr, sound)| (addr, Some(Mirror { sound })))
+                .map(|(addr, direct, sound)| {
+                    let mirror = true;
+                    (
+                        addr,
+                        Some(Media {
+                            mirror,
+                            direct,
+                            sound,
+                        }),
+                    )
+                })
                 .map_err(|()| Event::MirrorUsage),
+            Some("--direct") => media_options(args.skip(1))
+                .map(|(addr, sound)| {
+                    let (mirror, direct) = (false, true);
+                    (
+                        addr,
+                        Some(Media {
+                            mirror,
+                            direct,
+                            sound,
+                        }),
+                    )
+                })
+                .map_err(|()| Event::DirectUsage),
             _ => native_address(args.skip(1))
                 .map(|addr| (addr, None))
                 .map_err(|()| Event::NativeUsage),
         };
-        options.and_then(|(addr, mirror)| run_native(addr, mirror, diagnostics::stderr))
+        options.and_then(|(addr, media)| run_native(addr, media, diagnostics::stderr))
     } else {
         Config::parse(args)
             .map_err(|_| Event::Usage)
@@ -78,25 +102,34 @@ fn stop_signal() -> Result<mpsc::Receiver<()>, Event> {
     Ok(stopped)
 }
 
-/// What `--mirror` was asked for.
-struct Mirror {
-    #[cfg_attr(
-        not(all(feature = "discovery", feature = "mirroring")),
-        expect(dead_code, reason = "refused in this build")
-    )]
+/// What `--mirror` or `--direct` was asked for.
+#[cfg_attr(
+    not(all(feature = "discovery", feature = "mirroring")),
+    expect(dead_code, reason = "refused in this build")
+)]
+struct Media {
+    mirror: bool,
+    direct: bool,
     sound: Sound,
 }
 
+#[cfg(not(all(feature = "discovery", feature = "mirroring")))]
+impl Media {
+    fn unavailable(&self) -> Event {
+        match self.direct {
+            true => Event::DirectUnavailable,
+            false => Event::MirrorUnavailable,
+        }
+    }
+}
+
 #[cfg(not(all(feature = "discovery", feature = "pairing")))]
-fn run_native(_: SocketAddr, mirror: Option<Mirror>, _: fn(Event)) -> Result<(), Event> {
-    Err(match mirror {
-        Some(_) => Event::MirrorUnavailable,
-        None => Event::NativeUnavailable,
-    })
+fn run_native(_: SocketAddr, media: Option<Media>, _: fn(Event)) -> Result<(), Event> {
+    Err(media.map_or(Event::NativeUnavailable, |media| media.unavailable()))
 }
 
 #[cfg(all(feature = "discovery", feature = "pairing"))]
-fn run_native(addr: SocketAddr, mirror: Option<Mirror>, log: fn(Event)) -> Result<(), Event> {
+fn run_native(addr: SocketAddr, media: Option<Media>, log: fn(Event)) -> Result<(), Event> {
     use openplayd::{discovery::AdvertisedListener, native::Receiver};
     use std::io::{IsTerminal, Write};
 
@@ -108,8 +141,8 @@ fn run_native(addr: SocketAddr, mirror: Option<Mirror>, log: fn(Event)) -> Resul
     let receiver = Receiver::new(|pin| {
         let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
     });
-    let receiver = std::sync::Arc::new(match mirror {
-        Some(mirror) => with_players(receiver, mirror)?,
+    let receiver = std::sync::Arc::new(match media {
+        Some(media) => with_players(receiver, media, log)?,
         None => receiver,
     });
     let identity = receiver.identity().map_err(|_| Event::NativeUnavailable)?;
@@ -121,20 +154,25 @@ fn run_native(addr: SocketAddr, mirror: Option<Mirror>, log: fn(Event)) -> Resul
 #[cfg(all(feature = "discovery", feature = "mirroring"))]
 fn with_players(
     receiver: openplayd::native::Receiver,
-    mirror: Mirror,
+    media: Media,
+    #[cfg_attr(not(feature = "direct"), expect(unused_variables))] log: fn(Event),
 ) -> Result<openplayd::native::Receiver, Event> {
     use openplayd::{
         mirror::{OpenOutput, Output, Outputs},
         output::player::Player,
     };
 
+    #[cfg(not(feature = "direct"))]
+    if media.direct {
+        return Err(Event::DirectUnavailable);
+    }
     let player = Player::find("ffplay").map_err(|_| Event::PlayerMissing)?;
-    let sound = match mirror.sound {
+    let sound = |player: &Player| match &media.sound {
         Sound::Off => None,
         Sound::Default => Some(player.for_sound(None)),
-        Sound::Device(name) => Some(player.for_sound(Some(name))),
+        Sound::Device(name) => Some(player.for_sound(Some(name.clone()))),
     };
-    if let Some(sound) = &sound {
+    if let Some(sound) = sound(&player) {
         sound.check_sound().map_err(|e| match e.kind() {
             ErrorKind::Unsupported => Event::SoundNotSelectable,
             ErrorKind::NotFound => Event::SoundUnavailable,
@@ -143,8 +181,33 @@ fn with_players(
     }
     let opens =
         |player: Player| -> OpenOutput { Box::new(move || Ok(Box::new(player.open()?) as Output)) };
+    #[cfg(feature = "direct")]
+    let receiver = if media.direct {
+        use openplayd::direct::{self, Picture, Policy};
+
+        // Running it is the same check for any program of FFmpeg.
+        Player::find("ffmpeg").map_err(|_| Event::DecoderMissing)?;
+        let picture = Picture {
+            width: 1280,
+            height: 720,
+            rate: 30,
+        };
+        receiver.with_direct(direct::Outputs {
+            decoder: "ffmpeg".into(),
+            picture,
+            video: opens(player.for_pictures(picture)),
+            sound: sound(&player).map(opens),
+            policy: Policy::public(),
+            notice: Box::new(move |notice| log(Event::Playback(notice))),
+        })
+    } else {
+        receiver
+    };
+    if !media.mirror {
+        return Ok(receiver);
+    }
     Ok(receiver.with_mirroring(Outputs {
-        sound: sound.map(opens),
+        sound: sound(&player).map(opens),
         video: opens(player),
     }))
 }
@@ -152,9 +215,10 @@ fn with_players(
 #[cfg(all(feature = "discovery", feature = "pairing", not(feature = "mirroring")))]
 fn with_players(
     _: openplayd::native::Receiver,
-    _: Mirror,
+    media: Media,
+    _: fn(Event),
 ) -> Result<openplayd::native::Receiver, Event> {
-    Err(Event::MirrorUnavailable)
+    Err(media.unavailable())
 }
 
 #[cfg(feature = "discovery")]
