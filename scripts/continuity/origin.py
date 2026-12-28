@@ -13,8 +13,9 @@ CHUNK = 8 * 1024
 class Fault:
     """`kind` is delay (seconds before the reply), throttle (bytes per second for all
     transfers together, as on a slow line), drop (bytes sent before the connection closes),
-    missing (404), stall (no bytes at all) or trickle (bytes sent before only one more follows every 0.2 s, for the rest of that reply).
-    It hits requests whose path matches `path`, at most `count` of them if given."""
+    missing (404), stall (no bytes at all) or trickle (bytes sent before only one more
+    follows every 0.2 s, for the rest of that reply). It hits requests whose path matches
+    `path`, at most `count` of them if given."""
 
     def __init__(self, kind, path=r'\.(mp4|ts)$', value=0, count=None):
         self.kind, self.path, self.value, self.left = kind, re.compile(path), value, count

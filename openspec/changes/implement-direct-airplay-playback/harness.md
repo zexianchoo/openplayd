@@ -20,6 +20,10 @@ pairing and encryption. The receiver fetches and decodes from the origin itself.
 report every picture and sound instead of showing them, so `ffplay`, a display and speakers are not
 covered. The script builds the driver itself. By itself the driver tests nothing.
 
+Sound is timed as a speaker would play it: after everything before it, and never before the receiver
+delivered it. If the receiver delivers nothing for a moment, the speaker runs out and later sound
+counts as late.
+
 In a tree without the direct receiver this route prints `BLOCKED` and exits with 2.
 
 The routes other than the self-test need FFmpeg with libx264. Reference and YouTube also need
