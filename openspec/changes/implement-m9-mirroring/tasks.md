@@ -27,6 +27,12 @@ Check with `cargo test --locked --features discovery,mirroring`.
 
 [PR #30](https://github.com/zexianchoo/openplayd/pull/30) reports 156 passing tests with `discovery,mirroring` on macOS. The frame tests use synthetic secrets and an independent sender, not device captures.
 
+### Second sound stall, December 28, 2026
+
+Windows run 52244912045 failed on frame 1 of the healthy lead-in, before either simulated stall. A 68 ms pause after deciding to play frame 0 reproduced the same mismatch locally. The receiver legitimately drops frames over 50 ms late. The test now drives the speaker with explicit arrival and playback times, still comparing all six decoded lead-in frames and requiring an empty queue and no backlog output. Normal playback still reads `Instant::now` for each frame. The other network tests retain real UDP and the system clock.
+
+`cargo test --locked --features discovery,mirroring --lib a_second_stall_does_not_play_its_backlog` passed with the same planted pause. Separately disabling late dropping or preventing the gap reset each failed with `old frames played`. The unmodified mirroring suite and Clippy passed on macOS. No physical sender or output was used.
+
 ### Debian 13 trial build in a container, December 25, 2026
 
 [CI run 51913817773](https://github.com/zexianchoo/openplayd/actions/runs/51913817773) on `3c836f7` built the artifact and ran `scripts/check_debian_bundle.sh`. The container had a headless labwc session, a silent PulseAudio output and a stand-in for systemd.
