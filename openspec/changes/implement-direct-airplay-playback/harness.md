@@ -27,6 +27,9 @@ Google Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--
 repeat a run. Nothing opens a window, makes a sound, is advertised or, except for YouTube,
 leaves loopback. The YouTube check is manual, anonymous, saves nothing and refuses to run in CI.
 
+CI runs the self-test on all three systems, and `plant-repeat` and `failed-replacement` against the
+receiver on Linux in both formats. The whole matrix does not fit into that job's ten minutes.
+
 Run it on a quiet machine and run one instance at a time. A result taken while the load exceeds
 the number of cores is marked `BUSY MACHINE`: a starved player freezes for real, so neither a
 failure nor its timing says anything about the player.

@@ -61,6 +61,16 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends ffmpeg
           cargo test --locked --features direct
+      # Two cases in each format, at once to stay within the job's time.
+      - name: Check that the receiver recovers and that a freeze is found
+        if: runner.os == 'Linux'
+        run: |
+          check() { python3 scripts/check_continuity.py --formats "$1" --cases plant-repeat failed-replacement; }
+          check mp4 > mp4.log 2>&1 & mp4=$!
+          check hls || failed=1
+          wait "$mp4" || failed=1
+          cat mp4.log
+          exit "${failed:-0}"
       # Built in Debian 13, because the runner's newer glibc would not run there.
       - name: Build for Debian 13
         if: runner.os == 'Linux'
