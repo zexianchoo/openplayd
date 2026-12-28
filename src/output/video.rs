@@ -77,6 +77,16 @@ pub struct Profile {
     selected_hz: u16,
 }
 
+/// Per-output display status. No field is a video frame rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refresh {
+    pub configured_hz: u16,
+    /// None after loss of the selected display or its capabilities.
+    pub selected_hz: Option<u16>,
+    /// Only a current observation from the selected backend can set this.
+    pub confirmed_hz: Option<u16>,
+}
+
 impl Profile {
     pub const MIRROR: Self = Self {
         route: Route::Mirror,
@@ -134,6 +144,15 @@ impl Profile {
         self.selected_hz
     }
 
+    /// Initial status. A profile cannot confirm the active display mode.
+    pub fn refresh(self) -> Refresh {
+        Refresh {
+            configured_hz: self.target.refresh_hz,
+            selected_hz: Some(self.selected_hz),
+            confirmed_hz: None,
+        }
+    }
+
     #[cfg(feature = "direct")]
     pub fn picture(self) -> Result<crate::direct::Picture, Error> {
         if self.route != Route::Direct {
@@ -148,6 +167,17 @@ impl Profile {
 }
 
 impl Request {
+    /// The built-in player has no display probe. Preserve ordinary targets
+    /// and use only its conservative software tier for high-refresh fallback.
+    pub fn resolve_player(self, route: Route) -> Result<Profile, Error> {
+        let caps = Capabilities::PLAYER;
+        if self.refresh_hz <= caps.refresh_hz {
+            self.resolve(route, caps)
+        } else {
+            self.resolve_display(route, caps, &[caps.refresh_hz])
+        }
+    }
+
     /// Strict selection. Above 60 Hz require an exact capability, never infer
     /// intermediate modes from the highest rate. See [`Self::resolve_display`].
     pub fn resolve(self, route: Route, caps: Capabilities) -> Result<Profile, Error> {

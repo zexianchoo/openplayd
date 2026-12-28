@@ -125,6 +125,10 @@ pub fn information(help: bool) -> io::Result<()> {
         )?;
         writeln!(
             out,
+            "  Display targets @120, @144 and @240 fall back to a 60 Hz software target. No display probe or mode change. Video remains limited to 30 fps."
+        )?;
+        writeln!(
+            out,
             "  Video options separated by commas: hflip,vflip,rotate=90|180|270,crop. Direct only: delay=-500..500 ms"
         )?;
         writeln!(

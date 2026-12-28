@@ -566,10 +566,17 @@ fn a_profiled_seek_retires_stalled_outputs_and_keeps_half_rate() {
     target.width = PICTURE.width;
     target.height = PICTURE.height;
     target.fps = 15;
+    target.refresh_hz = 240;
     target.delay_ms = 40;
     target.decoder = openplayd::output::video::renderer::Decoder::Software;
     target.transform.vertical = true;
-    let profile = target.resolve(Route::Direct, Capabilities::PLAYER).unwrap();
+    let caps = Capabilities {
+        refresh_hz: 120,
+        ..Capabilities::PLAYER
+    };
+    let profile = target
+        .resolve_display(Route::Direct, caps, &[60, 120])
+        .unwrap();
     let home = configured_room(
         &[&origin],
         Hls::default(),
@@ -597,6 +604,10 @@ fn a_profiled_seek_retires_stalled_outputs_and_keeps_half_rate() {
     assert_eq!(report.local.submitted, room.count() as u64);
     assert_eq!(report.input_fps, Some(30.0));
     assert_eq!(report.profile.target().fps, 15);
+    assert_eq!(report.refresh.configured_hz, 240);
+    assert_eq!(report.refresh.selected_hz, Some(120));
+    assert_eq!(report.refresh.confirmed_hz, None);
+    assert_eq!(report.local.presented, 0);
     assert_eq!(
         report.decoder,
         Some(openplayd::output::video::renderer::Decoder::Software)

@@ -520,6 +520,72 @@ fn high_refresh_selects_only_listed_rates_without_raising_throughput() {
 }
 
 #[test]
+fn high_refresh_readback_requires_current_backend_evidence() {
+    use openplayd::output::video::{
+        Capabilities, Error, Profile, Refresh, Route,
+        stats::{Delivery, Frames},
+    };
+    let mut target = Profile::MIRROR.target();
+    target.refresh_hz = 240;
+    target.fps = 24;
+    target.sender_reports = true;
+    target.display = Some(2);
+    let caps = Capabilities {
+        refresh_hz: 240,
+        display: target.display,
+        ..Capabilities::PLAYER
+    };
+    let modes = &[60, 120, 240];
+    let profile = target.resolve_display(Route::Mirror, caps, modes).unwrap();
+    let mut frames = Frames::new(profile);
+    frames.sender(30.0);
+    frames.record(Duration::ZERO, Delivery::Submitted);
+    frames.record(Duration::from_millis(50), Delivery::Presented);
+    let start = frames.report();
+    assert_eq!(start.observed_fps, Some(20.0));
+    assert_eq!(start.sender_fps, Some(30.0));
+    assert_eq!(start.input_fps, None);
+    assert_eq!(start.decoder, None);
+    assert_eq!(start.local.presented, 1);
+    let status = |selected_hz, confirmed_hz| Refresh {
+        configured_hz: 240,
+        selected_hz,
+        confirmed_hz,
+    };
+    assert_eq!(start.refresh, status(Some(240), None));
+    frames.update_display(caps, modes, Some(120)).unwrap();
+    assert_eq!(frames.report().refresh, status(Some(240), Some(120)));
+    let fallback = frames.update_display(caps, &[60, 120], Some(60)).unwrap();
+    assert_eq!(fallback.selected_hz(), 120);
+    assert_eq!(fallback.target(), target);
+    assert_eq!(frames.report().refresh, status(Some(120), Some(60)));
+    frames.disconnect_display();
+    assert_eq!(frames.report().refresh, status(None, None));
+    let wrong = Capabilities {
+        display: Some(1),
+        ..caps
+    };
+    assert_eq!(
+        frames.update_display(wrong, modes, Some(240)),
+        Err(Error::Display)
+    );
+    assert_eq!(frames.report().refresh, status(None, None));
+    frames.update_display(caps, &[60], None).unwrap();
+    assert_eq!(frames.report().refresh, status(Some(60), None));
+    frames.update_display(caps, modes, Some(240)).unwrap();
+    assert_eq!(frames.report().refresh, status(Some(240), Some(240)));
+    assert_eq!(
+        frames.update_display(caps, modes, Some(144)),
+        Err(Error::Display)
+    );
+    assert_eq!(frames.report().refresh.confirmed_hz, None);
+    assert_eq!(frames.report().local, start.local);
+    assert_eq!(frames.report().sender_fps, start.sender_fps);
+    assert_eq!(frames.report().observed_fps, start.observed_fps);
+    assert_eq!(Frames::new(profile).report().refresh, start.refresh);
+}
+
+#[test]
 fn targets_are_route_local_and_checked_before_use() {
     use openplayd::output::video::{Capabilities, Error, Profile, Route};
     let mut request = Profile::MIRROR.target();

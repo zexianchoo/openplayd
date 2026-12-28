@@ -543,7 +543,6 @@ impl VideoOptions {
 }
 
 fn parse_profile(base: Profile, value: &str) -> Result<Profile, ()> {
-    use openplayd::output::video::Capabilities;
     if value.len() > 256 {
         return Err(());
     }
@@ -601,9 +600,7 @@ fn parse_profile(base: Profile, value: &str) -> Result<Profile, ()> {
             _ => return Err(()),
         }
     }
-    request
-        .resolve(base.route(), Capabilities::PLAYER)
-        .map_err(|_| ())
+    request.resolve_player(base.route()).map_err(|_| ())
 }
 
 #[test]
@@ -620,7 +617,19 @@ fn route_scoped_video_flags() {
     );
     assert_eq!(video.direct.unwrap().target().width, 1920);
     assert_eq!(mirror_options(rest.into_iter()).unwrap().2, Sound::Default);
+    for hz in [120, 144, 240] {
+        let (video, _) = parse(&format!(
+            "--bind 127.0.0.1:0 --mirror-video 1280x720@{hz}:24"
+        ))
+        .unwrap();
+        let profile = video.mirror.unwrap();
+        assert_eq!(profile.target().refresh_hz, hz);
+        assert_eq!(profile.target().fps, 24);
+        assert_eq!(profile.selected_hz(), 60);
+    }
     for bad in [
+        "1280x720@241:24",
+        "1280x720@144:144",
         "1280x720@256",
         "1280x720:256",
         "1280x720@24:30",

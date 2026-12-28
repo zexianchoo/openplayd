@@ -1,7 +1,7 @@
 //! One bounded accumulator per stream. Writes to an external player count as
 //! submissions, not confirmed physical presentations.
 use super::{
-    Profile,
+    Capabilities, Error, Profile, Refresh,
     renderer::{Decoder, PixelFormat},
 };
 use std::time::Duration;
@@ -31,7 +31,9 @@ pub enum Codec {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Report {
+    /// Stream startup profile. See `refresh` for the current display state.
     pub profile: Profile,
+    pub refresh: Refresh,
     pub local: Counts,
     /// Local ingress for mirror or decoded picture deliveries for direct.
     /// Not the stream metadata or the physical display cadence.
@@ -56,6 +58,7 @@ impl Frames {
             first: None,
             report: Report {
                 profile,
+                refresh: profile.refresh(),
                 local: Counts::default(),
                 observed_fps: None,
                 input_fps: None,
@@ -70,6 +73,38 @@ impl Frames {
 
     pub fn report(&self) -> Report {
         self.report
+    }
+
+    /// Supply a fresh snapshot from the selected display backend, never
+    /// sender data. `active_hz` is optional even when modes are known. The
+    /// returned selection is for subsequent negotiation, not a mode switch.
+    pub fn update_display(
+        &mut self,
+        caps: Capabilities,
+        supported_hz: &[u16],
+        active_hz: Option<u16>,
+    ) -> Result<Profile, Error> {
+        // Never carry confirmation across a failed or incomplete refresh.
+        self.disconnect_display();
+        let start = self.report.profile;
+        let selected = start
+            .target()
+            .resolve_display(start.route(), caps, supported_hz)?;
+        if active_hz.is_some_and(|hz| !supported_hz.contains(&hz)) {
+            return Err(Error::Display);
+        }
+        self.report.refresh = Refresh {
+            confirmed_hz: active_hz,
+            ..selected.refresh()
+        };
+        Ok(selected)
+    }
+
+    /// Forget the selection and its readback, not the original preference
+    /// or any frame statistics. Reconnection requires a fresh snapshot.
+    pub fn disconnect_display(&mut self) {
+        self.report.refresh.selected_hz = None;
+        self.report.refresh.confirmed_hz = None;
     }
 
     pub fn record(&mut self, at: Duration, delivery: Delivery) {

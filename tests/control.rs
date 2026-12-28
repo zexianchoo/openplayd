@@ -49,6 +49,11 @@ fn checks_video_targets_without_starting_a_receiver() {
     let text = String::from_utf8(ok.stdout).unwrap();
     assert!(text.contains("Mirror target 1280x720 refresh=60Hz fps=24 overscan=true"));
     assert!(text.contains("Direct target 1920x1080 refresh=60Hz fps=30 overscan=false"));
+    assert_eq!(
+        text.matches("selected=60Hz confirmed=unknown fallback=false")
+            .count(),
+        2
+    );
     let display = run(&[
         "--mirror-video",
         "1280x720@60:24,overscan,fullscreen,reports",
@@ -65,7 +70,29 @@ fn checks_video_targets_without_starting_a_receiver() {
     for field in ["decoder=Software", "bt709: true", "rgb: Full"] {
         assert!(summary.contains(field));
     }
+    let high = run(&[
+        "--mirror-video",
+        "1280x720@144:24",
+        "--direct-video",
+        "1920x1080@240:30",
+    ]);
+    assert!(high.status.success() && high.stderr.is_empty());
+    let summary = String::from_utf8(high.stdout).unwrap();
+    assert!(summary.contains("Mirror target 1280x720 refresh=144Hz fps=24"));
+    assert!(summary.contains("Direct target 1920x1080 refresh=240Hz fps=30"));
+    assert_eq!(
+        summary
+            .matches("selected=60Hz confirmed=unknown fallback=true")
+            .count(),
+        2
+    );
     for value in [
+        "1280x720@144:31",
+        "1280x720@240:240",
+        "1280x720@240:60",
+        "1280x720@256:24",
+        "1280x720@0:24",
+        "1280x720@240,display=1",
         "1280x720,reports",
         "1280x720,display=1",
         "1280x720,decoder=videotoolbox",

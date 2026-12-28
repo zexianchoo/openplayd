@@ -7,6 +7,20 @@ The receiver SHALL extend [M10 video profiles](../../../add-receiver-parity/spec
 - **WHEN** a profile requests 60 Hz and 24 fps
 - **THEN** the receiver keeps refresh and maximum frame rate independent
 
+### Requirement: Report configured, selected and confirmed refresh separately
+The library and CLI SHALL distinguish configured display Hz, selected target Hz and any active refresh confirmed by the selected backend. Neither a mode list nor sender, source, decoder, submission or presentation statistics SHALL confirm a display rate. The receiver SHALL NOT request an OS mode change or synthesize frames to match display Hz.
+
+#### Scenario: No backend readback
+- **WHEN** `--check-video` inspects `--mirror-video 1280x720@144:24 --direct-video 1920x1080@240:30`
+- **THEN** report each preference, the built-in player's conservative 60 Hz fallback and unknown active refresh, without accessing any device
+- **AND** reject an fps above the player's 30 fps ceiling even on a high-refresh request
+
+#### Scenario: Mode change and disconnect
+- **WHEN** the selected backend confirms a different supported active rate such as 120 or 60 Hz
+- **THEN** expose that value independently of the configured preference, selected target and measured video statistics
+- **WHEN** the display disconnects
+- **THEN** clear the active rate and selection, retain the preference for fresh resolution and do not switch displays
+
 ### Requirement: Window and frame statistics
 Visible playback SHALL request a window by default and fullscreen (`-fs`) only on a capable display backend. Suppressed video SHALL create neither. The receiver SHALL expose per-session received, presented and dropped counts separately from opt-in sender performance reports (`-FPSdata`). It SHALL bound report parsing and never infer presentation from requested rates.
 

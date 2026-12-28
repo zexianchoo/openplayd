@@ -51,7 +51,7 @@ fn main() -> ExitCode {
             let target = profile.target();
             if writeln!(
                 out,
-                "{:?} target {}x{} refresh={}Hz fps={} overscan={} transform={:?} delay={}ms decoder={:?} color={:?} fullscreen={} reports={}",
+                "{:?} target {}x{} refresh={}Hz fps={} overscan={} transform={:?} delay={}ms decoder={:?} color={:?} fullscreen={} reports={} selected={}Hz confirmed=unknown fallback={}",
                 profile.route(),
                 target.width,
                 target.height,
@@ -59,7 +59,8 @@ fn main() -> ExitCode {
                 target.fps,
                 target.overscan,
                 target.transform,
-                target.delay_ms, target.decoder, target.color, target.fullscreen, target.sender_reports
+                target.delay_ms, target.decoder, target.color, target.fullscreen, target.sender_reports,
+                profile.selected_hz(), profile.selected_hz() != target.refresh_hz
             )
             .is_err()
             {
@@ -310,8 +311,9 @@ fn with_players(
         receiver.observe_video(|report| {
             use std::io::Write;
             let _ = writeln!(io::stderr().lock(),
-                "video: {:?} local={:?} observed_fps={:?} sender_fps={:?} input_fps={:?} codec={:?} decoder={:?} decoded={:?}",
-                report.profile.route(), report.local, report.observed_fps, report.sender_fps,
+                "video: {:?} refresh={:?} target_fps={} local={:?} observed_fps={:?} sender_fps={:?} input_fps={:?} codec={:?} decoder={:?} decoded={:?}",
+                report.profile.route(), report.refresh, report.profile.target().fps,
+                report.local, report.observed_fps, report.sender_fps,
                 report.input_fps, report.codec, report.decoder, report.decoded);
         });
     }
