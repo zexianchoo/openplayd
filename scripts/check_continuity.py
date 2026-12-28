@@ -204,6 +204,32 @@ def throttled(case):
         fail('resumed elsewhere', media=first[1])
 
 
+def run_dry(case):
+    """The input goes silent during playback, without a seek, until nothing is left. Twice."""
+    case.settled(0, case.open())
+    waits, backs = [], []
+    for _ in range(2):
+        silent = case.origin.set(Fault('stall'))
+        while True:
+            case.player.wait(.2)
+            now = time.time()
+            stopped, media = progress(case.player.trace.video, case.clip)[-1]
+            if now - stopped > 1.5:
+                break
+            if now - silent > 40:
+                fail('the buffer never ran dry, so nothing was tested')
+        heard = progress(case.player.trace.audio, case.clip)[-1][0]
+        if heard > stopped + 1:
+            fail('sound went on without pictures', seconds=heard - stopped)
+        healed = case.origin.set()
+        case.recovered(media, healed)
+        back = next(t for t, _ in progress(case.player.trace.video, case.clip) if t > healed)
+        waits.append(back - stopped)
+        backs.append(back - healed)
+    case.note = (f'{len(waits)} rebuffers, longest {max(waits):.1f} s, '
+                 f'pictures at most {max(backs):.1f} s after the input recovered')
+
+
 def seek_while_starved(case):
     case.settled(0, case.open())
     case.origin.set(Fault('stall'))
@@ -298,6 +324,7 @@ CASES = {
     'missing-once': starved(lambda: Fault('missing', count=1)),
     'stall-4s': starved(lambda: Fault('stall'), clears=4),
     'throttle': throttled,
+    'run-dry': run_dry,
     'seek-while-starved': seek_while_starved,
     'pause-while-starved': pause_while_starved,
     'stop-while-starved': stop_while_starved,
