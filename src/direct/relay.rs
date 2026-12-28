@@ -2,8 +2,9 @@
 //!
 //! The decoder never sees a sender's URL or contacts anything else. It is given
 //! names that exist only here, behind an unguessable path, and every byte comes
-//! through the [`Fetcher`]. Each decoder start is a new generation. Requests of
-//! older ones are cut off and can no longer report a failure.
+//! through a [`Fetcher`]. Each decoder start is a new generation with its own
+//! fetcher. Requests of older ones are cut off on both sides, and can no longer
+//! report a failure or hold a place in the cache.
 use super::{
     Reason,
     fetch::{Failure, Fetcher, Retry},
@@ -34,7 +35,11 @@ const AHEAD_BYTES: usize = 48 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
 /// Chunks of a file held for the decoder, 16 MiB.
 const CHUNKS: usize = 256;
+/// Connections of the current decoder.
 const MAX_CLIENTS: usize = 16;
+/// All connections. A replaced one can take seconds to end during a name lookup
+/// or connection attempt, which cannot be interrupted.
+const MAX_THREADS: usize = 64;
 
 /// A segment or an initialization map of one playlist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,7 +49,8 @@ enum Part {
 }
 
 enum Entry {
-    Loading,
+    /// Being fetched for this generation.
+    Loading(u64),
     Ready(Arc<Vec<u8>>),
 }
 
@@ -55,7 +61,8 @@ struct Cache {
 }
 
 struct Shared {
-    fetcher: Arc<Fetcher>,
+    /// Shut down and replaced with each generation.
+    fetcher: Mutex<Arc<Fetcher>>,
     source: Source,
     prefix: String,
     stop: AtomicBool,
@@ -94,7 +101,7 @@ impl Relay {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         let shared = Arc::new(Shared {
-            fetcher,
+            fetcher: Mutex::new(fetcher),
             source,
             prefix: format!("/{}/", uuid_v4(&mut OsRng)),
             stop: AtomicBool::new(false),
@@ -134,6 +141,10 @@ impl Relay {
             // Under this lock, so a stale failure cannot land after the reset.
             let mut failure = lock(&shared.failure);
             *failure = None;
+            let mut fetcher = lock(&shared.fetcher);
+            let fresh = Arc::new(fetcher.renew());
+            // Otherwise a slow source could hold on to a reader for minutes.
+            std::mem::replace(&mut *fetcher, fresh).shutdown();
             shared.generation.fetch_add(1, Ordering::SeqCst) + 1
         };
         lock(&shared.clients).retain(|(_, of, socket)| {
@@ -143,7 +154,12 @@ impl Relay {
             }
             current
         });
-        lock(&shared.cache).queue.clear();
+        {
+            let mut cache = lock(&shared.cache);
+            cache.queue.clear();
+            let loaded = |entry: &Entry| matches!(entry, Entry::Ready(_));
+            cache.entries.retain(|_, entry| loaded(entry));
+        }
         shared.changed.notify_all();
         let (name, demuxer, skip) = match &shared.source {
             Source::File { kind, .. } => ("file", kind.demuxer(), position),
@@ -185,7 +201,7 @@ impl Drop for Relay {
     fn drop(&mut self) {
         let shared = &self.shared;
         shared.stop.store(true, Ordering::SeqCst);
-        shared.fetcher.shutdown();
+        lock(&shared.fetcher).shutdown();
         shared.changed.notify_all();
         for (_, _, socket) in lock(&shared.clients).drain(..) {
             let _ = socket.shutdown(Shutdown::Both);
@@ -219,7 +235,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
             thread::sleep(Duration::from_millis(10));
             continue;
         };
-        if shared.active.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
+        if shared.active.fetch_add(1, Ordering::SeqCst) >= MAX_THREADS {
             shared.active.fetch_sub(1, Ordering::SeqCst);
             continue;
         }
@@ -279,6 +295,12 @@ impl Shared {
         self.stop.load(Ordering::SeqCst) || self.generation.load(Ordering::SeqCst) != generation
     }
 
+    /// The fetcher of `generation`, or `None` once that is over.
+    fn fetcher(&self, generation: u64) -> Option<Arc<Fetcher>> {
+        let fetcher = lock(&self.fetcher);
+        (!self.stale(generation)).then(|| fetcher.clone())
+    }
+
     /// Waits, and returns false once `generation` is over.
     fn pause(&self, generation: u64, time: Duration) -> bool {
         let end = Instant::now() + time;
@@ -315,7 +337,15 @@ impl Shared {
         let Some((generation, name)) = found else {
             return reply(&socket, "404 Not Found", b"");
         };
-        lock(&self.clients).push((serial, generation, socket.try_clone()?));
+        {
+            let mut clients = lock(&self.clients);
+            let current = clients.iter().filter(|(_, of, _)| *of == generation);
+            if current.count() >= MAX_CLIENTS {
+                drop(clients);
+                return reply(&socket, "503 Service Unavailable", b"");
+            }
+            clients.push((serial, generation, socket.try_clone()?));
+        }
         // `begin` may have looked at the list just before that.
         if self.stale(generation) {
             return Ok(());
@@ -363,14 +393,15 @@ impl Shared {
         let resource = resource(media, part).ok_or(Reason::Unsupported)?;
         let mut cache = lock(&self.cache);
         loop {
+            // Checked under the lock, so an old one cannot claim a part anew.
+            if self.stale(generation) {
+                return Err(Reason::Unavailable);
+            }
             match cache.entries.get(&part) {
                 Some(Entry::Ready(bytes)) => return Ok(bytes.clone()),
                 None => break,
                 // A single attempt ahead of time. Take over if it fails.
-                Some(Entry::Loading) => {
-                    if self.stale(generation) {
-                        return Err(Reason::Unavailable);
-                    }
+                Some(Entry::Loading(_)) => {
                     cache = self
                         .changed
                         .wait_timeout(cache, Duration::from_millis(100))
@@ -379,11 +410,11 @@ impl Shared {
                 }
             }
         }
-        cache.entries.insert(part, Entry::Loading);
+        cache.entries.insert(part, Entry::Loading(generation));
         drop(cache);
         let mut retry = Retry::default();
         let result = loop {
-            match self.fetch(resource) {
+            match self.fetch(resource, generation) {
                 Ok(bytes) => break Ok(Arc::new(bytes)),
                 Err(Failure::Final(reason)) => break Err(reason),
                 Err(Failure::Temporary) => {
@@ -396,14 +427,16 @@ impl Shared {
                 }
             }
         };
-        self.finish(part, result.as_ref().ok().cloned());
+        self.finish(part, generation, result.as_ref().ok().cloned());
         result
     }
 
-    fn fetch(&self, resource: &Resource) -> Result<Vec<u8>, Failure> {
-        let (_, bytes) = self
-            .fetcher
-            .read(&resource.target, resource.range, MAX_SEGMENT)?;
+    fn fetch(&self, resource: &Resource, generation: u64) -> Result<Vec<u8>, Failure> {
+        let (_, bytes) = self.fetcher(generation).ok_or(Failure::Temporary)?.read(
+            &resource.target,
+            resource.range,
+            MAX_SEGMENT,
+        )?;
         // A playlist or a page here could make the decoder open something else.
         match is_segment(&bytes) {
             true => Ok(bytes),
@@ -411,8 +444,12 @@ impl Shared {
         }
     }
 
-    fn finish(&self, part: Part, bytes: Option<Arc<Vec<u8>>>) {
+    fn finish(&self, part: Part, generation: u64, bytes: Option<Arc<Vec<u8>>>) {
         let mut cache = lock(&self.cache);
+        // A newer generation may have started over with this part.
+        if !matches!(cache.entries.get(&part), Some(Entry::Loading(of)) if *of == generation) {
+            return;
+        }
         match bytes {
             Some(bytes) => cache.entries.insert(part, Entry::Ready(bytes)),
             None => cache.entries.remove(&part),
@@ -430,7 +467,7 @@ impl Shared {
         let mut cache = lock(&self.cache);
         cache.entries.retain(|part, entry| match part {
             Part::Segment(of, at) => {
-                *of != list || near.contains(at) || matches!(entry, Entry::Loading)
+                *of != list || near.contains(at) || matches!(entry, Entry::Loading(_))
             }
             Part::Map(..) => true,
         });
@@ -462,7 +499,7 @@ impl Shared {
                     .values()
                     .map(|entry| match entry {
                         Entry::Ready(bytes) => bytes.len(),
-                        Entry::Loading => 0,
+                        Entry::Loading(_) => 0,
                     })
                     .sum();
                 if held < AHEAD_BYTES
@@ -479,7 +516,9 @@ impl Shared {
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
             };
-            cache.entries.insert(part, Entry::Loading);
+            // If this is already over, `begin` is about to remove the entry.
+            let generation = self.generation.load(Ordering::SeqCst);
+            cache.entries.insert(part, Entry::Loading(generation));
             drop(cache);
             let media = match part {
                 Part::Segment(1, _) | Part::Map(1, _) => sound.as_ref(),
@@ -487,8 +526,8 @@ impl Shared {
             };
             let bytes = media
                 .and_then(|media| resource(media, part))
-                .and_then(|resource| self.fetch(resource).ok());
-            self.finish(part, bytes.map(Arc::new));
+                .and_then(|resource| self.fetch(resource, generation).ok());
+            self.finish(part, generation, bytes.map(Arc::new));
         }
     }
 
@@ -542,9 +581,10 @@ impl Shared {
     ) -> Result<(), Reason> {
         let mut retry = Retry::default();
         while !range.is_empty() {
-            let result = self
-                .fetcher
-                .open(&resource.target, Some((range.start, None)));
+            let Some(fetcher) = self.fetcher(generation) else {
+                return Ok(());
+            };
+            let result = fetcher.open(&resource.target, Some((range.start, None)));
             match result {
                 Ok(mut opened) => {
                     // Another size means another file.
@@ -701,6 +741,9 @@ mod tests {
         let rest = url.strip_prefix("http://").unwrap();
         let (address, path) = rest.split_once('/').unwrap();
         let mut socket = TcpStream::connect(address).unwrap();
+        // Longer than any test expects to wait.
+        let patience = Some(Duration::from_secs(15));
+        socket.set_read_timeout(patience).unwrap();
         let range = range.map(|r| format!("Range: bytes={r}-\r\n"));
         let head = format!("GET /{path} HTTP/1.1\r\n{}\r\n", range.unwrap_or_default());
         socket.write_all(head.as_bytes()).unwrap();
@@ -805,6 +848,94 @@ mod tests {
         let relay = relay(&origin, film(&origin, 2000));
         get(&relay.begin(Duration::ZERO).url, None);
         assert_eq!(relay.failure(), Some(Reason::Unsupported));
+    }
+
+    /// Found by QA: the abandoned fetch kept its place, so the segment was never
+    /// asked for again.
+    #[test]
+    fn a_new_decoder_does_not_wait_for_an_abandoned_segment() {
+        let count = AtomicUsize::new(0);
+        let whole = packet(1).repeat(20);
+        let served = whole.clone();
+        let origin = Origin::new(move |_, _| match count.fetch_add(1, Ordering::SeqCst) {
+            0 => Reply::ok(&served).trickle(500),
+            _ => Reply::ok(&served),
+        });
+        let relay = relay(&origin, list(&origin, 1));
+        let old = near(&relay.begin(Duration::ZERO).url, "0/0.ts");
+        let client = thread::spawn(move || get(&old, None));
+        while origin.hits().is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let begun = Instant::now();
+        let new = near(&relay.begin(Duration::ZERO).url, "0/0.ts");
+        assert_eq!(get(&new, None).1, whole);
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        client.join().unwrap();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(relay.failure(), None);
+        assert_eq!(get(&new, None).1, whole);
+        assert_eq!(
+            origin.hits().len(),
+            2,
+            "the old fetch took the new one's place"
+        );
+    }
+
+    #[test]
+    fn a_trickling_segment_is_asked_for_again() {
+        let count = AtomicUsize::new(0);
+        let whole = packet(1).repeat(20);
+        let served = whole.clone();
+        let origin = Origin::new(move |_, _| match count.fetch_add(1, Ordering::SeqCst) {
+            0 => Reply::ok(&served).trickle(500),
+            _ => Reply::ok(&served),
+        });
+        let relay = relay(&origin, list(&origin, 1));
+        let begun = Instant::now();
+        let url = near(&relay.begin(Duration::ZERO).url, "0/0.ts");
+        assert_eq!(get(&url, None).1, whole);
+        assert!(begun.elapsed() < Duration::from_secs(5));
+    }
+
+    /// Found by QA: each abandoned reader of a trickling file kept a place until
+    /// no decoder was served.
+    #[test]
+    fn abandoned_readers_of_a_trickling_file_leave_room() {
+        let slow = Arc::new(AtomicBool::new(true));
+        let whole = bytes(300_000);
+        let (served, now) = (whole.clone(), slow.clone());
+        let origin = Origin::new(move |_, range| {
+            let reply = Reply::ranged(&served, range);
+            match now.load(Ordering::SeqCst) {
+                true => reply.trickle(100),
+                false => reply,
+            }
+        });
+        let relay = relay(&origin, film(&origin, 300_000));
+        let mut clients = Vec::new();
+        for index in 1..=3 * MAX_CLIENTS {
+            let url = relay.begin(Duration::ZERO).url;
+            clients.push(thread::spawn(move || get(&url, None)));
+            let end = Instant::now() + Duration::from_secs(2);
+            while origin.hits().len() < index {
+                assert!(Instant::now() < end, "decoder {index} was not served");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        slow.store(false, Ordering::SeqCst);
+        let begun = Instant::now();
+        assert_eq!(get(&relay.begin(Duration::ZERO).url, None).1, whole);
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        for client in clients {
+            client.join().unwrap();
+        }
+        let end = Instant::now() + Duration::from_secs(1);
+        while relay.shared.active.load(Ordering::SeqCst) > 0 {
+            assert!(Instant::now() < end, "abandoned readers are left");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(relay.failure(), None);
     }
 
     #[test]
