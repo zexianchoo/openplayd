@@ -108,6 +108,19 @@ Old and new took turns, with FFmpeg 8.0. The new options are in the 7.1 source, 
 
 If `ffplay` itself stalls, sound stays late by about as long, because nothing in it skips ahead. With the old arguments, a 1 s pause left sound about 0.93 s later until the end of both 12 s runs.
 
+### Difference between the players, December 25, 2026
+
+Four 62 s runs of `scripts/check_player_delay.py` at commit `93301b0`, with 30 fps video, FFmpeg 8.0 and no added pause. Each run measured the two players one after the other. **The display, audio device and Bluetooth are not included.**
+
+| Run | Median sound delay minus median video delay | Silent gaps after the first 2 s |
+| --- | --- | --- |
+| 1 | +2 ms | 0 ms |
+| 2 | +7 ms | 10 ms |
+| 3 | +3 ms | 7 ms |
+| 4 | +7 ms | 6 ms |
+
+The per-player figures were kept for only two of the video runs. Their medians were 46 and 45 ms. The median went from 46 ms in seconds 1 to 4 to 51 ms in the last 5 s of one, and from 44 to 45 ms in the other, so video did not fall behind in those two. They drew all but 11 and 23 of 1860 frames.
+
 ### Temporary probe with a real Mac, December 25, 2026
 
 The probe is test code on the `m9/probe` branch, not in `main`. The sender was a Mac that reported `AirPlay/1015.8.1`. The receiver ran on the same Mac. Full notes are on [#21](https://github.com/zexianchoo/openplayd/issues/21).
