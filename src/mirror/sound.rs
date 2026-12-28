@@ -88,17 +88,7 @@ impl Sound {
         let resent = UdpSocket::bind(local)?;
         resent.set_nonblocking(true)?;
         let (data_port, control_port) = (data.local_addr()?.port(), resent.local_addr()?.port());
-        let speaker = Speaker {
-            decoder: EldDecoder::new().ok_or(io::ErrorKind::Unsupported)?,
-            output,
-            lineup: Lineup::new(picture),
-            held: VecDeque::new(),
-            waits: false,
-            late_since: None,
-            last_late: None,
-            frames: 0,
-            failure: None,
-        };
+        let speaker = Speaker::new(output, picture)?;
         let sealed = SealedAudio::new(keys);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
@@ -163,24 +153,45 @@ struct Speaker {
 
 impl AudioSink for Speaker {
     fn write(&mut self, frame: AudioFrame) {
-        self.frames = self.frames.wrapping_add(1);
-        if self.lineup.is_early(frame.timestamp, Instant::now()) {
-            self.waits = true;
-            self.late_since = None;
-        }
-        self.held.push_back(Held {
-            sample: frame.timestamp,
-            payload: frame.payload,
-        });
-        self.play();
+        self.push(
+            Held {
+                sample: frame.timestamp,
+                payload: frame.payload,
+            },
+            Instant::now,
+        );
     }
 }
 
 impl Speaker {
+    fn new(output: Output, picture: Picture) -> io::Result<Self> {
+        Ok(Self {
+            decoder: EldDecoder::new().ok_or(io::ErrorKind::Unsupported)?,
+            output,
+            lineup: Lineup::new(picture),
+            held: VecDeque::new(),
+            waits: false,
+            late_since: None,
+            last_late: None,
+            frames: 0,
+            failure: None,
+        })
+    }
+
+    fn push(&mut self, frame: Held, clock: impl Fn() -> Instant) {
+        self.frames = self.frames.wrapping_add(1);
+        if self.lineup.is_early(frame.sample, clock()) {
+            self.waits = true;
+            self.late_since = None;
+        }
+        self.held.push_back(frame);
+        self.play(clock);
+    }
+
     /// Plays what is due. Call often, because frames also fall due between packets.
-    fn play(&mut self) {
+    fn play(&mut self, clock: impl Fn() -> Instant) {
         while let Some(frame) = self.held.front() {
-            let now = Instant::now();
+            let now = clock();
             if self.held.len() <= HELD && self.lineup.is_early(frame.sample, now) {
                 return;
             }
@@ -251,7 +262,7 @@ fn receive(
             }
         }
         audio.poll();
-        audio.sink_mut().play();
+        audio.sink_mut().play(Instant::now);
         if let Some(kind) = audio.sink().failure {
             return Err(kind.into());
         }
@@ -572,22 +583,41 @@ mod tests {
     /// played its whole backlog, and all later sound stayed behind.
     #[test]
     fn a_second_stall_does_not_play_its_backlog() {
-        let (mut rig, start) = timed(200 * MS);
+        // A scheduler pause longer than OVERDUE must not become a third stall.
+        let picture = Picture::new();
+        let start = Instant::now();
+        picture.shown(100 << 32, start + 200 * MS);
+        let (output, heard) = mpsc::channel();
+        let mut speaker = Speaker::new(Box::new(Heard(output)), picture).unwrap();
+        let zero = RtpTimestamp::new(0);
+        let sync = SyncPacket::new(
+            true,
+            zero,
+            NtpTimestamp::from_bits(100 << 32),
+            zero.wrapping_add(7497),
+        );
+        assert!(speaker.lineup.sync(&sync.encode()));
+        let (tones, mut decoder) = (tones(), EldDecoder::new().unwrap());
+        let frame = |sequence: u16| Held {
+            sample: u32::from(sequence) * 480,
+            payload: tones[usize::from(sequence) % tones.len()].into(),
+        };
         for sequence in 0..6 {
-            rig.send(sequence);
+            speaker.push(frame(sequence), || start + 50 * MS);
         }
-        rig.plays(&[0, 1, 2, 3, 4, 5]);
-        // One overdue frame gets through between two stalls.
-        thread::sleep((start + 600 * MS).saturating_duration_since(Instant::now()));
-        rig.send(6);
-        thread::sleep(1100 * MS);
-        // All of these were due by 600 ms.
+        for sequence in 0..6 {
+            assert!(heard.try_recv().is_err(), "early frame {sequence}");
+            speaker.play(|| start + 201 * MS + due(sequence));
+            let expected = decoder.decode(&frame(sequence).payload).unwrap();
+            assert!(heard.try_recv().unwrap() == expected, "frame {sequence}");
+        }
+        // One overdue frame between stalls, then a burst due by 600 ms.
+        speaker.push(frame(6), || start + 600 * MS);
         for sequence in 7..37 {
-            rig.send(sequence);
+            speaker.push(frame(sequence), || start + 1700 * MS);
         }
-        thread::sleep(300 * MS);
-        let played = rig.heard.try_iter().count();
-        assert_eq!(played, 0, "old frames played");
+        assert!(speaker.held.is_empty());
+        assert_eq!(heard.try_iter().count(), 0, "old frames played");
     }
 
     /// Each frame under the limit restarted the wait, so sound that
