@@ -5,6 +5,7 @@ progress. All times are seconds on one wall clock.
 """
 from bisect import bisect_left
 import statistics
+import time
 
 FROZEN = 2  # Longest tolerated gap in either output while playing
 SETTLE = 3
@@ -23,6 +24,14 @@ def fail(reason, **detail):
     shown = ', '.join(f'{k} {v:.2f}' if isinstance(v, float) else f'{k} {v}'
                       for k, v in detail.items())
     raise Failure(f'{reason} ({shown})')
+
+
+def sleep_meter(wall=time.time, awake=time.monotonic):
+    """Returns a function that tells for how many seconds the computer has slept since.
+    Everything stops then, which looks like a freeze but says nothing about the player.
+    macOS and Linux stop the second clock during sleep. Windows may not."""
+    begun = wall() - awake()
+    return lambda: wall() - awake() - begun
 
 
 class Trace:
@@ -160,6 +169,12 @@ def check_paused(trace, clip, start, end, target=None):
 
 
 def self_test():
+    clocks = [100., 5.]
+    slept = sleep_meter(lambda: clocks[0], lambda: clocks[1])
+    clocks[:] = 130., 35.
+    assert slept() == 0
+    clocks[:] = 200., 45.
+    assert slept() == 60 and abs(sleep_meter()()) < .1
     """Made-up traces with one defect each. No player or media."""
     def trace(video=lambda t: t, audio=lambda t: t, seconds=20, clip='a'):
         made = Trace()

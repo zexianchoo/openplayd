@@ -27,6 +27,9 @@ Run it on a quiet machine and run one instance at a time. A result taken while t
 the number of cores is marked `BUSY MACHINE`: a starved player freezes for real, so neither a
 failure nor its timing says anything about the player.
 
+Keep the computer awake, with a laptop open or on power. A case during which it slept is reported as
+`INVALID` and repeated up to five times, then counts as `NO RESULT`.
+
 ## Limits
 
 | Check | Limit |
@@ -51,6 +54,7 @@ Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s 
 | `journey` | Forward, backward, four seeks within 14 s, scrubbing, paused and near-end seeks, the end, next clip |
 | `delay`, `drop`, `missing-once`, `stall-4s`, `throttle` | Recovery from a late, cut, refused, stalled or slow input. `throttle` counts rebuffers |
 | `seek-while-starved`, `pause-while-starved`, `stop-while-starved` | The last request wins during a stall. Stop, then reconnect |
+| `trickle-back`, `trickle-seeks` | A reply that delivers one byte at a time. Seek away and back, or 20 seeks before the input heals |
 | `failed-replacement` | The next clip fails, the old one must not keep playing, then go back and seek |
 | `dead-origin` | A permanent stall ends in an explicit failure |
 

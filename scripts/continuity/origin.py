@@ -12,7 +12,8 @@ CHUNK = 8 * 1024
 
 class Fault:
     """`kind` is delay (seconds before the reply), throttle (bytes per second), drop
-    (bytes sent before the connection closes), missing (404) or stall (no bytes at all).
+    (bytes sent before the connection closes), missing (404), stall (no bytes at all) or
+    trickle (bytes sent before only one more follows every 0.2 s, for the rest of that reply).
     It hits requests whose path matches `path`, at most `count` of them if given."""
 
     def __init__(self, kind, path=r'\.(mp4|ts)$', value=0, count=None):
@@ -138,7 +139,13 @@ class Origin:
                         self.hold(lambda: time.time() - start < due and origin.fault is now)
                         if time.time() - start < due:
                             continue
-                    piece = data[entry['sent']:entry['sent'] + CHUNK]
+                    step = CHUNK
+                    if fault and fault.kind == 'trickle':
+                        step = min(CHUNK, max(1, fault.value - entry['sent']))
+                        if entry['sent'] >= fault.value:
+                            due = time.time() + .2
+                            self.hold(lambda: time.time() < due)
+                    piece = data[entry['sent']:entry['sent'] + step]
                     self.wfile.write(piece)
                     entry['sent'] += len(piece)
 

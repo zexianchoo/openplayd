@@ -17,7 +17,7 @@ import time
 from playwright.sync_api import Error, sync_playwright
 
 from continuity.chrome import TAP
-from continuity.detector import FROZEN, Failure, Trace, fail, longest_gap, progress
+from continuity.detector import FROZEN, Failure, Trace, fail, longest_gap, progress, sleep_meter
 
 FILMS = {'aqz-KE-bpKQ': 'Big Buck Bunny', 'eRsGyueVLvQ': 'Sintel'}
 VIDEO = '#movie_player video.html5-main-video'
@@ -191,13 +191,18 @@ def main():
             session.send('Network.emulateNetworkConditions', {
                 'offline': offline, 'latency': 0, 'downloadThroughput': -1, 'uploadThroughput': -1})
         print(f'Chrome {browser.version}, public YouTube player, anonymous', flush=True)
+        slept = sleep_meter()
         for name, action in steps(Player(page), network):
             try:
-                print(f'PASS {name}: {action()}', flush=True)
+                result = action()
+                if slept() > 1:
+                    fail('the computer slept', seconds=slept())
+                print(f'PASS {name}: {result}', flush=True)
             except (Failure, Error) as error:
                 # A browser error can contain addresses.
                 reason = error if isinstance(error, Failure) else type(error).__name__
-                print(f'FAIL {name}: {reason}', flush=True)
+                print(f'INVALID {name}: the computer slept for {slept():.0f} s' if slept() > 1
+                      else f'FAIL {name}: {reason}', flush=True)
                 print('Stopped at the first failure. The later steps were not run.')
                 sys.exit(1)
     print("PASS in YouTube's own web player only. BLOCKED for openplayd: this route never "

@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECOVER = 5
 TERMINAL = 15
 STOPPED = 2
+TRIES = 5  # For a case during which the computer slept
 LINGER = 'hh' if os.name == 'nt' else 'ii'  # Closing at once sends a reset.
 
 
@@ -236,6 +237,30 @@ def stop_while_starved(case):
     case.settled(0, case.open())  # Reconnect
 
 
+def trickle_back(case):
+    """One reply for the target only trickles. Coming back later must ask again."""
+    case.settled(0, case.open())
+    case.origin.set(Fault('trickle', value=2000, count=1))
+    case.player.seek(60)
+    case.player.wait(1)
+    case.seek(20)
+    if not any(entry['fault'] for entry in case.origin.log):
+        fail('the fault was never reached')
+    case.settled(60, case.player.seek(60), AFTER + RECOVER, RECOVER)
+
+
+def trickle_seeks(case):
+    """Many seeks while every reply trickles must not use up what recovery needs."""
+    case.settled(0, case.open())
+    case.origin.set(Fault('trickle', value=100))
+    for turn in range(20):
+        case.player.seek(40 + 3 * turn % 50)
+        case.player.wait(.1)
+    healed = case.origin.set()
+    case.player.seek(70)
+    case.recovered(70, healed)
+
+
 def failed_replacement(case):
     """A transition fails and the viewer goes back and seeks, as in the reported freeze."""
     case.settled(0, case.open())
@@ -276,6 +301,8 @@ CASES = {
     'seek-while-starved': seek_while_starved,
     'pause-while-starved': pause_while_starved,
     'stop-while-starved': stop_while_starved,
+    'trickle-back': trickle_back,
+    'trickle-seeks': trickle_seeks,
     'failed-replacement': failed_replacement,
     'dead-origin': dead,
 }
@@ -317,6 +344,18 @@ def self_test():
                 pass
             start = origin.set(Fault('throttle', value=200_000))
             assert get() == (200, data) and time.time() - start > .4
+            # One reply trickles while the next is healthy, also after the fault is gone.
+            origin.set(Fault('trickle', value=1000, count=1))
+            link = http.client.HTTPConnection('127.0.0.1', origin.server.server_port, timeout=.1)
+            link.request('GET', '/x.mp4')
+            slow = link.getresponse()
+            assert slow.read(1000) == data[:1000] and get() == (200, data)
+            origin.set()
+            try:
+                slow.read(3)
+                raise AssertionError('not trickling')
+            except TimeoutError:
+                pass
             # A client that vanishes between two requests is no error worth a traceback.
             origin.set()
             with contextlib.redirect_stderr(io.StringIO()) as errors:
@@ -343,43 +382,56 @@ def attempt(case, name):
     return 'PASS'
 
 
+def report(player, case, form, name, took, outcome):
+    """Prints one result. Returns whether it is as expected."""
+    known = player.limits.get((form, name))
+    fine = not known and outcome == 'PASS'
+    if known and outcome.startswith(f'FAIL {known}'):
+        outcome, fine = f'KNOWN LIMIT of the reference: {outcome[5:]}', True
+    elif known:
+        outcome += ' but a known limit was expected'
+    worst = {key: max((abs(m[key]) for m in case.measured if key in m), default=None)
+             for key in ('latency', 'video_gap', 'audio_gap', 'worst_offset')}
+    shown = ', '.join(f'{k} {1000 * v:.0f}' for k, v in worst.items() if v is not None)
+    load, cores = os.getloadavg()[0], os.cpu_count()
+    print(f'{form:4} {name:20} {took:4.0f} s  {outcome}'
+          + (f'\n     found: {case.note}' if case.note else '')
+          + (f'\n     worst ms: {shown}' if shown else '')
+          + (f'\n     BUSY MACHINE: load {load:.0f} on {cores} cores, timing is not reliable'
+             if load > cores else ''), flush=True)
+    return fine
+
+
 def run(options, folder, start_player):
     for clip in SECONDS:
         fixtures.build(folder, clip)
     for plant in PLANTS:
         fixtures.build(folder, 'a', plant)
     wrong, named = 0, False
-    for _ in range(options.runs):
-        for form in options.formats:
-            for name in options.cases:
-                origin = Origin(folder)
-                player = start_player(origin)
-                if not named:
-                    print(f'{player.name}, {player.version}', flush=True)
-                    named = True
-                case, start = Case(player, origin, form), time.time()
-                try:
-                    outcome = attempt(case, name)
-                finally:
-                    took = time.time() - start
-                    player.close()
-                    origin.close()
-                known = player.limits.get((form, name))
-                if known and outcome.startswith(f'FAIL {known}'):
-                    outcome = f'KNOWN LIMIT of the reference: {outcome[5:]}'
-                elif known or outcome != 'PASS':
-                    wrong += 1
-                    if known:
-                        outcome += ' but a known limit was expected'
-                worst = {key: max((abs(m[key]) for m in case.measured if key in m), default=None)
-                         for key in ('latency', 'video_gap', 'audio_gap', 'worst_offset')}
-                shown = ', '.join(f'{k} {1000 * v:.0f}' for k, v in worst.items() if v is not None)
-                print(f'{form:4} {name:20} {took:4.0f} s  {outcome}'
-                      + (f'\n     found: {case.note}' if case.note else '')
-                      + (f'\n     worst ms: {shown}' if shown else '')
-                      + (f'\n     BUSY MACHINE: load {load:.0f} on {os.cpu_count()} cores, timing is '
-                         'not reliable' if (load := os.getloadavg()[0]) > os.cpu_count() else ''),
-                      flush=True)
+    for form, name in [(f, n) for _ in range(options.runs)
+                       for f in options.formats for n in options.cases]:
+        for _ in range(TRIES):
+            slept, start = detector.sleep_meter(), time.time()
+            origin = Origin(folder)
+            player = start_player(origin)
+            if not named:
+                print(f'{player.name}, {player.version}', flush=True)
+                named = True
+            case = Case(player, origin, form)
+            try:
+                outcome = attempt(case, name)
+            finally:
+                took = time.time() - start
+                player.close()
+                origin.close()
+            if slept() < 1:
+                wrong += not report(player, case, form, name, took, outcome)
+                break
+            print(f'{form:4} {name:20} {took:4.0f} s  INVALID, the computer slept for '
+                  f'{slept():.0f} s', flush=True)
+        else:
+            wrong += 1
+            print(f'{form:4} {name:20}         NO RESULT after {TRIES} tries', flush=True)
     return wrong
 
 
