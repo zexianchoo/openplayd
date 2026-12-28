@@ -15,4 +15,9 @@ The single Rust workflow SHALL use only three standard hosted jobs per run, ten 
 - **WHEN** another run starts for the same workflow and ref
 - **THEN** it cancels the older run without affecting other refs.
 
+#### Scenario: Debian preparation fails
+- **WHEN** either the Debian test image or the release binary fails to build in the Linux job
+- **THEN** the job reports a failure after waiting for both, without packaging or uploading the trial
+- **AND** even when both builds succeed, the network-isolated bundle check must pass before upload.
+
 Verification: parse `.github/workflows/test.yml`, expand the OS matrix and compare event filters and concurrency keys for main, a branch and two PR refs. Expect three jobs, no other triggers and equal keys only for repeated refs. Inspect one PR run without manual dispatch.

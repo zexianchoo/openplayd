@@ -23,6 +23,12 @@ required-features = ["discovery", "pairing"]
 name = "direct"
 required-features = ["direct"]
 
+# A driver for scripts/check_continuity.py. By itself it tests nothing.
+[[test]]
+name = "continuity"
+harness = false
+required-features = ["direct"]
+
 [features]
 gstreamer = ["dep:gstreamer-app"]
 discovery = ["dep:if-addrs", "dep:mdns-sd", "dep:socket2"]

@@ -525,8 +525,9 @@ fn seeking_back_to_a_segment_that_trickled_recovers() {
         origin.hits().contains(&"/film6.ts".to_owned())
     });
     thread::sleep(Duration::from_millis(300));
-    let from = room.count();
     phone.channel.scrub(3.0).unwrap();
+    // Until that returns, a picture from the old position may still be shown.
+    let from = room.count();
     assert!(room.expect(from, 30)[0].abs_diff(90) <= 2);
     phone.channel.scrub(13.0).unwrap();
     let (from, begun) = (room.count(), Instant::now());
