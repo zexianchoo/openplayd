@@ -111,6 +111,9 @@ class Chrome:
     def open_outputs(self):
         return 0  # The page always owns them.
 
+    def left_over(self):
+        return None  # The browser's own business.
+
     def status(self):
         state = self.state
         return ('failed' if state['error'] else 'ended' if state['ended'] else

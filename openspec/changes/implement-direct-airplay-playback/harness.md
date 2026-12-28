@@ -31,6 +31,7 @@ routes other than the self-test need FFmpeg with libx264. Reference and YouTube 
 Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--runs N` narrow or
 repeat a run. Nothing opens a window, makes a sound, is advertised or, except for YouTube,
 leaves loopback. The YouTube check is manual, anonymous, saves nothing and refuses to run in CI.
+It exits with 2 and prints `BLOCKED` if YouTube refuses the last seek, far beyond the buffer.
 
 CI runs the self-test on all three systems, and `plant-repeat` and `failed-replacement` against the
 receiver on Linux in both formats. The whole matrix does not fit into that job's ten minutes.
@@ -52,7 +53,7 @@ Keep the computer awake, with a laptop open or on power. A case during which it 
 | Sound against picture | 150 ms |
 | Playing again after the input is healthy | 5 s |
 | Explicit failure when no byte ever arrives | 15 s |
-| Stop | 2 s, then no output and no open outputs |
+| Stop | 2 s. One second later no output, no open outputs, and no more threads or child processes than before the first clip |
 
 ## Cases
 
@@ -60,7 +61,7 @@ Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s 
 
 | Cases | Requirement |
 | --- | --- |
-| `control-healthy`, `control-pause` | Healthy play and an intentional pause pass |
+| `control-healthy`, `control-pause` | Healthy play and an intentional pause pass. The first also needs the receiver's threads and FFmpeg to be visible during playback, so that finding none after a stop means something |
 | `plant-repeat`, `plant-gap`, `plant-seek` | A picture that repeats or stops while sound goes on is found, also after a seek |
 | `plant-silence` | Sound that stops while the picture goes on is found |
 | `journey` | Forward, backward, four seeks within 14 s, scrubbing, paused and near-end seeks, the end, next clip |

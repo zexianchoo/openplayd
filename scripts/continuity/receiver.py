@@ -5,6 +5,7 @@ receiver fetches and decodes from the origin itself. Its two outputs hand every 
 and sound over instead of showing them, so a display and speakers are not covered.
 """
 import json
+import os
 import plistlib
 import queue
 import struct
@@ -64,6 +65,7 @@ class Receiver:
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         threading.Thread(target=self._read, daemon=True).start()
         self._reply()
+        self.idle = self.workers()
 
     def _read(self):
         """Never waits for the case, so a slow check cannot hold up the receiver."""
@@ -105,6 +107,22 @@ class Receiver:
 
     def open_outputs(self):
         return self.opened - len(self.closed)
+
+    def workers(self):
+        """(threads, child processes) of the receiver, counted by the system, not by itself.
+        A child that ended but was never waited for counts too."""
+        pid = str(self.child.pid)
+
+        def ps(*options):
+            return subprocess.run(['ps', *options], stdout=subprocess.PIPE, text=True,
+                                  check=True).stdout.split('\n')
+        tasks = f'/proc/{pid}/task'
+        threads = len(os.listdir(tasks) if os.path.isdir(tasks) else ps('-M', '-p', pid)[1:-1])
+        return threads, sum(parent.strip() == pid for parent in ps('-A', '-o', 'ppid='))
+
+    def left_over(self):
+        """(threads, child processes) beyond those from before the first film."""
+        return tuple(now - idle for now, idle in zip(self.workers(), self.idle))
 
     def status(self):
         info = self.info

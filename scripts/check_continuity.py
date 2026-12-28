@@ -102,6 +102,8 @@ class Case:
                 fail(f'{kind} after stop', count=len(late))
         if outputs := self.player.open_outputs():
             fail('outputs still open after stop', count=outputs)
+        if (left := self.player.left_over()) and max(left) > 0:
+            fail('workers left after stop', threads=left[0], processes=left[1])
 
 
 # Healthy network
@@ -149,7 +151,12 @@ def ended(case):
 # Controls for the detector
 
 def healthy(case):
-    case.settled(0, case.open(), PLANT_SECONDS - 4)
+    asked = case.open()
+    case.player.wait(1)
+    if (working := case.player.left_over()) and min(working) < 1:
+        fail('no workers seen during playback, so counting them after a stop proves nothing',
+             threads=working[0], processes=working[1])
+    case.settled(0, asked, PLANT_SECONDS - 4)
 
 
 def pause_control(case):
