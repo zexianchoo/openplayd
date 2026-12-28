@@ -15,6 +15,11 @@ The single Rust workflow SHALL use only three standard hosted jobs per run, ten 
 - **WHEN** another run starts for the same workflow and ref
 - **THEN** it cancels the older run without affecting other refs.
 
+#### Scenario: The runner package mirror is too slow
+- **WHEN** the Linux runner cannot fetch FFmpeg or its package lists within the download budget
+- **THEN** CI makes one bounded attempt using the signed Ubuntu archive without changing the runner's sources
+- **AND** both attempts failing stops the job before playback tests or upload. Installation and tests are not retried.
+
 #### Scenario: Debian preparation fails
 - **WHEN** either the Debian test image or the release binary fails to build in the Linux job
 - **THEN** the job reports a failure after waiting for both, without packaging or uploading the trial

@@ -54,13 +54,30 @@ jobs:
       - run: cargo clippy --locked --features discovery,mirroring --all-targets -- -D warnings
       - run: cargo test --locked --features discovery,mirroring
       - run: cargo clippy --locked --features direct --all-targets -- -D warnings
+      - name: Install FFmpeg
+        if: runner.os == 'Linux'
+        run: |
+          # A mirror can trickle bytes for the entire job. Bound downloads, not dpkg.
+          fetch() {
+            sudo timeout 20s apt-get "$@" -o Acquire::Languages=none update -q --error-on=any &&
+            sudo timeout 35s apt-get "$@" install -qy --download-only --no-install-recommends ffmpeg
+          }
+          source_opts=()
+          if ! fetch; then
+            echo 'Runner mirror failed or too slow. Trying the Ubuntu archive.'
+            . /etc/os-release
+            list="$RUNNER_TEMP/ubuntu.list"
+            for suite in "$VERSION_CODENAME"{,-updates,-security}; do
+              echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu $suite main universe"
+            done > "$list"
+            source_opts=(-o "Dir::Etc::sourcelist=$list" -o Dir::Etc::sourceparts=-)
+            fetch "${source_opts[@]}"
+          fi
+          sudo apt-get "${source_opts[@]}" install -qy --no-download --no-install-recommends ffmpeg
       # These play generated films through FFmpeg into memory, from a loopback server.
       - name: Test videos by URL
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends ffmpeg
-          cargo test --locked --features direct
+        run: cargo test --locked --features direct
       # Two cases in each format, at once to stay within the job's time.
       - name: Check that the receiver recovers and that a freeze is found
         if: runner.os == 'Linux'
