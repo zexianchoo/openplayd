@@ -1,0 +1,552 @@
+//! Instance-owned listeners. Construction validates policy without binding.
+//! No signal handler, terminal, global logger or environment setup is needed.
+//!
+//! ```
+//! use openplayd::receiver::{Capabilities, Receiver};
+//! let receiver = Receiver::loopback(([127, 0, 0, 1], 0).into())?;
+//! let mut running = receiver.start()?;
+//! assert_ne!(running.local_addr().port(), 0);
+//! assert_eq!(running.capabilities(), Capabilities::OptionsOnly);
+//! running.shutdown()?;
+//! # Ok::<(), openplayd::receiver::Error>(())
+//! ```
+use std::{
+    io::{self, ErrorKind, Write},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    sync::{Arc, mpsc},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+#[cfg(feature = "discovery")]
+use crate::discovery::AdvertisedListener;
+
+pub const MAX_CONNECTIONS: usize = 32;
+const POLL: Duration = Duration::from_millis(10);
+const STOP_LIMIT: Duration = Duration::from_secs(2);
+
+/// Effective routes, not the capabilities compiled into this build.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Capabilities {
+    OptionsOnly,
+    L16,
+    H264,
+    /// The same feature word served by this provider in /info.
+    #[cfg(all(feature = "discovery", feature = "pairing"))]
+    Native {
+        features: u64,
+    },
+}
+
+/// A connection's terminal transport disposition, not a playback verdict.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionOutcome {
+    Closed,
+    Failed,
+    Refused,
+    Cancelled,
+}
+
+/// No sender, address, OS message or provider error crosses this boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    InvalidConfig,
+    PortInUse,
+    Bind,
+    Listener,
+    Worker,
+    Sink,
+    Publication,
+    ShutdownTimeout,
+    #[cfg(feature = "discovery")]
+    Discovery,
+    #[cfg(feature = "discovery")]
+    LanBlocked,
+    #[cfg(feature = "discovery")]
+    Interface,
+    #[cfg(feature = "discovery")]
+    Withdrawal,
+    #[cfg(all(feature = "discovery", feature = "pairing"))]
+    Provider,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "receiver: {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+
+enum Endpoint {
+    Local(SocketAddr),
+    #[cfg(feature = "discovery")]
+    Advertised(SocketAddr),
+}
+
+/// A validated, not yet started instance. Each start consumes its own providers.
+pub struct Receiver {
+    endpoint: Endpoint,
+    #[cfg(all(feature = "discovery", feature = "pairing"))]
+    native: Option<crate::native::Receiver>,
+}
+
+impl Receiver {
+    fn new(endpoint: Endpoint) -> Self {
+        Self {
+            endpoint,
+            #[cfg(all(feature = "discovery", feature = "pairing"))]
+            native: None,
+        }
+    }
+
+    /// Local OPTIONS probe. Port zero requests an ephemeral port.
+    pub fn loopback(addr: SocketAddr) -> Result<Self, Error> {
+        if !addr.ip().is_loopback() {
+            return Err(Error::InvalidConfig);
+        }
+        Ok(Self::new(Endpoint::Local(addr)))
+    }
+
+    /// Explicit opt-in to real multicast on start. No loopback fallback.
+    #[cfg(feature = "discovery")]
+    pub fn advertised(addr: SocketAddr) -> Result<Self, Error> {
+        crate::discovery::requested(true, Some(addr)).map_err(|_| Error::InvalidConfig)?;
+        Ok(Self::new(Endpoint::Advertised(addr)))
+    }
+
+    /// Replace the probe with a configured native provider. A loopback endpoint
+    /// stays private. The caller owns the choice of private challenge and sinks.
+    #[cfg(all(feature = "discovery", feature = "pairing"))]
+    pub fn with_native(mut self, receiver: crate::native::Receiver) -> Self {
+        self.native = Some(receiver);
+        self
+    }
+
+    /// Bind synchronously. No handle escapes on partial initialization failure.
+    pub fn start(self) -> Result<Running, Error> {
+        #[cfg(all(feature = "discovery", feature = "pairing"))]
+        if let Some(native) = self.native {
+            let identity = native.identity().map_err(|_| Error::Provider)?;
+            let caps = Capabilities::Native {
+                features: identity.features,
+            };
+            let listener = match self.endpoint {
+                Endpoint::Local(addr) => Listener::local(addr)?,
+                Endpoint::Advertised(addr) => Listener::Advertised(
+                    AdvertisedListener::bind_native(addr, Some(identity))
+                        .map_err(advertise_error)?,
+                ),
+            };
+            return listener.start(caps, move |socket| native.serve(socket));
+        }
+        let listener = match self.endpoint {
+            Endpoint::Local(addr) => Listener::local(addr)?,
+            #[cfg(feature = "discovery")]
+            Endpoint::Advertised(addr) => Listener::Advertised(
+                AdvertisedListener::bind(true, Some(addr))
+                    .map_err(advertise_error)?
+                    .ok_or(Error::Discovery)?,
+            ),
+        };
+        listener.start(Capabilities::OptionsOnly, crate::serve)
+    }
+}
+
+/// An explicit clear RTP route. One publisher at a time, with a finite number
+/// of sessions. It cannot be combined with advertisement or native admission.
+pub struct Ingress {
+    addr: SocketAddr,
+    profile: crate::Profile,
+    sessions: u16,
+}
+
+/// Wake a cooperative sink even when its output queue is full.
+pub struct Cancellation(mpsc::Receiver<()>);
+
+impl Cancellation {
+    /// True when stopping, false when the wait elapsed. Remains true after stop.
+    pub fn wait_timeout(&self, timeout: Duration) -> bool {
+        !matches!(
+            self.0.recv_timeout(timeout),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        )
+    }
+}
+
+impl Ingress {
+    pub fn new(addr: SocketAddr, profile: crate::Profile, sessions: u16) -> Result<Self, Error> {
+        if !addr.ip().is_loopback()
+            || !(1..=1000).contains(&sessions)
+            || (profile == crate::Profile::H264 && sessions != 1)
+        {
+            return Err(Error::InvalidConfig);
+        }
+        Ok(Self {
+            addr,
+            profile,
+            sessions,
+        })
+    }
+
+    /// Open the caller-selected sink after binding and before admission. Use
+    /// bounded writes or check the cancellation signal during backpressure.
+    /// The library cannot forcibly interrupt arbitrary caller code.
+    pub fn start<W: Write + Send + 'static>(
+        self,
+        open: impl FnOnce(Cancellation) -> io::Result<W>,
+    ) -> Result<Running, Error> {
+        let listener = Listener::local(self.addr)?;
+        let addr = listener.local_addr()?;
+        let (cancel, cancelled) = mpsc::sync_channel(0);
+        let mut cancel = Some(cancel);
+        let mut output = open(Cancellation(cancelled)).map_err(|_| Error::Sink)?;
+        let caps = match self.profile {
+            crate::Profile::L16 => Capabilities::L16,
+            crate::Profile::H264 => Capabilities::H264,
+        };
+        Running::spawn(addr, caps, move |control| {
+            let mut remaining = self.sessions;
+            while !control.stopping() {
+                let Some(stream) = listener.accept()? else {
+                    control.idle();
+                    continue;
+                };
+                remaining -= 1;
+                if remaining == 0 {
+                    // Preserve --receive's early release for the last publisher.
+                    drop(listener);
+                    return control.publish(stream, self.profile, &mut output, &mut cancel);
+                }
+                control.publish(stream, self.profile, &mut output, &mut cancel)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A single supervisor owns the listener and joins every connection worker.
+#[must_use = "dropping the handle requests shutdown"]
+pub struct Running {
+    addr: SocketAddr,
+    capabilities: Capabilities,
+    outcomes: mpsc::Receiver<SessionOutcome>,
+    stop: Option<mpsc::Sender<()>>,
+    supervisor: Option<JoinHandle<Result<(), Error>>>,
+    result: Result<(), Error>,
+}
+
+impl Running {
+    fn spawn(
+        addr: SocketAddr,
+        capabilities: Capabilities,
+        run: impl FnOnce(Control) -> Result<(), Error> + Send + 'static,
+    ) -> Result<Self, Error> {
+        let (stop, stopped) = mpsc::channel();
+        let (events, outcomes) = mpsc::sync_channel(MAX_CONNECTIONS * 2);
+        let supervisor = thread::Builder::new()
+            .spawn(move || run(Control { stopped, events }))
+            .map_err(|_| Error::Worker)?;
+        Ok(Self {
+            addr,
+            capabilities,
+            outcomes,
+            stop: Some(stop),
+            supervisor: Some(supervisor),
+            result: Ok(()),
+        })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        self.capabilities
+    }
+
+    /// Bounded, best effort. A slow observer loses new events, never stalls a
+    /// connection, admission or shutdown. No credentials or sender data.
+    pub fn outcomes(&self) -> &mpsc::Receiver<SessionOutcome> {
+        &self.outcomes
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.supervisor.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Wait for natural completion (e.g. the last publisher). Unlike shutdown
+    /// this intentionally waits for input and does not request cancellation.
+    pub fn wait(mut self) -> Result<(), Error> {
+        self.join()
+    }
+
+    /// Stop admission and cancel blocked sockets. Success means all workers
+    /// joined and all listeners were released. On timeout the supervisor still
+    /// owns cleanup. Call again to await it, do not assume a restart is safe.
+    pub fn shutdown(&mut self) -> Result<(), Error> {
+        self.shutdown_timeout(STOP_LIMIT)
+    }
+
+    /// As [`Self::shutdown`], with a shorter wait. A zero budget requests
+    /// cancellation and polls once. Longer budgets are capped at two seconds.
+    pub fn shutdown_timeout(&mut self, budget: Duration) -> Result<(), Error> {
+        let deadline = Instant::now() + budget.min(STOP_LIMIT);
+        self.stop.take(); // disconnect wakes the supervisor even when idle
+        while !self.is_finished() {
+            if Instant::now() >= deadline {
+                return Err(Error::ShutdownTimeout);
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        self.join()
+    }
+
+    fn join(&mut self) -> Result<(), Error> {
+        if let Some(handle) = self.supervisor.take() {
+            self.result = handle.join().unwrap_or(Err(Error::Worker));
+        }
+        self.result
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Do not wait a second budget after an explicit timeout.
+        if self.stop.is_some() {
+            let _ = self.shutdown();
+        }
+    }
+}
+
+struct Control {
+    stopped: mpsc::Receiver<()>,
+    events: mpsc::SyncSender<SessionOutcome>,
+}
+
+impl Control {
+    fn publish(
+        &self,
+        stream: TcpStream,
+        profile: crate::Profile,
+        output: &mut (impl Write + Send),
+        cancel: &mut Option<mpsc::SyncSender<()>>,
+    ) -> Result<(), Error> {
+        let socket = stream.try_clone().map_err(|_| Error::Worker)?;
+        thread::scope(|scope| {
+            let worker = thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    crate::receive(stream, profile, output).and_then(|()| output.flush())
+                })
+                .map_err(|_| Error::Worker)?;
+            while !worker.is_finished() && !self.stopping() {
+                self.idle();
+            }
+            let stopping = !worker.is_finished();
+            if stopping {
+                let _ = socket.shutdown(Shutdown::Both);
+                cancel.take();
+            }
+            let result = worker.join().map_err(|_| Error::Worker)?;
+            if stopping {
+                self.report(SessionOutcome::Cancelled);
+                Ok(())
+            } else if result.is_err() {
+                self.report(SessionOutcome::Failed);
+                Err(Error::Publication)
+            } else {
+                self.report(SessionOutcome::Closed);
+                Ok(())
+            }
+        })
+    }
+
+    fn stopping(&self) -> bool {
+        !matches!(self.stopped.try_recv(), Err(mpsc::TryRecvError::Empty))
+    }
+
+    fn idle(&self) {
+        let _ = self.stopped.recv_timeout(POLL);
+    }
+
+    fn report(&self, outcome: SessionOutcome) {
+        let _ = self.events.try_send(outcome);
+    }
+}
+
+#[cfg(feature = "discovery")]
+fn advertise_error(err: io::Error) -> Error {
+    match err.kind() {
+        ErrorKind::AddrInUse => Error::PortInUse,
+        ErrorKind::HostUnreachable => Error::LanBlocked,
+        _ => Error::Discovery,
+    }
+}
+
+enum Listener {
+    Local(TcpListener),
+    #[cfg(feature = "discovery")]
+    Advertised(AdvertisedListener),
+}
+
+impl Listener {
+    fn local(addr: SocketAddr) -> Result<Self, Error> {
+        let listener = TcpListener::bind(addr).map_err(|err| match err.kind() {
+            ErrorKind::AddrInUse => Error::PortInUse,
+            _ => Error::Bind,
+        })?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|_| Error::Listener)?;
+        Ok(Self::Local(listener))
+    }
+
+    fn local_addr(&self) -> Result<SocketAddr, Error> {
+        match self {
+            Self::Local(listener) => listener.local_addr(),
+            #[cfg(feature = "discovery")]
+            Self::Advertised(listener) => listener.local_addr(),
+        }
+        .map_err(|_| Error::Listener)
+    }
+
+    fn accept(&self) -> Result<Option<TcpStream>, Error> {
+        let result = match self {
+            Self::Local(listener) => listener.accept(),
+            #[cfg(feature = "discovery")]
+            Self::Advertised(listener) => listener.accept(),
+        };
+        match result {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).map_err(|_| Error::Listener)?;
+                Ok(Some(stream))
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                Ok(None)
+            }
+            Err(_) => Err(Error::Listener),
+        }
+    }
+
+    fn start(
+        self,
+        caps: Capabilities,
+        serve: impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Result<Running, Error> {
+        let addr = self.local_addr()?;
+        Running::spawn(addr, caps, move |control| {
+            self.run(control, Arc::new(serve))
+        })
+    }
+
+    fn run(
+        mut self,
+        control: Control,
+        serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
+    ) -> Result<(), Error> {
+        let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
+        let result = self
+            .admit(&control, serve, &mut workers)
+            .and_then(|()| workers.reap(&control));
+        workers.cancel();
+        #[cfg(feature = "discovery")]
+        let result = match &mut self {
+            Self::Advertised(listener) => listener
+                .shutdown()
+                .map_err(|_| Error::Withdrawal)
+                .and(result),
+            Self::Local(_) => result,
+        };
+        drop(self);
+        workers.join(&control).and(result)
+    }
+
+    fn admit(
+        &mut self,
+        control: &Control,
+        serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
+        workers: &mut Workers,
+    ) -> Result<(), Error> {
+        #[cfg(feature = "discovery")]
+        let mut checked = Instant::now();
+        while !control.stopping() {
+            workers.reap(control)?;
+            #[cfg(feature = "discovery")]
+            if let Self::Advertised(listener) = self
+                && checked.elapsed() >= Duration::from_secs(1)
+            {
+                listener.check_interface().map_err(|_| Error::Interface)?;
+                checked = Instant::now();
+            }
+            let Some(stream) = self.accept()? else {
+                control.idle();
+                continue;
+            };
+            if workers.0.len() >= MAX_CONNECTIONS {
+                control.report(SessionOutcome::Refused);
+                continue;
+            }
+            let cancel = stream.try_clone().map_err(|_| Error::Worker)?;
+            let serve = Arc::clone(&serve);
+            let worker = thread::Builder::new()
+                .spawn(move || serve(stream).is_ok())
+                .map_err(|_| Error::Worker)?;
+            workers.0.push((cancel, worker));
+        }
+        Ok(())
+    }
+}
+
+struct Workers(Vec<(TcpStream, JoinHandle<bool>)>);
+
+impl Workers {
+    fn reap(&mut self, control: &Control) -> Result<(), Error> {
+        for i in (0..self.0.len()).rev() {
+            if self.0[i].1.is_finished() {
+                let (_, worker) = self.0.swap_remove(i);
+                control.report(if worker.join().map_err(|_| Error::Worker)? {
+                    SessionOutcome::Closed
+                } else {
+                    SessionOutcome::Failed
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn cancel(&self) {
+        for (socket, _) in &self.0 {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn join(&mut self, control: &Control) -> Result<(), Error> {
+        let mut result = Ok(());
+        for (_, worker) in self.0.drain(..) {
+            if worker.join().is_err() {
+                result = Err(Error::Worker);
+                control.report(SessionOutcome::Failed);
+            } else {
+                control.report(SessionOutcome::Cancelled);
+            }
+        }
+        result
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        // Also wake every blocked socket on supervisor unwind.
+        self.cancel();
+        for (_, worker) in self.0.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(all(test, feature = "discovery", target_os = "macos"))]
+#[test]
+fn denied_local_network_access_is_explained() {
+    const EHOSTUNREACH: i32 = 65;
+    let err = io::Error::from_raw_os_error(EHOSTUNREACH);
+    assert_eq!(advertise_error(err), Error::LanBlocked);
+}

@@ -99,7 +99,11 @@ impl Peer {
         body: &[u8],
     ) -> (u16, Vec<u8>) {
         self.seq += 1;
-        let request = channel.seal(&encode(line, self.seq, body)).unwrap();
+        self.send_sealed(channel, &encode(line, self.seq, body))
+    }
+
+    fn send_sealed(&mut self, channel: &mut EncryptedTransport, bytes: &[u8]) -> (u16, Vec<u8>) {
+        let request = channel.seal(bytes).unwrap();
         self.socket.write_all(&request).unwrap();
         let (mut plain, mut chunk) = (Vec::new(), [0; 1024]);
         loop {
@@ -299,6 +303,10 @@ fn grant_expiry_closes_a_connection_with_requests_queued() {
 }
 
 #[cfg(feature = "mirroring")]
+#[path = "native/music.rs"]
+mod music;
+
+#[cfg(feature = "mirroring")]
 mod mirroring {
     use super::*;
     use chacha20poly1305::{
@@ -345,6 +353,7 @@ mod mirroring {
     }
 
     struct Mirror {
+        has_audio: bool,
         peer: Peer,
         channel: EncryptedTransport,
         keys: SessionKeys,
@@ -370,17 +379,48 @@ mod mirroring {
         grant: Duration,
         sound: impl FnOnce(mpsc::Sender<Vec<u8>>) -> Option<OpenOutput>,
     ) -> Mirror {
+        paired_configured(grant, sound, |receiver| receiver)
+    }
+
+    fn paired_configured(
+        grant: Duration,
+        sound: impl FnOnce(mpsc::Sender<Vec<u8>>) -> Option<OpenOutput>,
+        configure: impl FnOnce(Receiver) -> Receiver,
+    ) -> Mirror {
+        profiled(
+            grant,
+            sound,
+            openplayd::output::video::Profile::MIRROR,
+            configure,
+            |_| {},
+        )
+    }
+    fn profiled(
+        grant: Duration,
+        sound: impl FnOnce(mpsc::Sender<Vec<u8>>) -> Option<OpenOutput>,
+        profile: openplayd::output::video::Profile,
+        configure: impl FnOnce(Receiver) -> Receiver,
+        observe: impl Fn(openplayd::output::video::stats::Report) + Send + Sync + 'static,
+    ) -> Mirror {
         let (show, pins) = mpsc::channel();
         let (sink, output) = mpsc::channel();
         let (speaker, heard) = mpsc::channel();
+        let sound = sound(speaker);
+        let has_audio = sound.is_some();
         let closed = Arc::<AtomicBool>::default();
         let receiver = Receiver::with_limits(WAIT * 4, grant, move |pin| {
             show.send(pin.to_owned()).unwrap();
         })
-        .with_mirroring(Outputs {
-            video: opens_until(sink, closed.clone()),
-            sound: sound(speaker),
-        });
+        .with_mirror_profile(
+            Outputs {
+                video: opens_until(sink, closed.clone()),
+                sound,
+            },
+            profile,
+        )
+        .unwrap();
+        assert!(receiver.observe_video(observe));
+        let receiver = configure(receiver);
         // Mirroring must work the same beside videos by URL.
         #[cfg(feature = "direct")]
         let receiver = receiver.with_direct(openplayd::direct::Outputs {
@@ -401,6 +441,7 @@ mod mirroring {
         let clock = UdpSocket::bind("127.0.0.1:0").unwrap();
         clock.set_read_timeout(Some(WAIT)).unwrap();
         Mirror {
+            has_audio,
             channel: EncryptedTransport::new(&keys),
             peer,
             keys,
@@ -488,6 +529,10 @@ mod mirroring {
     }
 
     fn play_sealed(mirror: &Mirror, port: u16, key: &[u8; 32]) {
+        play_scaled(mirror, port, key, 1.0);
+    }
+
+    fn play_scaled(mirror: &Mirror, port: u16, key: &[u8; 32], scale: f64) {
         let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
         let mut sealer = PacketSealer::new(key);
         let mut decoder = EldDecoder::new().unwrap();
@@ -498,7 +543,17 @@ mod mirroring {
             let packet = sealer.seal(&header, frame).unwrap();
             sender.send_to(&packet, ("127.0.0.1", port)).unwrap();
             let heard = mirror.heard.recv_timeout(WAIT).unwrap();
-            assert!(heard == decoder.decode(frame).unwrap(), "{sequence}");
+            let raw = decoder.decode(frame).unwrap();
+            assert_eq!(heard.len(), raw.len());
+            for (&sample, &original) in heard.as_chunks::<2>().0.iter().zip(raw.as_chunks::<2>().0)
+            {
+                let expected = f64::from(i16::from_le_bytes(original)) * scale;
+                assert_eq!(
+                    i16::from_le_bytes(sample),
+                    expected.round() as i16,
+                    "{sequence}"
+                );
+            }
         }
     }
 
@@ -540,7 +595,11 @@ mod mirroring {
             self.ready();
             assert_eq!(self.send("GET /info", &[]).0, 200);
             let volume = self.send(&format!("GET_PARAMETER {URL}"), b"volume\r\n");
-            assert_eq!(volume, (200, b"volume: 0.0\r\n".to_vec()));
+            if self.has_audio {
+                assert_eq!(volume, (200, b"volume: 0.0\r\n".to_vec()));
+            } else {
+                assert_eq!(volume, (503, Vec::new()));
+            }
             assert_eq!(self.send(&format!("RECORD {URL}"), &[]).0, 200);
             let (status, reply) = self.setup(&streams(vec![screen()]));
             assert_eq!(status, 200);
@@ -602,6 +661,69 @@ mod mirroring {
             assert!(self.output.try_recv().is_err(), "an output was opened");
             assert!(self.heard.try_recv().is_err(), "a sound output was opened");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_clear_exports_follow_admission_and_finish_before_teardown_reply() {
+        use openplayd::export::{Exports, Options};
+        use std::{fs, os::unix::fs::DirBuilderExt};
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("openplayd-owned-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+        listener.set_read_timeout(Some(WAIT)).unwrap();
+        let (errors, failures) = mpsc::channel();
+        let options = Options {
+            recording: Some("movie".into()),
+            dacp: Some(openplayd::export::Dacp::File("controls".into())),
+            video_dump: Some(("elementary".into(), None)),
+            video_rtp: Some((listener.local_addr().unwrap(), 99)),
+            ..Options::default()
+        };
+        let exports = Exports::new(&path, options, move |error| {
+            let _ = errors.send(error);
+        })
+        .unwrap();
+        let mut mirror = paired_configured(WAIT * 4, |_| None, |r| r.with_exports(exports));
+        assert_eq!(path.read_dir().unwrap().count(), 0);
+        let mut video = mirror.start();
+        let nals: &[&[u8]] = &[
+            &[0x67, 66, 0, 30, 244, 16, 108, 128],
+            &[0x68, 1],
+            &[0x65, 2],
+        ];
+        video.write_all(&mirror.frame_of(0, nals)).unwrap();
+        assert_eq!(mirror.output.recv_timeout(WAIT).unwrap(), annex_b(nals));
+        for nal in nals {
+            let mut buf = [0; 1500];
+            let size = listener.recv(&mut buf).unwrap();
+            assert_eq!(buf[1] & 127, 99);
+            assert_eq!(&buf[12..size], *nal)
+        }
+        let request =
+            b"POST /feedback RTSP/1.0\r\nCSeq: 101\r\nDACP-ID: 00AB\r\nActive-Remote: 1234\r\n\r\n";
+        assert_eq!(mirror.peer.send_sealed(&mut mirror.channel, request).0, 200);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !path.join("controls").exists() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5))
+        }
+        assert_eq!(fs::read(path.join("controls")).unwrap(), b"00AB\n1234\n");
+        assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
+        assert!(!path.join("controls").exists());
+        assert!(failures.try_recv().is_err());
+        assert_eq!(
+            fs::read(path.join("elementary.h264")).unwrap(),
+            annex_b(nals)
+        );
+        let mp4 = fs::read(path.join("movie.1.h264.mp4")).unwrap();
+        assert!(mp4.windows(4).any(|b| b == b"moov"));
+        assert_eq!(path.read_dir().unwrap().count(), 2);
+        mirror.peer.finish().unwrap();
+        fs::remove_dir_all(path).unwrap();
     }
 
     #[test]
@@ -804,7 +926,7 @@ mod mirroring {
         thread::sleep(Duration::from_millis(400));
         assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
         let times = times.join().unwrap();
-        if times.len() != SOUNDS.into() {
+        if times.len() != usize::from(SOUNDS) {
             return None;
         }
         let mut apart: Vec<f64> = (0..)
@@ -895,6 +1017,183 @@ mod mirroring {
         let mut mirror = paired_with(WAIT * 4, |_| None);
         mirror.ready();
         mirror.refused(&setup, &streams(vec![screen(), sound()]), 501);
+    }
+
+    #[test]
+    fn suppressed_mirror_reports_latency_requests_one_fps_and_opens_no_window() {
+        use openplayd::output::routing::{Routing, Video};
+        use openplayd::output::video::{Capabilities, Profile, Route};
+        let mut target = Profile::DIRECT.target();
+        target.fps = 24;
+        let profile = target.resolve(Route::Mirror, Capabilities::PLAYER).unwrap();
+        for (video, seconds, expected, fps) in [
+            (Video::Suppressed, 0.5, 500_000, 1),
+            (Video::Null, 0.25, 250_000, 24),
+        ] {
+            let mut routing = Routing::default().with_latency(seconds).unwrap();
+            routing.video = video;
+            let mut mirror = profiled(
+                WAIT * 4,
+                |sink| Some(opens(sink)),
+                profile,
+                |receiver| receiver.with_routing(routing),
+                |_| {},
+            );
+            let mut stream = mirror.start();
+            let (status, body) = mirror.send("GET /info", &[]);
+            assert_eq!(status, 200);
+            let info: Dictionary = plist::from_bytes(&body).unwrap();
+            let entry = |key: &str| info[key].as_array().unwrap()[0].as_dictionary().unwrap();
+            assert_eq!(
+                entry("audioLatencies")["outputLatencyMicros"].as_unsigned_integer(),
+                Some(expected)
+            );
+            assert_eq!(entry("displays")["maxFPS"].as_unsigned_integer(), Some(fps));
+            assert_eq!(
+                entry("displays")["widthPixels"].as_unsigned_integer(),
+                Some(u64::from(target.width))
+            );
+            let port = mirror.start_sound();
+            for n in 0..10 {
+                stream
+                    .write_all(&mirror.frame(n, &[0x65, n as u8]))
+                    .unwrap();
+            }
+            play(&mirror, port);
+            assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
+            assert!(mirror.output.try_recv().is_err());
+            assert_eq!(mirror.heard.try_recv(), Ok(Vec::new()));
+        }
+    }
+
+    #[test]
+    fn audio_resolution_does_not_fall_back_or_open_a_device_for_null() {
+        use openplayd::output::routing::Sound;
+        let absent = Sound::Device("missing".into()).select(|name| {
+            assert_eq!(name.unwrap(), "missing");
+            Err(io::ErrorKind::NotFound.into())
+        });
+        assert!(matches!(absent, Err(e) if e.kind() == io::ErrorKind::NotFound));
+        assert!(Sound::Off.select(|_| panic!()).unwrap().is_none());
+        let null = Sound::Null.select(|_| panic!()).unwrap().unwrap();
+        null().unwrap().write_all(&[0; 4]).unwrap();
+        for mode in [Sound::Default, Sound::Device("fixture".into())] {
+            let (tx, rx) = mpsc::channel();
+            let selected = mode
+                .select(|name| {
+                    assert_eq!(
+                        name,
+                        if mode == Sound::Default {
+                            None
+                        } else {
+                            Some("fixture".as_ref())
+                        }
+                    );
+                    Ok(opens(tx))
+                })
+                .unwrap()
+                .unwrap();
+            let mut out = selected().unwrap();
+            for n in 0..10u8 {
+                out.write_all(&[n; 4]).unwrap();
+                assert_eq!(rx.try_recv().unwrap(), [n; 4]);
+            }
+        }
+    }
+
+    #[test]
+    fn gain_curve_mirror_readback_matches_limited_pcm() {
+        use openplayd::output::gain::Settings;
+        let settings = Settings::from_fraction(0.5, -12.0)
+            .unwrap()
+            .with_curve(-30.0, 0.0, true)
+            .unwrap();
+        let mut mirror = paired_configured(
+            WAIT * 4,
+            |sink| Some(opens(sink)),
+            |receiver| receiver.with_gain(settings),
+        );
+        mirror.ready();
+        let get = format!("GET_PARAMETER {URL}");
+        assert_eq!(
+            mirror.send(&get, b"volume"),
+            (200, b"volume: -12.0\r\n".to_vec())
+        );
+        let port = mirror.start_sound();
+        assert_eq!(
+            mirror.send(&get, b"volume"),
+            (200, b"volume: -12.0\r\n".to_vec())
+        );
+        play_scaled(&mirror, port, &SOUND_KEY, 10f64.powf(-0.6));
+    }
+
+    #[test]
+    fn volume_tracks_only_live_sound_and_scales_each_frame_once() {
+        let set = format!("SET_PARAMETER {URL}");
+        let get = format!("GET_PARAMETER {URL}");
+        let mut silent = paired_with(WAIT * 4, |_| None);
+        silent.ready();
+        assert_eq!(silent.send(&set, b"volume: 0\r\n").0, 503);
+        assert_eq!(silent.send(&get, b"volume\r\n").0, 503);
+
+        let mut mirror = paired(WAIT * 4);
+        mirror.ready();
+        assert_eq!(mirror.send(&set, b"volume: -6\r\n").0, 503);
+        let port = mirror.start_sound();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut sealer = PacketSealer::new(&SOUND_KEY);
+        let mut decoder = EldDecoder::new().unwrap();
+        for (sequence, frame) in (0_u8..).zip(tones()) {
+            let db = [-6, -144, -6, 0, -30, -12][usize::from(sequence) % 6];
+            assert_eq!(
+                mirror.send(&set, format!("volume: {db}\r\n").as_bytes()).0,
+                200
+            );
+            if sequence == 0 {
+                for invalid in [
+                    "-144.1",
+                    "-31",
+                    "0.1",
+                    "NaN",
+                    "inf",
+                    "-2 dB",
+                    "-1\r\nvolume: -2",
+                    "",
+                    "-1\0",
+                ] {
+                    assert_eq!(
+                        mirror
+                            .send(&set, format!("volume: {invalid}\r\n").as_bytes())
+                            .0,
+                        400
+                    );
+                }
+            }
+            assert_eq!(
+                mirror.send(&get, b"volume\r\n"),
+                (200, format!("volume: {db}.0\r\n").into_bytes())
+            );
+            let mut header = [0; 12];
+            header[..4].copy_from_slice(&[0x80, 96, 0, sequence]);
+            header[4..8].copy_from_slice(&(u32::from(sequence) * 480).to_be_bytes());
+            let packet = sealer.seal(&header, frame).unwrap();
+            sender.send_to(&packet, ("127.0.0.1", port)).unwrap();
+            let heard = mirror.heard.recv_timeout(WAIT).unwrap();
+            let raw = decoder.decode(frame).unwrap();
+            assert_eq!(heard.len(), raw.len());
+            let scale = if db <= -30 {
+                0.0
+            } else {
+                10f64.powf(f64::from(db) / 20.0)
+            };
+            for (&sample, &original) in heard.as_chunks::<2>().0.iter().zip(raw.as_chunks::<2>().0)
+            {
+                let expected = f64::from(i16::from_le_bytes(original)) * scale;
+                assert_eq!(i16::from_le_bytes(sample), expected.round() as i16);
+            }
+        }
+        assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &only(96)).0, 200);
+        assert_eq!(mirror.send(&set, b"volume: -6\r\n").0, 503);
     }
 
     #[test]
@@ -1032,6 +1331,148 @@ mod mirroring {
     }
 
     #[test]
+    fn profile_feedback_does_not_change_local_delivery_or_end_the_picture() {
+        use openplayd::output::video::{Capabilities, Profile, Route};
+        for enabled in [false, true] {
+            let mut target = Profile::MIRROR.target();
+            target.sender_reports = enabled;
+            let profile = target.resolve(Route::Mirror, Capabilities::PLAYER).unwrap();
+            let (tx, rx) = mpsc::sync_channel(1);
+            let mut mirror = profiled(
+                WAIT * 4,
+                |_| None,
+                profile,
+                |r| r,
+                move |r| {
+                    let _ = tx.try_send(r);
+                },
+            );
+            let mut video = mirror.start();
+            for report in [
+                body(&[("fps", 24.0.into())]),
+                vec![1; 513],
+                body(&[("fps", 999.into())]),
+            ] {
+                assert_eq!(mirror.send("POST /feedback", &report).0, 200);
+            }
+            for payload in [body(&[("fps", 23.into())]), vec![0; 513]] {
+                let mut header = [0u8; 128];
+                header[..4].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+                header[4] = 5;
+                video.write_all(&header).unwrap();
+                video.write_all(&payload).unwrap();
+            }
+            video.write_all(&mirror.frame(0, &[0x65, 1])).unwrap();
+            assert!(!mirror.output.recv_timeout(WAIT).unwrap().is_empty());
+            assert_eq!(mirror.send(&format!("TEARDOWN {URL}"), &[]).0, 200);
+            let summary = rx.recv_timeout(WAIT).unwrap();
+            assert_eq!(
+                (
+                    summary.local.received,
+                    summary.local.submitted,
+                    summary.local.presented
+                ),
+                (1, 1, 0)
+            );
+            assert_eq!(summary.sender_fps, enabled.then_some(23.0));
+            assert_eq!(summary.sender_reports, 2 * u64::from(enabled));
+            mirror.peer.finish().unwrap();
+        }
+    }
+
+    #[test]
+    fn high_refresh_info_uses_selected_period_not_preference_or_frame_rate() {
+        use openplayd::output::video::{Capabilities, Profile, Route};
+        let mut target = Profile::MIRROR.target();
+        target.refresh_hz = 240;
+        target.fps = 24;
+        for selected in [240, 144, 120, 60] {
+            let caps = Capabilities {
+                refresh_hz: selected,
+                ..Capabilities::PLAYER
+            };
+            let profile = target
+                .resolve_display(Route::Mirror, caps, &[selected])
+                .unwrap();
+            let receiver = Receiver::new(|_| {})
+                .with_mirror_profile(
+                    Outputs {
+                        video: Box::new(|| panic!("info must not open a display")),
+                        sound: None,
+                    },
+                    profile,
+                )
+                .unwrap();
+            let mut peer = connect(&Arc::new(receiver));
+            let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
+            let screen = info["displays"].as_array().unwrap()[0]
+                .as_dictionary()
+                .unwrap();
+            assert_eq!(screen["maxFPS"].as_unsigned_integer(), Some(24));
+            assert_eq!(
+                screen["refreshRate"].as_real(),
+                Some(1.0 / f64::from(selected))
+            );
+            peer.finish().unwrap();
+        }
+    }
+
+    #[test]
+    fn profile_reaches_info_without_advertising_another_codec() {
+        use openplayd::output::video::{Capabilities, Profile, Route};
+        let mut target = Profile::DIRECT.target();
+        target.fps = 24;
+        target.overscan = true;
+        let profile = target.resolve(Route::Mirror, Capabilities::PLAYER).unwrap();
+        let receiver = Receiver::new(|_| {})
+            .with_mirror_profile(
+                Outputs {
+                    video: Box::new(|| panic!("info must not allocate a window")),
+                    sound: None,
+                },
+                profile,
+            )
+            .unwrap();
+        let mut peer = connect(&Arc::new(receiver));
+        let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
+        let screen = info["displays"].as_array().unwrap()[0]
+            .as_dictionary()
+            .unwrap();
+        assert_eq!(screen["widthPixels"].as_unsigned_integer(), Some(1280));
+        assert_eq!(screen["heightPixels"].as_unsigned_integer(), Some(720));
+        assert_eq!(screen["maxFPS"].as_unsigned_integer(), Some(24));
+        assert_eq!(screen["refreshRate"].as_real(), Some(1.0 / 60.0));
+        assert_eq!(screen["overscanned"].as_boolean(), Some(true));
+        assert_eq!(
+            info["features"].as_unsigned_integer(),
+            Some(0x1_4100_4000_4080)
+        );
+        let claim = b"features=0x40004080,0x14100";
+        assert!(
+            info["txtAirPlay"]
+                .as_data()
+                .unwrap()
+                .windows(claim.len())
+                .any(|part| part == claim)
+        );
+    }
+
+    #[test]
+    fn unsupported_screen_profile_opens_neither_output() {
+        for (name, value) in [
+            ("videoCodec", Value::from("hevc")),
+            ("widthPixels", 3840.into()),
+            ("maxFPS", 256.into()),
+        ] {
+            let mut mirror = paired(WAIT * 4);
+            mirror.ready();
+            let mut video = screen();
+            video.insert(name.into(), value);
+            mirror.refused(&format!("SETUP {URL}"), &streams(vec![sound(), video]), 501);
+        }
+    }
+
+    #[test]
     fn advertises_sound_only_with_a_sound_output() {
         let none = || -> OpenOutput { Box::new(|| Err(io::ErrorKind::Unsupported.into())) };
         for (sound, features, claim) in [
@@ -1097,4 +1538,40 @@ mod mirroring {
         assert_eq!(refused.0, 501);
         assert!(peer.finish().is_err());
     }
+}
+
+#[cfg(unix)]
+#[path = "fixtures/trust.rs"]
+mod trust_fixture;
+
+#[cfg(unix)]
+#[test]
+fn persistent_restart_and_external_forget_close_an_idle_encrypted_owner() {
+    use openplayd::auth::trust::Store;
+    use trust_fixture::{Private, Vault};
+    let dir = Private::new();
+    let vault = Vault::default();
+    let open = || Store::open(&dir.0, &vault).unwrap();
+    let (credentials, info) = {
+        let (show, pins) = mpsc::channel();
+        let receiver = Arc::new(
+            Receiver::new(move |pin| show.send(pin.to_owned()).unwrap()).with_trust(open()),
+        );
+        let mut first = connect(&receiver);
+        let info = first.request("GET /info", &[]);
+        let credentials = first.pair(&pins);
+        first.finish().unwrap();
+        (credentials, info)
+    };
+    let receiver = Arc::new(Receiver::new(|_| panic!("unexpected PIN")).with_trust(open()));
+    let mut second = connect(&receiver);
+    let mut channel = second.verify(&credentials);
+    assert!(second.sealed(&mut channel, "GET /info") == info);
+    let operator = open();
+    let handles = operator.list().unwrap();
+    operator.forget(&handles[0]).unwrap();
+    let start = Instant::now();
+    assert_eq!(second.socket.read(&mut [0]).unwrap(), 0);
+    assert!(second.finish().is_err());
+    assert!(start.elapsed() < Duration::from_secs(2));
 }

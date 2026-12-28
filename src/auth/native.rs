@@ -3,13 +3,13 @@
 //! Each attempt splits in two. The session registry owns the [`NativeProvider`],
 //! the transport owns the [`Requests`] half. Dropping the provider cancels the
 //! attempt, so a request still in flight can no longer grant or open a channel.
-//! Pairings live only as long as their attempt. Nothing is written to disk.
+//! By default nothing is persisted. Only explicit `with_trust` enables storage.
 use std::{
     fmt, io,
     net::IpAddr,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::Poll,
     time::Duration,
@@ -30,7 +30,10 @@ use cidermill_airplay::{
     tlv8::tag,
 };
 
-use super::{Decision, Provider};
+use super::{
+    Decision, Provider,
+    trust::{Attempt, Store},
+};
 
 /// Largest accepted request body. The biggest expected message, pair-setup M3,
 /// carries a 384-byte key and a 64-byte proof.
@@ -122,6 +125,7 @@ pub struct Pairing {
     lifetime: Duration,
     short_pin: bool,
     known: Option<Known>,
+    trust: Option<Store>,
 }
 
 impl Pairing {
@@ -141,6 +145,7 @@ impl Pairing {
             lifetime,
             short_pin: false,
             known: None,
+            trust: None,
         }
     }
 
@@ -151,8 +156,33 @@ impl Pairing {
         allow(dead_code, reason = "only direct playback uses it")
     )]
     pub fn with_memory(mut self) -> Self {
-        self.known = Some(Arc::default());
+        if self.trust.is_none() {
+            self.known = Some(Arc::default());
+        }
         self
+    }
+
+    /// Use the protected identity and verified registrations instead of the
+    /// ephemeral cache. Call before publishing identity or accepting senders.
+    pub fn with_trust(mut self, store: Store) -> Self {
+        let mut identity = store.identity();
+        identity.features = self.identity.features;
+        identity.model = self.identity.model;
+        identity.status_flags = self.identity.status_flags;
+        self.identity = identity;
+        self.known = None;
+        self.trust = Some(store);
+        self
+    }
+
+    /// Check for revocations by a separate operator process outside `poll`.
+    pub fn refresh_trust(&self) -> Result<(), super::trust::Error> {
+        self.trust.as_ref().map_or(Ok(()), Store::refresh)
+    }
+
+    #[cfg(feature = "discovery")]
+    pub(crate) fn revocable(&self) -> bool {
+        self.trust.is_some()
     }
 
     /// Uses four-digit PINs. The one Mac tested failed with six. Guess limits
@@ -179,6 +209,15 @@ impl Pairing {
         txt: &[(&'static str, String)],
         displays: Option<plist::Value>,
     ) -> io::Result<Vec<u8>> {
+        self.info_with_latency(txt, displays, None)
+    }
+
+    pub(crate) fn info_with_latency(
+        &self,
+        txt: &[(&'static str, String)],
+        displays: Option<plist::Value>,
+        latency: Option<u32>,
+    ) -> io::Result<Vec<u8>> {
         let config = ReceiverConfig::builder(self.identity.clone(), 0)
             .resume(false)
             .build();
@@ -186,6 +225,16 @@ impl Pairing {
         // These describe a speaker, which this receiver is not.
         info.remove("initialVolume");
         info.remove("volumeControlType");
+        if let Some(micros) = latency {
+            let mut entry = plist::Dictionary::new();
+            entry.insert("type".into(), 96.into());
+            entry.insert("inputLatencyMicros".into(), 0.into());
+            entry.insert("outputLatencyMicros".into(), micros.into());
+            info.insert(
+                "audioLatencies".into(),
+                plist::Value::Array(vec![entry.into()]),
+            );
+        }
         let mut wire = Vec::new();
         for (key, value) in txt {
             let entry = format!("{key}={value}");
@@ -202,7 +251,7 @@ impl Pairing {
         Ok(body)
     }
 
-    /// The MAC-shaped identifier to advertise (`deviceid`). Random per process.
+    /// The MAC-shaped identifier to advertise (`deviceid`).
     pub fn device_id(&self) -> &str {
         &self.identity.device_id
     }
@@ -233,12 +282,14 @@ impl Pairing {
         };
         let slot = Arc::new(Mutex::new(Slot {
             decision: None,
+            revoked: None,
             exchange: Some(Box::new(Exchange {
                 setup: setups.next(),
                 setups,
                 verify: PairVerifyServer::new(self.identity.accessory()),
                 controller: None,
                 known: self.known.clone(),
+                trust: self.trust.as_ref().map(Store::attempt),
             })),
         }));
         let requests = Requests {
@@ -266,7 +317,16 @@ fn advance(clock: &AtomicU64, now: Duration) {
 /// is decided or cancelled. Dropping it frees the PIN for the next owner.
 struct Slot {
     decision: Option<Decision>,
+    revoked: Option<Arc<AtomicBool>>,
     exchange: Option<Box<Exchange>>,
+}
+
+impl Slot {
+    fn revoked(&self) -> bool {
+        self.revoked
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
 }
 
 type SharedSlot = Arc<Mutex<Slot>>;
@@ -282,7 +342,15 @@ pub struct NativeProvider {
 
 impl Provider for NativeProvider {
     fn poll(&mut self, _now: Duration) -> Poll<Decision> {
-        lock(&self.slot).decision.map_or(Poll::Pending, Poll::Ready)
+        let slot = lock(&self.slot);
+        if slot.revoked() {
+            return Poll::Ready(Decision::Denied);
+        }
+        slot.decision.map_or(Poll::Pending, Poll::Ready)
+    }
+
+    fn revoked(&self) -> bool {
+        lock(&self.slot).revoked()
     }
 }
 
@@ -326,7 +394,7 @@ impl Requests {
         let result = exchange.answer(route, body);
         let decision = match &result {
             Ok((_, Progress::Pending)) => None,
-            Ok((_, Progress::Verified)) => Some(Decision::Granted {
+            Ok((_, Progress::Verified(_))) => Some(Decision::Granted {
                 expires_at: now.saturating_add(self.lifetime),
             }),
             Ok((_, Progress::Failed)) | Err(_) => Some(Decision::Denied),
@@ -335,6 +403,13 @@ impl Requests {
         let mut slot = lock(&self.slot);
         if slot.decision.is_some() {
             return Err(Error::Closed);
+        }
+        if let Ok((_, Progress::Verified(flag))) = &result {
+            slot.revoked = flag.clone();
+            if slot.revoked() {
+                slot.decision = Some(Decision::Denied);
+                return Err(Error::Closed);
+            }
         }
         slot.decision = decision;
         if decision.is_none() {
@@ -364,7 +439,7 @@ impl Route {
 
 enum Progress {
     Pending,
-    Verified,
+    Verified(Option<Arc<AtomicBool>>),
     Failed,
 }
 
@@ -405,6 +480,7 @@ struct Exchange {
     controller: Option<(Vec<u8>, [u8; 32])>,
     /// Those of earlier attempts, if they are remembered.
     known: Option<Known>,
+    trust: Option<Attempt>,
 }
 
 impl Exchange {
@@ -434,6 +510,9 @@ impl Exchange {
                         .chain(earlier.iter().flatten())
                         .collect();
                     self.verify.handle(&message, &mut OsRng, &|id| {
+                        if let Some(trust) = &self.trust {
+                            return trust.lookup(id);
+                        }
                         controllers
                             .iter()
                             .find(|(known, _)| known == id)
@@ -481,6 +560,14 @@ impl Exchange {
                 controller,
                 controller_key,
             } => {
+                if let Some(trust) = &self.trust {
+                    // M5 proved possession. Do not release the provider's M6
+                    // acknowledgment before the private commit has succeeded.
+                    trust
+                        .enroll(controller, controller_key)
+                        .map_err(|_| Error::Closed)?;
+                    return Ok((reply(200, Some(body)), Progress::Pending));
+                }
                 if let Some(known) = &self.known {
                     let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
                     known.retain(|(id, _)| *id != controller);
@@ -496,15 +583,23 @@ impl Exchange {
                 reply: body,
                 keys,
                 controller: Some(controller),
-            } => (
-                Reply {
-                    channel: Some(EncryptedTransport::new(&keys)),
-                    keys: Some(*keys),
-                    controller: Some(controller),
-                    ..reply(200, Some(body))
-                },
-                Progress::Verified,
-            ),
+            } => {
+                let revoked = self
+                    .trust
+                    .as_ref()
+                    .map(|t| t.grant(&controller))
+                    .transpose()
+                    .map_err(|_| Error::Closed)?;
+                (
+                    Reply {
+                        channel: Some(EncryptedTransport::new(&keys)),
+                        keys: Some(*keys),
+                        controller: Some(controller),
+                        ..reply(200, Some(body))
+                    },
+                    Progress::Verified(revoked),
+                )
+            }
             PairingOutcome::Failed { reply: body, pin } => (
                 Reply {
                     pin: match pin {

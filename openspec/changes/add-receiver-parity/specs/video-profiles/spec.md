@@ -16,6 +16,19 @@ The receiver SHALL accept operator-selected dimensions, display refresh, maximum
 - **WHEN** a setting is contradictory, exceeds the backend's pixel, frame rate or memory limits, or explicitly selects an unavailable decoder or display
 - **THEN** reject it before advertising that configuration, without silently selecting another device or invalidating a previous working profile
 
+### Requirement: Checked high-refresh targets
+Mirror and direct profiles SHALL accept 144 Hz and 240 Hz display preferences independently of the video frame ceiling. A higher refresh ceiling alone SHALL NOT establish support for an intermediate high-refresh mode. The library SHALL keep strict selection available and offer explicit fallback using only the selected display's rates at the requested geometry. It SHALL NOT change display modes, select another display or relax decoder, frame, memory or route limits.
+
+#### Scenario: Exact target and fallback
+- **WHEN** the requested 144 or 240 Hz is listed for the chosen output
+- **THEN** select that refresh while retaining the configured fps and the existing maximum of 60 fps with checked capabilities (30 for the built-in player)
+- **WHEN** the exact refresh is absent and fallback is enabled
+- **THEN** select the highest listed lower tier among 144, 120 and 60 Hz, retain the original request and use only the selected period for mirror `/info`
+
+#### Scenario: No usable mode
+- **WHEN** the display is missing, no eligible rate exists, or mode data is invalid or inconsistent with the display bounds
+- **THEN** return a checked failure without producing an unsupported profile or selecting another output
+
 ### Requirement: Capability-gated rendering and sync
 The receiver SHALL support 720p30 and 1080p30 H.264 profiles. It SHALL offer 1080p60 and optional HEVC mirroring up to 3840×2160 at 30 fps only with a validated decoder and output path. It SHALL preserve aspect ratio, bound memory and apply audio delay once per timeline without accumulating drift.
 

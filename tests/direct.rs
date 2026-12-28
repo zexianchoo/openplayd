@@ -13,9 +13,11 @@ use cidermill_airplay::{
     rtsp::{Protocol, Request},
 };
 use openplayd::{
-    direct::{Notice, Outputs, Picture, Policy, Reason},
+    direct::{Hls, HlsPlayer, Notice, Outputs, Picture, Policy, Reason},
     mirror::{OpenOutput, Output},
     native::Receiver,
+    output::video::{Capabilities, Profile, Route},
+    session::{feedback::FeedbackTimeout, ownership::Ownership},
 };
 use plist::{Dictionary, Value};
 use std::{
@@ -83,6 +85,10 @@ fn film() -> &'static Film {
             "-i film.mp4 -c copy -hls_time 6 -hls_playlist_type vod long.m3u8",
             b"",
         );
+        run("-i film.mp4 -an -c copy -hls_time 2 -hls_playlist_type vod picture.m3u8", b"");
+        for (tag, hz) in [("en", 400), ("es", 800), ("de", 1200)] {
+            run(&format!("-f lavfi -i sine=frequency={hz}:duration={SECONDS} -c:a aac -hls_time 2 -hls_playlist_type vod {tag}.m3u8"), b"");
+        }
         Film {
             mp4: fs::read(folder.join("film.mp4")).unwrap(),
             folder,
@@ -112,10 +118,17 @@ fn healthy(path: &str, range: Range) -> Reply {
 /// Everything the outputs got.
 #[derive(Default)]
 struct Room {
+    gain: openplayd::output::gain::Settings,
+    routing: openplayd::output::routing::Routing,
     shown: Mutex<Vec<(Instant, usize)>>,
+    profile: Option<Profile>,
+    report: Mutex<Option<openplayd::output::video::stats::Report>>,
     beeps: Mutex<Vec<Instant>>,
     samples: AtomicUsize,
+    first_pcm: Mutex<Option<Vec<u8>>>,
+    pcm: Mutex<Vec<i16>>,
     open: AtomicUsize,
+    screens_opened: AtomicUsize,
     blocked: AtomicBool,
     notices: Mutex<Vec<Notice>>,
 }
@@ -146,7 +159,16 @@ impl Write for Speaker {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let now = Instant::now();
         assert_eq!(bytes.len() % 4, 0);
+        self.room
+            .first_pcm
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| bytes.to_vec());
+        let mut pcm = self.room.pcm.lock().unwrap();
         for (index, sample) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            if pcm.len() < 22050 {
+                pcm.push(i16::from_le_bytes([sample[0], sample[1]]));
+            }
             let loud = i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() > 6000;
             if loud && self.quiet > 8820 {
                 let later = Duration::from_micros(index as u64 * 1_000_000 / 44_100);
@@ -221,13 +243,68 @@ struct Home {
 
 /// A receiver that may only reach `origins`.
 fn home(origins: &[&Origin]) -> Home {
-    let room = Arc::new(Room::default());
+    configured(origins, Hls::default())
+}
+
+fn configured(origins: &[&Origin], hls: Hls) -> Home {
+    with_policy(origins, hls, Ownership::Hold)
+}
+
+fn with_policy(origins: &[&Origin], hls: Hls, ownership: Ownership) -> Home {
+    with_feedback(origins, hls, ownership, FeedbackTimeout::DISABLED)
+}
+
+fn with_feedback(
+    origins: &[&Origin],
+    hls: Hls,
+    ownership: Ownership,
+    feedback: FeedbackTimeout,
+) -> Home {
+    with_gain_and_policy(origins, hls, ownership, feedback, Default::default())
+}
+
+fn home_with_gain(origins: &[&Origin], gain: openplayd::output::gain::Settings) -> Home {
+    with_gain_and_policy(
+        origins,
+        Hls::default(),
+        Ownership::Hold,
+        FeedbackTimeout::DISABLED,
+        gain,
+    )
+}
+
+fn with_gain_and_policy(
+    origins: &[&Origin],
+    hls: Hls,
+    ownership: Ownership,
+    feedback: FeedbackTimeout,
+    gain: openplayd::output::gain::Settings,
+) -> Home {
+    configured_room(origins, hls, ownership, feedback, gain, None)
+}
+fn configured_room(
+    origins: &[&Origin],
+    hls: Hls,
+    ownership: Ownership,
+    feedback: FeedbackTimeout,
+    gain: openplayd::output::gain::Settings,
+    profile: Option<Profile>,
+) -> Home {
+    let room = Arc::new(Room {
+        profile,
+        gain,
+        ..Room::default()
+    });
     let (screen, speaker) = (room.clone(), room.clone());
     house(
+        feedback,
+        ownership,
+        hls,
         origins,
         room,
         Box::new(move || {
             screen.open.fetch_add(1, Ordering::SeqCst);
+            screen.screens_opened.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(Screen(screen.clone())) as Output)
         }),
         Box::new(move || {
@@ -247,18 +324,40 @@ const PICTURE: Picture = Picture {
     rate: RATE as u32,
 };
 
-fn house(origins: &[&Origin], room: Arc<Room>, video: OpenOutput, sound: OpenOutput) -> Home {
+fn house(
+    feedback: FeedbackTimeout,
+    ownership: Ownership,
+    hls: Hls,
+    origins: &[&Origin],
+    room: Arc<Room>,
+    video: OpenOutput,
+    sound: OpenOutput,
+) -> Home {
     let (show, pins) = mpsc::channel();
     let notices = room.clone();
     let receiver = Receiver::new(move |pin| show.send(pin.to_owned()).unwrap());
-    let receiver = receiver.with_direct(Outputs {
+    let receiver = receiver
+        .with_gain(room.gain)
+        .with_routing(room.routing)
+        .with_ownership(ownership)
+        .with_feedback_timeout(feedback);
+    let profile = room.profile;
+    let outputs = Outputs {
         decoder: "ffmpeg".into(),
-        picture: PICTURE,
+        picture: profile.map_or(PICTURE, |p| p.picture().unwrap()),
         video,
         sound: Some(sound),
         policy: Policy::public().allowing(origins.iter().map(|o| o.address)),
         notice: Box::new(move |notice| notices.notices.lock().unwrap().push(notice)),
-    });
+    };
+    let receiver = match profile {
+        Some(profile) => receiver
+            .with_direct_hls_profile(outputs, hls, profile)
+            .unwrap(),
+        None => receiver.with_direct_hls(outputs, hls),
+    };
+    let reports = room.clone();
+    assert!(receiver.observe_video(move |summary| *reports.report.lock().unwrap() = Some(summary)));
     let receiver = Arc::new(receiver);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -318,6 +417,21 @@ impl Home {
 }
 
 impl Phone {
+    fn volume(&mut self, value: Option<&str>) -> (u16, Vec<u8>) {
+        let (method, body) = match value {
+            Some(db) => ("SET_PARAMETER", format!("volume: {db}\r\n")),
+            None => ("GET_PARAMETER", "volume\r\n".into()),
+        };
+        let request = Request::new(
+            method,
+            "rtsp://127.0.0.1/7",
+            Protocol::Rtsp,
+            body.into_bytes(),
+        );
+        let response = self.channel.request(request).unwrap();
+        (response.status, response.body)
+    }
+
     fn post(&mut self, path: &str, body: Vec<u8>) -> u16 {
         let request = Request::new("POST", path, Protocol::Http, body);
         self.channel.request(request).unwrap().status
@@ -348,6 +462,164 @@ fn binary<const N: usize>(fields: [(&str, Value); N]) -> Vec<u8> {
     let mut body = Vec::new();
     Value::Dictionary(dict).to_writer_binary(&mut body).unwrap();
     body
+}
+
+fn languages(path: &str, range: Range) -> Reply {
+    let group = match path {
+        "/first.m3u8" => "one",
+        "/next.m3u8" => "two",
+        _ => return healthy(path, range),
+    };
+    let mut tracks = [
+        "LANGUAGE=\"en\",DEFAULT=YES,URI=\"en.m3u8\"",
+        "LANGUAGE=\"es-MX\",URI=\"es.m3u8\"",
+        "LANGUAGE=\"de\",ORIGINAL=YES,URI=\"de.m3u8\"",
+    ];
+    if group == "two" {
+        tracks.reverse();
+    }
+    let mut body = String::from(
+        "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"wrong\",LANGUAGE=\"fr\",URI=\"missing.m3u8\"\n",
+    );
+    for track in tracks {
+        body.push_str(&format!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"{group}\",{track}\n"
+        ));
+    }
+    body.push_str(&format!(
+        "#EXT-X-STREAM-INF:BANDWIDTH=500000,AUDIO=\"{group}\"\npicture.m3u8\n"
+    ));
+    Reply::ok(body.as_bytes())
+}
+
+fn expect_pitch(room: &Room, hz: usize) {
+    room.pcm.lock().unwrap().clear();
+    eventually(Duration::from_secs(6), || {
+        room.pcm.lock().unwrap().len() >= 22050
+    });
+    let pcm = room.pcm.lock().unwrap();
+    // Count positive crossings over a quarter second, past encoder priming.
+    let measured = 4 * pcm[11025..22050]
+        .windows(2)
+        .filter(|p| p[0] < 0 && p[1] >= 0)
+        .count();
+    assert!(measured.abs_diff(hz) < 25, "got {measured}, expected {hz}");
+}
+
+#[test]
+fn original_audio_beats_default_when_no_language_matches() {
+    let origin = Origin::new(languages);
+    let home = home(&[&origin]);
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/first.m3u8"), 0.0), 200);
+    expect_pitch(&home.room, 1200);
+    phone.channel.stop_playback().unwrap();
+}
+
+#[test]
+fn ordered_languages_survive_seek_and_replacement_without_crossing_receivers() {
+    let origin = Origin::new(languages);
+    for (tags, pitch) in [
+        ("fr:es:en", 800),
+        ("en", 400),
+        ("original", 1200),
+        ("it", 1200),
+    ] {
+        let home = configured(&[&origin], Hls::new(HlsPlayer::Native, tags).unwrap());
+        let mut phone = home.phone();
+        assert_eq!(phone.play(&origin.url("/first.m3u8"), 0.0), 200);
+        expect_pitch(&home.room, pitch);
+        phone.channel.scrub(8.0).unwrap();
+        expect_pitch(&home.room, pitch);
+        assert_eq!(phone.play(&origin.url("/next.m3u8"), 4.0), 200);
+        expect_pitch(&home.room, pitch);
+        phone.channel.stop_playback().unwrap();
+    }
+    assert!(!origin.hits().iter().any(|hit| hit == "/missing.m3u8"));
+}
+
+#[test]
+fn replacing_a_stalled_language_drops_its_pending_audio() {
+    let origin = Origin::new(|path, range| {
+        match path {
+        "/es0.ts" => Reply::hang(),
+        "/english.m3u8" => Reply::ok(b"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=new,LANGUAGE=en,URI=en.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=500000,AUDIO=new\npicture.m3u8\n"),
+        _ => languages(path,range),
+    }
+    });
+    let home = configured(&[&origin], Hls::new(HlsPlayer::Native, "es:en").unwrap());
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/first.m3u8"), 0.0), 200);
+    eventually(Duration::from_secs(6), || {
+        origin.hits().iter().any(|hit| hit == "/es0.ts")
+    });
+    assert_eq!(phone.play(&origin.url("/english.m3u8"), 0.0), 200);
+    expect_pitch(&home.room, 400);
+    phone.channel.stop_playback().unwrap();
+    assert_eq!(home.room.open.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_profiled_seek_retires_stalled_outputs_and_keeps_half_rate() {
+    let origin = Origin::new(healthy);
+    let mut target = Profile::DIRECT.target();
+    target.width = PICTURE.width;
+    target.height = PICTURE.height;
+    target.fps = 15;
+    target.refresh_hz = 240;
+    target.delay_ms = 40;
+    target.decoder = openplayd::output::video::renderer::Decoder::Software;
+    target.transform.vertical = true;
+    let caps = Capabilities {
+        refresh_hz: 120,
+        ..Capabilities::PLAYER
+    };
+    let profile = target
+        .resolve_display(Route::Direct, caps, &[60, 120])
+        .unwrap();
+    let home = configured_room(
+        &[&origin],
+        Hls::default(),
+        Ownership::Hold,
+        FeedbackTimeout::DISABLED,
+        Default::default(),
+        Some(profile),
+    );
+    let room = &home.room;
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 0.0), 200);
+    room.expect(0, 5);
+    room.blocked.store(true, Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(200));
+    phone.channel.scrub(9.0).unwrap();
+    let from = room.count();
+    room.blocked.store(false, Ordering::SeqCst);
+    let numbers = room.expect(from, 8);
+    assert!(numbers[0].abs_diff(270) <= 2);
+    assert!(numbers.windows(2).all(|p| p[1] == p[0] + 2), "{numbers:?}");
+    assert_eq!(room.open.load(Ordering::SeqCst), 2);
+    phone.channel.stop_playback().unwrap();
+    assert_eq!(room.open.load(Ordering::SeqCst), 0);
+    let report = room.report.lock().unwrap().unwrap();
+    assert_eq!(report.local.submitted, room.count() as u64);
+    assert_eq!(report.input_fps, Some(30.0));
+    assert_eq!(report.profile.target().fps, 15);
+    assert_eq!(report.refresh.configured_hz, 240);
+    assert_eq!(report.refresh.selected_hz, Some(120));
+    assert_eq!(report.refresh.confirmed_hz, None);
+    assert_eq!(report.local.presented, 0);
+    assert_eq!(
+        report.decoder,
+        Some(openplayd::output::video::renderer::Decoder::Software)
+    );
+    assert_eq!(
+        report.decoded,
+        Some((
+            openplayd::output::video::renderer::PixelFormat::Yuv420p,
+            PICTURE.width,
+            PICTURE.height
+        ))
+    );
 }
 
 #[test]
@@ -678,6 +950,135 @@ fn a_failed_replacement_and_a_stop_while_loading_leave_nothing_behind() {
 }
 
 #[test]
+fn routing_direct_sound_does_not_open_suppressed_video() {
+    use openplayd::output::routing::Video;
+    let origin = Origin::new(healthy);
+    let mut room = Room::default();
+    room.routing.video = Video::Suppressed;
+    let room = Arc::new(room);
+    let speaker = room.clone();
+    let home = house(
+        FeedbackTimeout::DISABLED,
+        Ownership::Hold,
+        Hls::default(),
+        &[&origin],
+        room.clone(),
+        Box::new(|| panic!("no window")),
+        Box::new(move || {
+            speaker.open.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Speaker {
+                room: speaker.clone(),
+                quiet: 44_100,
+            }))
+        }),
+    );
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 0.0), 200);
+    eventually(Duration::from_secs(10), || {
+        room.samples.load(Ordering::SeqCst) > 4410
+    });
+    assert!(
+        room.first_pcm
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|&b| b != 0)
+    );
+    assert_eq!(phone.post("/stop", vec![]), 200);
+    assert_eq!(room.open.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn gain_curve_direct_initial_level_matches_first_decoded_pcm() {
+    use openplayd::output::gain::Settings;
+    let origin = Origin::new(healthy);
+    let measure = |settings, db| {
+        let home = home_with_gain(&[&origin], settings);
+        let mut owner = home.phone();
+        assert_eq!(owner.play(&origin.url("/film.mp4"), 0.0), 200);
+        home.room.expect(0, 3);
+        assert_eq!(
+            owner.volume(None),
+            (200, format!("volume: {db}.0\r\n").into_bytes())
+        );
+        assert_eq!(owner.post("/stop", vec![]), 200);
+        home.room.first_pcm.lock().unwrap().take().unwrap()
+    };
+    let raw = measure(Settings::default(), 0);
+    let tapered = Settings::from_fraction(0.5, 0.0)
+        .unwrap()
+        .with_curve(-30.0, 0.0, true)
+        .unwrap();
+    let pcm = measure(tapered, -10);
+    assert!(raw.iter().any(|&b| b != 0));
+    assert_eq!(pcm.len(), raw.len());
+    for (&sample, &original) in pcm.as_chunks::<2>().0.iter().zip(raw.as_chunks::<2>().0) {
+        let expected = f64::from(i16::from_le_bytes(original)) * 10f64.powf(-0.5);
+        assert_eq!(i16::from_le_bytes(sample), expected.round() as i16);
+    }
+}
+
+#[test]
+fn volume_requires_the_playing_owner_and_survives_pause_and_seek() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let mut owner = home.phone();
+    let mut other = home.phone();
+    let url = origin.url("/film.mp4");
+    assert_ne!(owner.volume(Some("0")).0, 200);
+    assert_eq!(owner.play(&url, 0.0), 200);
+    home.room.expect(0, 5);
+    assert_eq!(owner.volume(Some("-6")).0, 200);
+    assert_eq!(other.volume(Some("-144")).0, 403);
+    assert_eq!(other.volume(None).0, 403);
+    assert_eq!(owner.post("/rate?value=0", vec![]), 200);
+    assert_eq!(owner.post("/scrub?position=9", vec![]), 200);
+    assert_eq!(owner.volume(Some("NaN")).0, 400);
+    assert_eq!(owner.volume(None), (200, b"volume: -6.0\r\n".to_vec()));
+    // Seek to the same beep while paused. Compare identical decoded samples
+    // rather than assuming a particular AAC encoder or FFmpeg version.
+    let mut measure = |db| {
+        let before = home.room.count();
+        assert_eq!(owner.volume(Some(db)).0, 200);
+        assert_eq!(owner.post("/scrub?position=0", vec![]), 200);
+        eventually(Duration::from_secs(6), || {
+            home.room.count() > before
+                && home
+                    .room
+                    .shown
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .is_some_and(|(_, n)| *n == 0)
+        });
+        home.room.first_pcm.lock().unwrap().take();
+        assert_eq!(owner.post("/rate?value=1", vec![]), 200);
+        eventually(Duration::from_secs(6), || {
+            home.room.first_pcm.lock().unwrap().is_some()
+        });
+        assert_eq!(owner.post("/rate?value=0", vec![]), 200);
+        home.room.first_pcm.lock().unwrap().take().unwrap()
+    };
+    let unity = measure("0");
+    assert!(unity.iter().any(|&b| b != 0));
+    let half = measure("-6");
+    assert_eq!(unity.len(), half.len());
+    for (&original, &sample) in unity.as_chunks::<2>().0.iter().zip(half.as_chunks::<2>().0) {
+        let expected = f64::from(i16::from_le_bytes(original)) * 10f64.powf(-0.3);
+        assert_eq!(i16::from_le_bytes(sample), expected.round() as i16);
+    }
+    assert_eq!(measure("-144"), vec![0; unity.len()]);
+    assert_eq!(owner.post("/stop", vec![]), 200);
+    assert_ne!(owner.volume(Some("-6")).0, 200);
+    let from = home.room.count();
+    assert_eq!(other.play(&url, 0.0), 200);
+    home.room.expect(from, 5);
+    assert_eq!(other.volume(None), (200, b"volume: 0.0\r\n".to_vec()));
+}
+
+#[test]
 fn only_the_sender_that_started_a_video_controls_it() {
     let origin = Origin::new(healthy);
     let home = home(&[&origin]);
@@ -719,6 +1120,116 @@ fn only_the_sender_that_started_a_video_controls_it() {
     let from = room.count();
     assert_eq!(next.play(&url, 9.0), 200);
     assert!(room.expect(from, 5)[0].abs_diff(270) <= 1);
+}
+
+#[test]
+fn takeover_checks_format_before_retiring_the_previous_paired_sender() {
+    let origin = Origin::new(|path, range| {
+        if path == "/bad.m3u8" {
+            Reply::ok(b"not a playlist")
+        } else {
+            healthy(path, range)
+        }
+    });
+    let home = with_policy(&[&origin], Hls::default(), Ownership::Takeover);
+    let room = &home.room;
+    let mut a = home.phone();
+    let mut b = home.phone();
+    assert_eq!(a.play(&origin.url("/film.mp4"), 0.0), 200);
+    room.expect(0, 5);
+    assert_eq!(b.play(&origin.url("/bad.m3u8"), 0.0), 503);
+    assert_eq!(b.play("file:///bad", 0.0), 400);
+    consecutive(&room.expect(room.count(), 5));
+    assert_eq!(a.post("/rate?value=0", vec![]), 200);
+    let before = room.count();
+    let start = Instant::now();
+    assert_eq!(b.play(&origin.url("/film.mp4"), 14.0), 200);
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(
+        room.notices
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|n| **n == Notice::Stopped)
+            .count(),
+        1
+    );
+    drop(a);
+    let frames = room.expect(before, 10);
+    assert!(frames[0].abs_diff(14 * RATE) <= 1);
+    consecutive(&frames);
+    b.channel.stop_playback().unwrap();
+    assert_eq!(room.open.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn owner_feedback_survives_stalled_input_but_another_sender_cannot_renew_it() {
+    let origin = Origin::new(|path, range| {
+        if path == "/slow.m3u8" {
+            Reply::hang()
+        } else {
+            healthy(path, range)
+        }
+    });
+    let home = with_feedback(
+        &[&origin],
+        Hls::default(),
+        Ownership::Hold,
+        FeedbackTimeout(1),
+    );
+    let mut owner = home.phone();
+    let mut other = home.phone();
+    assert_eq!(owner.play(&origin.url("/slow.m3u8"), 0.0), 200);
+    assert_eq!(owner.post("/rate?value=0", vec![]), 200);
+    for _ in 0..5 {
+        thread::sleep(Duration::from_millis(250));
+        assert_eq!(owner.post("/feedback", vec![]), 200);
+    }
+    assert_eq!(other.play(&origin.url("/film.mp4"), 0.0), 503);
+    for _ in 0..5 {
+        thread::sleep(Duration::from_millis(250));
+        assert_eq!(other.post("/feedback", vec![]), 200);
+    }
+    eventually(Duration::from_secs(2), || {
+        home.room.notices.lock().unwrap().contains(&Notice::Stopped)
+    });
+    assert_eq!(other.play(&origin.url("/film.mp4"), 0.0), 200);
+    other.channel.stop_playback().unwrap();
+    assert_eq!(home.room.open.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn desktop_output_is_rebound_to_each_new_clip_generation() {
+    let origin = Origin::new(healthy);
+    let home = home(&[&origin]);
+    let mut owner = home.phone();
+    for (index, position) in [(1, 0.0), (2, 10.0)] {
+        assert_eq!(owner.play(&origin.url("/film.mp4"), position), 200);
+        home.room.expect(home.room.count(), 3);
+        assert_eq!(home.room.screens_opened.load(Ordering::SeqCst), index);
+    }
+    owner.channel.stop_playback().unwrap();
+    assert_eq!(home.room.open.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn desktop_modes_fail_before_a_terminal_listener_or_player_is_needed() {
+    for options in [
+        &["--retain-window"][..],
+        &["--freeze-offline"],
+        &["--screensaver", "0"],
+        &["--screensaver", "1"],
+        &["--screensaver", "2"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_openplayd"))
+            .args(["--direct", "--bind", "127.0.0.1:0"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("desktop policy unavailable"));
+    }
 }
 
 #[test]
@@ -920,6 +1431,9 @@ fn ffplay_keeps_up_unseen_through_seeks_and_stops() {
     let (video, sound) = (player.for_pictures(PICTURE), player.for_sound(None));
     let room = Arc::new(Room::default());
     let home = house(
+        FeedbackTimeout::DISABLED,
+        Ownership::Hold,
+        Hls::default(),
         &[&origin],
         room.clone(),
         Box::new(move || Ok(Box::new(video.open()?) as Output)),

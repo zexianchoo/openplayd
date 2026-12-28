@@ -1,6 +1,7 @@
 //! Plays videos that a paired sender names by URL.
 mod decoder;
 mod fetch;
+mod hls;
 mod player;
 mod playlist;
 mod relay;
@@ -11,6 +12,7 @@ mod target;
 mod testing;
 
 use crate::mirror::OpenOutput;
+pub use hls::{Hls, HlsPlayer};
 pub(crate) use session::{Session, Stage};
 use std::ffi::OsString;
 pub use target::Policy;

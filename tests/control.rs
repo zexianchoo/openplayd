@@ -30,6 +30,85 @@ fn informational_switches_never_start_the_receiver() {
     }
 }
 
+#[test]
+fn checks_video_targets_without_starting_a_receiver() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_openplayd"))
+            .arg("--check-video")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let ok = run(&[
+        "--mirror-video",
+        "1280x720@60:24,overscan",
+        "--direct-video",
+        "1920x1080",
+    ]);
+    assert!(ok.status.success() && ok.stderr.is_empty());
+    let text = String::from_utf8(ok.stdout).unwrap();
+    assert!(text.contains("Mirror target 1280x720 refresh=60Hz fps=24 overscan=true"));
+    assert!(text.contains("Direct target 1920x1080 refresh=60Hz fps=30 overscan=false"));
+    assert_eq!(
+        text.matches("selected=60Hz confirmed=unknown fallback=false")
+            .count(),
+        2
+    );
+    let display = run(&[
+        "--mirror-video",
+        "1280x720@60:24,overscan,fullscreen,reports",
+    ]);
+    assert!(display.status.success());
+    assert!(
+        String::from_utf8(display.stdout)
+            .unwrap()
+            .contains("fullscreen=true reports=true")
+    );
+    let video = run(&["--direct-video", "1280x720,decoder=software,bt709,rgb=full"]);
+    assert!(video.status.success());
+    let summary = String::from_utf8(video.stdout).unwrap();
+    for field in ["decoder=Software", "bt709: true", "rgb: Full"] {
+        assert!(summary.contains(field));
+    }
+    let high = run(&[
+        "--mirror-video",
+        "1280x720@144:24",
+        "--direct-video",
+        "1920x1080@240:30",
+    ]);
+    assert!(high.status.success() && high.stderr.is_empty());
+    let summary = String::from_utf8(high.stdout).unwrap();
+    assert!(summary.contains("Mirror target 1280x720 refresh=144Hz fps=24"));
+    assert!(summary.contains("Direct target 1920x1080 refresh=240Hz fps=30"));
+    assert_eq!(
+        summary
+            .matches("selected=60Hz confirmed=unknown fallback=true")
+            .count(),
+        2
+    );
+    for value in [
+        "1280x720@144:31",
+        "1280x720@240:240",
+        "1280x720@240:60",
+        "1280x720@256:24",
+        "1280x720@0:24",
+        "1280x720@240,display=1",
+        "1280x720,reports",
+        "1280x720,display=1",
+        "1280x720,decoder=videotoolbox",
+        "1280x720,decoder=v4l2",
+        "1280x720,rgb=full,rgb=off",
+        "synthetic-marker",
+        "3840x2160",
+        "1280x720:256",
+        "1280x720,overscan",
+    ] {
+        let bad = run(&["--direct-video", value]);
+        assert!(!bad.status.success() && bad.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&bad.stderr).contains(value));
+    }
+}
+
 fn exchange(bytes: &[u8]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();

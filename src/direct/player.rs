@@ -5,14 +5,23 @@
 //! Sound is tied to pictures: each picture is written when it is due, then the
 //! sound up to just after it. So a stall stops both, and they resume together.
 use super::{
-    Notice, Outputs, Reason,
+    Hls, Notice, Outputs, Reason,
     decoder::{self, Decoder, SAMPLE_BYTES, SAMPLE_RATE},
     fetch::Fetcher,
     relay::Relay,
     source::{self, Host},
     target::{Policy, Target},
 };
-use crate::mirror::Output;
+use crate::{
+    mirror::Output,
+    output::{
+        gain, routing,
+        video::{
+            Profile,
+            stats::session::{Meter, Observer},
+        },
+    },
+};
 use std::{
     io::{self, Write},
     sync::{
@@ -79,6 +88,9 @@ pub trait Ask: Send + Sync {
 
 /// A video to play.
 pub struct Item {
+    pub gain: gain::Track,
+    pub video: routing::Video,
+    pub prepared: Option<Prepared>,
     pub target: Target,
     pub start: Start,
     pub playing: bool,
@@ -128,10 +140,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Player {
-    pub fn new(outputs: Arc<Outputs>) -> Self {
+    pub fn new(
+        outputs: Arc<Outputs>,
+        hls: Hls,
+        profile: Option<Profile>,
+        observer: Observer,
+    ) -> Self {
         let status = Arc::default();
         let (commands, receiver) = mpsc::channel();
         let engine = Engine {
+            observer,
+            profile,
+            hls,
             outputs,
             status: Arc::clone(&status),
             clip: None,
@@ -202,6 +222,16 @@ struct Load {
 }
 
 impl Load {
+    fn new(policy: Policy, ask: Arc<dyn Ask>) -> Self {
+        Self {
+            fetcher: Arc::new(Fetcher::new(policy)),
+            ask,
+            cancelled: AtomicBool::new(false),
+            progress: Mutex::new(Instant::now()),
+            changed: Condvar::new(),
+        }
+    }
+
     fn wanted(&self) -> bool {
         !self.cancelled.load(Ordering::SeqCst)
     }
@@ -235,15 +265,30 @@ impl Host for Load {
     }
 }
 
+pub(super) struct Prepared {
+    work: Arc<Load>,
+    ready: Loaded,
+}
+
 struct Loaded {
+    description: decoder::Description,
     relay: Relay,
     duration: Duration,
     sound: bool,
     start: Duration,
 }
 
-fn load(load: &Load, target: &Target, start: Start, outputs: &Outputs) -> Result<Loaded, Reason> {
-    let source = source::load(target, outputs.picture.height, &load.fetcher, load)?;
+fn load(
+    load: &Load,
+    target: &Target,
+    start: Start,
+    outputs: &Outputs,
+    hls: &Hls,
+    profile: Option<Profile>,
+) -> Result<Loaded, Reason> {
+    let source = source::load(target, outputs.picture.height, &load.fetcher, load, hls)?;
+    let requires_sound =
+        matches!(&source, source::Source::Playlists { .. }) && outputs.sound.is_some();
     let relay = Relay::new(load.fetcher.clone(), source).map_err(|_| Reason::Decoder)?;
     let place = |duration: Duration| match start {
         Start::At(position) => position.min(duration),
@@ -260,14 +305,25 @@ fn load(load: &Load, target: &Target, start: Start, outputs: &Outputs) -> Result
     }
     let described = described.ok_or(Reason::Stalled)?;
     load.progress();
-    if !described.pictures {
+    if !described.pictures || (requires_sound && !described.sound) {
         return Err(Reason::Unsupported);
+    }
+    // Check both the asynchronous load and a competing owner's probe
+    // before handing off the relay or opening either output.
+    if let Some(profile) = profile {
+        use crate::output::video::{renderer::Decoder, stats::Codec};
+        if (profile.target().decoder == Decoder::Software || profile.target().color.bt709)
+            && described.codec != Some(Codec::H264)
+        {
+            return Err(Reason::Unsupported);
+        }
     }
     let duration = relay
         .duration()
         .or(described.duration)
         .ok_or(Reason::Unsupported)?;
     Ok(Loaded {
+        description: described,
         start: place(duration),
         sound: described.sound && outputs.sound.is_some(),
         duration,
@@ -275,7 +331,47 @@ fn load(load: &Load, target: &Target, start: Start, outputs: &Outputs) -> Result
     })
 }
 
+/// Probe without opening either output or changing the current player. Keep
+/// the checked relay for commit rather than refetching a different master.
+impl Item {
+    pub fn prepare(
+        &mut self,
+        outputs: Arc<Outputs>,
+        hls: Hls,
+        profile: Option<Profile>,
+        grant_deadline: Instant,
+    ) -> Result<(), Reason> {
+        let work = Arc::new(Load::new(self.policy.clone(), self.ask.clone()));
+        let probe = work.clone();
+        let (target, start) = (self.target.clone(), self.start);
+        let (tx, rx) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .spawn(move || {
+                let _ = tx.send(load(&probe, &target, start, &outputs, &hls, profile));
+            })
+            .map_err(|_| Reason::Unavailable)?;
+        let limit =
+            Duration::from_secs(2).min(grant_deadline.saturating_duration_since(Instant::now()));
+        match rx.recv_timeout(limit) {
+            Ok(result) => {
+                self.prepared = Some(Prepared {
+                    work,
+                    ready: result?,
+                })
+            }
+            Err(_) => {
+                work.cancel();
+                return Err(Reason::Unavailable);
+            }
+        }
+        Ok(())
+    }
+}
+
 struct Clip {
+    meter: Option<Meter>,
+    gain: gain::Track,
+    video: routing::Video,
     load: Arc<Load>,
     loading: Option<mpsc::Receiver<Result<Loaded, Reason>>>,
     begun: Instant,
@@ -317,6 +413,9 @@ impl Drop for Clip {
 }
 
 struct Engine {
+    observer: Observer,
+    profile: Option<Profile>,
+    hls: Hls,
     outputs: Arc<Outputs>,
     status: Arc<Mutex<Status>>,
     clip: Option<Clip>,
@@ -410,6 +509,12 @@ impl Engine {
                     clip.pending = Some(position);
                     return Ok(());
                 }
+                // A profiled output may have pictures or delayed sound in
+                // its own pipe. Retire both before acknowledging the seek.
+                if self.profile.is_some() {
+                    self.video = None;
+                    self.sound = None;
+                }
                 clip.restart(position);
                 clip.still = true;
                 clip.fruitless = 0;
@@ -426,21 +531,38 @@ impl Engine {
 
     fn load(&mut self, item: Item) -> Result<(), Refusal> {
         self.clip = None;
-        let shared = Arc::new(Load {
-            fetcher: Arc::new(Fetcher::new(item.policy)),
-            ask: item.ask,
-            cancelled: AtomicBool::new(false),
-            progress: Mutex::new(Instant::now()),
-            changed: Condvar::new(),
-        });
+        // A surface can outlive a clip, but its writer and any queued samples
+        // carry the old generation. Reopen both adapters for the new one.
+        self.video = None;
+        self.sound = None;
         let (sender, loading) = mpsc::sync_channel(1);
-        let (work, outputs) = (shared.clone(), self.outputs.clone());
-        thread::Builder::new()
-            .spawn(move || {
-                let _ = sender.send(load(&work, &item.target, item.start, &outputs));
-            })
-            .map_err(|_| Refusal::Broken)?;
+        let shared = if let Some(Prepared { work, ready }) = item.prepared {
+            sender.send(Ok(ready)).map_err(|_| Refusal::Broken)?;
+            // Keep the relay's original progress clock and cancellation handle.
+            work
+        } else {
+            let shared = Arc::new(Load::new(item.policy, item.ask));
+            let hls = self.hls.clone();
+            let profile = self.profile;
+            let (work, outputs) = (shared.clone(), self.outputs.clone());
+            thread::Builder::new()
+                .spawn(move || {
+                    let _ = sender.send(load(
+                        &work,
+                        &item.target,
+                        item.start,
+                        &outputs,
+                        &hls,
+                        profile,
+                    ));
+                })
+                .map_err(|_| Refusal::Broken)?;
+            shared
+        };
         self.clip = Some(Clip {
+            meter: self.profile.map(|p| Meter::new(p, self.observer.clone())),
+            gain: item.gain,
+            video: item.video,
             load: shared,
             loading: Some(loading),
             begun: Instant::now(),
@@ -515,7 +637,8 @@ impl Engine {
             if clip.retry.is_some_and(|at| Instant::now() < at) {
                 return Ok(POLL);
             }
-            clip.start(&self.outputs)?;
+            clip.start(&self.outputs, self.profile)?;
+            self.open_outputs()?;
         }
         self.present(status)
     }
@@ -539,6 +662,9 @@ impl Engine {
                 return Ok(POLL);
             }
         };
+        if let Some(meter) = &clip.meter {
+            meter.source(loaded.description.codec, loaded.description.millifps);
+        }
         clip.loading = None;
         clip.has_sound = loaded.sound;
         clip.relay = Some(loaded.relay);
@@ -553,17 +679,33 @@ impl Engine {
             status.duration = Some(loaded.duration);
             status.position = start;
         });
-        if self.video.is_none() {
-            self.video = Some((self.outputs.video)().map_err(|_| Reason::Output)?);
-        }
+        self.open_outputs()?;
+        // Enable once per item. Reopening writers on seek must preserve gain.
         if loaded.sound
+            && let Some(clip) = &self.clip
+        {
+            clip.gain.enable();
+        }
+        (self.outputs.notice)(Notice::Ready);
+        Ok(Duration::ZERO)
+    }
+
+    fn open_outputs(&mut self) -> Result<(), Reason> {
+        let clip = self.clip.as_ref().ok_or(Reason::Output)?;
+        if self.video.is_none() {
+            self.video = Some(
+                clip.video
+                    .open(&self.outputs.video)
+                    .map_err(|_| Reason::Output)?,
+            );
+        }
+        if clip.has_sound
             && self.sound.is_none()
             && let Some(open) = &self.outputs.sound
         {
             self.sound = Some(open().map_err(|_| Reason::Output)?);
         }
-        (self.outputs.notice)(Notice::Ready);
-        Ok(Duration::ZERO)
+        Ok(())
     }
 
     fn present(&mut self, status: Status) -> Result<Duration, Reason> {
@@ -669,7 +811,11 @@ impl Engine {
         }
         if let Some(picture) = decoder.picture() {
             match video.write(&picture) {
-                Ok(count) if count == picture.len() => {}
+                Ok(count) if count == picture.len() => {
+                    if let (Some(meter), Some(profile)) = (&clip.meter, self.profile) {
+                        meter.picture(self.outputs.picture, profile.target().decoder);
+                    }
+                }
                 // Part of a picture would shift every later one.
                 Ok(_) => return Err(Reason::Output),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -709,7 +855,9 @@ impl Engine {
             }
             clip.written += wanted as u64;
             if !bytes.is_empty() {
-                sound.write_all(&bytes).map_err(|_| Reason::Output)?;
+                clip.gain
+                    .write(sound, &mut bytes)
+                    .map_err(|_| Reason::Output)?;
             }
         }
         let position = clip.origin + at(clip.shown - 1);
@@ -743,10 +891,16 @@ impl Clip {
         self.trial = true;
     }
 
-    fn start(&mut self, outputs: &Outputs) -> Result<(), Reason> {
+    fn start(&mut self, outputs: &Outputs, profile: Option<Profile>) -> Result<(), Reason> {
         let relay = self.relay.as_ref().ok_or(Reason::Decoder)?;
         let input = relay.begin(self.origin);
-        let decoder = Decoder::start(&outputs.decoder, &input, outputs.picture, self.has_sound);
+        let decoder = Decoder::start(
+            &outputs.decoder,
+            &input,
+            outputs.picture,
+            self.has_sound,
+            profile,
+        );
         self.decoder = Some(decoder.map_err(|_| Reason::Decoder)?);
         Ok(())
     }

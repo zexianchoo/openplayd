@@ -16,4 +16,4 @@ Add reusable playback policies to the Rust library with explicit CLI selection. 
 
 ## Impact
 
-[Parent M13 and T13](tasks.md). Related: [sessions #4](https://github.com/zexianchoo/openplayd/issues/4), [video #6](https://github.com/zexianchoo/openplayd/issues/6), [HLS #7](https://github.com/zexianchoo/openplayd/issues/7) and [mirroring #21](https://github.com/zexianchoo/openplayd/issues/21). Proposed only. No default network or desktop action.
+[Parent M13 and T13](tasks.md). Related: [sessions #4](https://github.com/zexianchoo/openplayd/issues/4), [video #6](https://github.com/zexianchoo/openplayd/issues/6), [HLS #7](https://github.com/zexianchoo/openplayd/issues/7) and [mirroring #21](https://github.com/zexianchoo/openplayd/issues/21). See [local implementation evidence and remaining gates](evidence.md). No default network or desktop action.

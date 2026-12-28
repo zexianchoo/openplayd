@@ -23,5 +23,10 @@ The receiver SHALL acknowledge a volume change only after the audio path accepts
 - **WHEN** an update is rejected or times out
 - **THEN** the sender receives failure and a late completion cannot change another session's output
 
+#### Scenario: Parameter availability and block boundaries
+- **WHEN** a paired mirror session queries before its configured audio stream opens
+- **THEN** it can read the starting level but cannot write until the audio sink has opened
+- **AND** a disabled output reports unavailable, a malformed write does not end playback and each complete subsequent PCM block uses one accepted level
+
 #### Verification
 For [11.4](../../tasks.md), send paired loopback `SET_PARAMETER` and `GET_PARAMETER` requests against a known non-clipping PCM ramp and memory sink. Compare settled samples to the input times `10^(effective dB/20)` within one integer sample unit. Require silence for mute and the zero slider position, and unchanged samples at unity. Use [13.2](../../../configure-media-output/specs/session-gain-curve/spec.md) for the position mapping and ceiling. Include rapid alternating requests, an unavailable sink and two owners. Under T10, use the iPhone and Mac volume controls separately at a safe master level on each route. Verify actual attenuation, mute, readback and unchanged system volume. Record absent sender commands as unverified, not a pass.

@@ -52,6 +52,9 @@ pub enum Packet {
         sps: Vec<u8>,
         annex_b: Vec<u8>,
     },
+    /// Small clear performance report. Never interpret as media or trust
+    /// it for scheduling. Oversized reports stay opaque.
+    Performance(Vec<u8>),
     Other,
 }
 
@@ -139,6 +142,7 @@ impl SealedVideo {
                     sps: config.sps,
                 }
             }
+            _ if aad.get(4) == Some(&5) && msg.len() <= 512 => Packet::Performance(msg.to_vec()),
             _ => Packet::Other,
         }))
     }

@@ -1,7 +1,10 @@
 //! Shows mirrored H.264 or decoded pictures in an `ffplay` window and plays sound
 //! with a second `ffplay`, one of each at a time. Writes only queue, so a stalled
 //! player cannot block teardown.
-use crate::media::eld;
+use crate::{
+    media::eld,
+    output::video::{Profile, Route},
+};
 use std::{
     ffi::{OsStr, OsString},
     io::{self, Read, Write},
@@ -84,6 +87,7 @@ enum Media {
 /// A player program that has been found to run.
 pub struct Player {
     program: OsString,
+    profile: Option<Profile>,
     media: Media,
     /// The sound output. `None` is the system's default.
     device: Option<OsString>,
@@ -105,6 +109,7 @@ impl Player {
         }
         Ok(Self {
             program,
+            profile: None,
             media: Media::Video,
             device: None,
             busy: Arc::default(),
@@ -116,6 +121,7 @@ impl Player {
     pub fn for_pictures(&self, picture: crate::direct::Picture) -> Self {
         Self {
             program: self.program.clone(),
+            profile: None,
             media: Media::Pictures {
                 width: picture.width,
                 height: picture.height,
@@ -130,6 +136,7 @@ impl Player {
     pub fn for_sound(&self, device: Option<OsString>) -> Self {
         Self {
             program: self.program.clone(),
+            profile: None,
             media: Media::Sound,
             device,
             busy: Arc::default(),
@@ -213,6 +220,149 @@ impl Player {
         command
     }
 
+    /// Verify the executable's advertised software components without opening
+    /// a display. A listing is not proof a frame has been presented.
+    pub fn check_video(
+        &self,
+        profile: Profile,
+    ) -> Result<(), crate::output::video::renderer::Stage> {
+        use crate::output::video::renderer::{Decoder, Stage};
+        let target = profile.target();
+        if (target.decoder == Decoder::Software || profile.route() == Route::Mirror)
+            && !self.lists("-decoders", &["h264"])
+        {
+            return Err(Stage::Decoder);
+        }
+        let mut filters = vec!["scale", "format", "setsar"];
+        if target.color.bt709 {
+            filters.push("setparams");
+        }
+        if target.transform.horizontal
+            || target.transform.rotation == crate::output::video::Rotation::HalfTurn
+        {
+            filters.push("hflip");
+        }
+        if target.transform.vertical
+            || target.transform.rotation == crate::output::video::Rotation::HalfTurn
+        {
+            filters.push("vflip");
+        }
+        if matches!(
+            target.transform.rotation,
+            crate::output::video::Rotation::Clockwise
+                | crate::output::video::Rotation::CounterClockwise
+        ) {
+            filters.push("transpose");
+        }
+        filters.push(if target.transform.crop { "crop" } else { "pad" });
+        if profile.route() == Route::Direct {
+            filters.push("fps");
+            if target.delay_ms > 0 {
+                filters.push("adelay");
+            }
+            if target.delay_ms < 0 {
+                filters.extend(["atrim", "asetpts"]);
+            }
+        }
+        if !self.lists("-filters", &filters) {
+            return Err(Stage::Converter);
+        }
+        Ok(())
+    }
+
+    /// The direct decoder handles geometry. Check the separate raw-picture
+    /// player for the requested presentation filters too.
+    #[cfg(feature = "direct")]
+    pub fn check_picture_player(
+        &self,
+        profile: Profile,
+    ) -> Result<(), crate::output::video::renderer::Stage> {
+        use crate::output::video::renderer::{Rgb, Stage};
+        let color = profile.target().color;
+        let mut filters = vec!["setpts"];
+        if color.bt709 {
+            filters.push("setparams");
+        }
+        if color.rgb == Rgb::Full {
+            filters.extend(["scale", "format"]);
+        }
+        if !self.lists("-filters", &filters) {
+            return Err(Stage::Converter);
+        }
+        Ok(())
+    }
+
+    fn lists(&self, option: &str, names: &[&str]) -> bool {
+        const LIMIT: u64 = 256 * 1024;
+        let Ok(mut child) = Command::new(&self.program)
+            .args(["-hide_banner", option])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        let pipe = child.stdout.take();
+        let (send, receive) = mpsc::sync_channel(1);
+        let reader = thread::Builder::new().spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(pipe) = pipe
+                && pipe.take(LIMIT).read_to_end(&mut bytes).is_ok()
+            {
+                let _ = send.send(bytes);
+            }
+        });
+        let end = Instant::now() + CHECK_LIMIT;
+        let success = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.success(),
+                Ok(None) if reader.is_ok() && Instant::now() < end => {
+                    thread::sleep(Duration::from_millis(10))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+            }
+        };
+        if !success {
+            return false;
+        }
+        let Ok(bytes) = receive.recv_timeout(end.saturating_duration_since(Instant::now())) else {
+            return false;
+        };
+        if bytes.len() >= LIMIT as usize {
+            return false;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        names.iter().all(|&name| {
+            text.lines()
+                .any(|line| line.split_ascii_whitespace().nth(1) == Some(name))
+        })
+    }
+
+    /// Configure video only. Raw pictures have already been transformed by the decoder.
+    pub fn with_profile(mut self, profile: Profile) -> io::Result<Self> {
+        // Validate the existing selection, never negotiate another fallback
+        // after the receiver has committed to its mirror description.
+        let mut selected = profile.target();
+        selected.refresh_hz = profile.selected_hz();
+        selected
+            .resolve(profile.route(), crate::output::video::Capabilities::PLAYER)
+            .map_err(|_| io::ErrorKind::Unsupported)?;
+        match (self.media, profile.route()) {
+            (Media::Video, Route::Mirror) => (),
+            #[cfg(feature = "direct")]
+            (Media::Pictures { width, height }, Route::Direct)
+                if (width, height) == (profile.target().width, profile.target().height) => {}
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        }
+        self.profile = Some(profile);
+        Ok(self)
+    }
+
     /// Starts the program. Fails while another one from this player is open.
     pub fn open(&self) -> io::Result<Window> {
         if self.busy.swap(true, Ordering::SeqCst) {
@@ -226,6 +376,13 @@ impl Player {
             Media::Pictures { width, height } => {
                 &format!("-video_size {width}x{height} {PICTURE_ARGS}")
             }
+        };
+        let configured;
+        let args = if let Some(profile) = self.profile {
+            configured = video_args(args, profile);
+            &configured
+        } else {
+            args
         };
         let mut child = self.command(args, self.device.as_deref()).spawn()?;
         let pipe = child.stdin.take();
@@ -260,6 +417,28 @@ impl Player {
     }
 }
 
+fn video_args(args: &str, profile: Profile) -> String {
+    let target = profile.target();
+    let args = args.replace(
+        "-x 960 -y 540",
+        &format!("-x {} -y {}", target.width, target.height),
+    );
+    let mut filters = String::new();
+    let mut args = args;
+    if target.fullscreen {
+        args.insert_str(0, "-fs ");
+    }
+    if profile.route() == Route::Mirror {
+        filters.push_str(&profile.geometry());
+        filters.push(',');
+        if target.decoder == crate::output::video::renderer::Decoder::Software {
+            args.insert_str(0, "-vcodec h264 ");
+        }
+    }
+    filters.push_str(profile.color_filter());
+    args.replace("-vf setpts", &format!("-vf {filters}setpts"))
+}
+
 /// A WAV header for a stream of unknown length.
 fn wav_header() -> [u8; 44] {
     let frame = eld::CHANNELS * 2;
@@ -290,6 +469,24 @@ pub struct Window {
     worker: Option<JoinHandle<()>>,
     /// Shared with the worker. Another window cannot open until both are done.
     _claim: Arc<Claim>,
+}
+
+#[cfg(feature = "discovery")]
+impl Window {
+    /// Standalone lossless audio treats a full queue as failure. Only this
+    /// writer can add bytes, so the worker can only make more space here.
+    pub(crate) fn write_lossless(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.flush()?;
+        if self
+            .queued
+            .load(Ordering::SeqCst)
+            .saturating_add(bytes.len())
+            > SOUND_LIMIT
+        {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.write_all(bytes)
+    }
 }
 
 impl Write for Window {
@@ -391,6 +588,72 @@ mod tests {
     }
 
     #[test]
+    fn high_refresh_player_checks_selected_target_without_changing_frame_arguments() {
+        use crate::output::video::Capabilities;
+        let mut target = Profile::MIRROR.target();
+        target.refresh_hz = 240;
+        let software = target
+            .resolve_display(Route::Mirror, Capabilities::PLAYER, &[60])
+            .unwrap();
+        let other = target
+            .resolve(
+                Route::Mirror,
+                Capabilities {
+                    refresh_hz: 240,
+                    ..Capabilities::PLAYER
+                },
+            )
+            .unwrap();
+        let stub = Script::new("no-display", "exit 0");
+        assert!(stub.player().with_profile(software).is_ok());
+        assert!(stub.player().with_profile(other).is_err());
+        assert_eq!(
+            video_args(ARGS, software),
+            video_args(ARGS, Profile::MIRROR)
+        );
+    }
+
+    #[test]
+    fn profile_window_flags_do_not_apply_to_sound_or_overscan() {
+        use crate::output::video::Capabilities;
+        let mut target = Profile::MIRROR.target();
+        target.overscan = true;
+        let window = target.resolve(Route::Mirror, Capabilities::PLAYER).unwrap();
+        let args = video_args(ARGS, window);
+        assert!(!args.contains("-fs") && !args.contains("crop="));
+        target.fullscreen = true;
+        let fullscreen = target.resolve(Route::Mirror, Capabilities::PLAYER).unwrap();
+        assert_eq!(video_args(ARGS, fullscreen), format!("-fs {args}"));
+        assert!(!SOUND_ARGS.contains("-fs"));
+    }
+
+    #[test]
+    fn forced_decoder_never_falls_back_or_reaches_the_sound_player() {
+        use crate::output::video::{
+            Capabilities,
+            renderer::{Decoder, Stage},
+        };
+        let mut target = Profile::MIRROR.target();
+        target.decoder = Decoder::Software;
+        let profile = target.resolve(Route::Mirror, Capabilities::PLAYER).unwrap();
+        let missing = Script::new("no-h264", "echo 'V..... h264_other'");
+        assert_eq!(missing.player().check_video(profile), Err(Stage::Decoder));
+        let lacks_scale = Script::new("no-scale", "echo 'V..... h264'");
+        assert_eq!(
+            lacks_scale.player().check_video(profile),
+            Err(Stage::Converter)
+        );
+        let ready = Script::new(
+            "complete",
+            "for name in h264 scale format setsar pad; do echo ... $name; done",
+        );
+        let player = ready.player();
+        assert_eq!(player.check_video(profile), Ok(()));
+        assert!(player.for_sound(None).with_profile(profile).is_err());
+        assert!(video_args(ARGS, profile).contains("-vcodec h264"));
+    }
+
+    #[test]
     fn a_missing_or_failing_player_is_refused_at_startup() {
         assert!(Player::find("/nonexistent/openplayd-player").is_err());
         assert!(Player::find("false").is_err());
@@ -425,6 +688,18 @@ mod tests {
         assert!(sound.queued.load(Ordering::SeqCst) <= SOUND_LIMIT);
         drop(sound);
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(feature = "discovery")]
+    #[test]
+    fn music_backpressure_is_not_acknowledged_as_lossless() {
+        let script = Script::new("music-full", "exec sleep 60");
+        let player = script.player().for_sound(None);
+        let mut sound = player.open().unwrap();
+        let failure = (0..1000).find_map(|_| sound.write_lossless(&[0; 1408]).err());
+        assert_eq!(failure.unwrap().kind(), io::ErrorKind::WouldBlock);
+        drop(sound);
+        drop(player.open().unwrap());
     }
 
     /// Found by QA: a queue that was full when the player exited never drained,

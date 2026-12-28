@@ -243,6 +243,13 @@ fn supported_transport(value: &str) -> bool {
     unicast && channels
 }
 
+fn respond(to: &mut impl Write, status: &str, seq: &str, extra: &str) -> io::Result<()> {
+    // A publisher may close immediately after TEARDOWN. Don't make a separate
+    // socket write for each format fragment. Still fail on any actual I/O error.
+    let response = format!("RTSP/1.0 {status}\r\nCSeq: {seq}\r\n{extra}Content-Length: 0\r\n\r\n");
+    to.write_all(response.as_bytes())
+}
+
 /// Receive one clear stream over interleaved RTSP on an explicit loopback socket.
 pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> io::Result<()> {
     if !socket.local_addr()?.ip().is_loopback() || !socket.peer_addr()?.ip().is_loopback() {
@@ -392,11 +399,7 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
         if setup {
             extra.push_str(&format!("Session: {name}\r\n"));
         }
-        write!(
-            reply,
-            "RTSP/1.0 {status}\r\nCSeq: {}\r\n{extra}Content-Length: 0\r\n\r\n",
-            request.seq
-        )?;
+        respond(&mut reply, status, request.seq, &extra)?;
         if status != "200 OK" {
             return Err(invalid());
         }
@@ -409,4 +412,34 @@ pub fn receive(socket: TcpStream, profile: Profile, output: &mut dyn Write) -> i
         return Err(invalid());
     }
     Ok(())
+}
+
+#[test]
+fn teardown_submits_a_complete_reply_and_propagates_short_write_failure() {
+    // The publisher closes as soon as it sees the first bytes of our reply.
+    struct LastWrite(usize, Vec<u8>);
+    impl Write for LastWrite {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if !self.1.is_empty() {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            self.1.extend_from_slice(&bytes[..bytes.len().min(self.0)]);
+            Ok(self.1.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let send = |out: &mut LastWrite| respond(out, "200 OK", "0004", "Session: 1234\r\n");
+    let mut short = LastWrite(4, vec![]);
+    assert_eq!(
+        send(&mut short).unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
+    let mut full = LastWrite(1024, vec![]);
+    send(&mut full).unwrap();
+    assert_eq!(
+        full.1,
+        b"RTSP/1.0 200 OK\r\nCSeq: 0004\r\nSession: 1234\r\nContent-Length: 0\r\n\r\n"
+    );
 }

@@ -14,6 +14,11 @@ Standalone ALAC synchronization to client video (`-async`, default off) and mirr
 - **WHEN** a mirror session selects a named audio sink and suppresses video
 - **THEN** the receiver requests a maximum of 1 fps, opens no window and delivers sound without waiting for a displayed picture
 
+#### Scenario: Explicit headless modes
+- **WHEN** both null outputs are selected
+- **THEN** the receiver consumes media without selecting a device or a window, retaining the normal mirror clock and frame request
+- **AND** selecting suppressed video instead requests at most one mirror fps and disables the picture wait
+
 #### Scenario: Invalid timing or missing sink
 - **WHEN** latency exceeds 10 seconds, an offset is ±1000 ms or a named sink is absent
 - **THEN** setup fails before playback without opening a substitute device

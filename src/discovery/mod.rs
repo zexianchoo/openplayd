@@ -86,7 +86,10 @@ fn unavailable() -> io::Error {
     )
 }
 
-fn requested(advertise: bool, bind: Option<SocketAddr>) -> io::Result<Option<SocketAddr>> {
+pub(crate) fn requested(
+    advertise: bool,
+    bind: Option<SocketAddr>,
+) -> io::Result<Option<SocketAddr>> {
     let addr = match (advertise, bind) {
         (false, None) => return Ok(None),
         (true, Some(addr)) => addr,

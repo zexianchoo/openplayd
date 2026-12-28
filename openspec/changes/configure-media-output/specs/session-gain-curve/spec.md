@@ -14,6 +14,11 @@ Initial zero SHALL mean -144 dB mute. Other initial fractions map linearly from 
 - **WHEN** a new session starts at 0.5 with default range and taper
 - **THEN** its initial sender level is -15 dB, effective gain is -10 dB and mute yields zero samples without changing the host mixer
 
+#### Scenario: Positive endpoint cannot boost the output
+- **WHEN** the operator chooses -40:6 and the sender selects full position
+- **THEN** readback and output are limited to the configured ceiling, at most 0 dB
+- **AND** the public sender position remains available independently of the effective level
+
 #### Scenario: Invalid range
 - **WHEN** low equals high, a level is nonfinite or initial fraction exceeds one
 - **THEN** reject the settings without changing an active session

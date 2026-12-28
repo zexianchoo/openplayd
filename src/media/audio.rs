@@ -171,4 +171,11 @@ impl<'a, S: AudioSink> Audio<'a, S> {
         self.queue = Jitter::default();
         self.timeline = Timeline::default();
     }
+
+    /// As `flush`, but the sender has already named the first sequence.
+    /// It can now arrive out of order, or be counted as lost at deadline.
+    pub fn flush_from(&mut self, sequence: u16) {
+        self.flush();
+        self.queue.expect(sequence);
+    }
 }

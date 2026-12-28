@@ -731,7 +731,9 @@ mod tests {
         }
         text.push_str("#EXT-X-ENDLIST\n");
         let base = origin.target("/index.m3u8");
-        let Playlist::Media(video) = playlist::parse(text.as_bytes(), &base, 1080).unwrap() else {
+        let Playlist::Media(video) =
+            playlist::parse(text.as_bytes(), &base, 1080, &Default::default()).unwrap()
+        else {
             panic!("a media playlist");
         };
         Source::Playlists { video, sound: None }

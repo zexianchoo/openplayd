@@ -1,6 +1,7 @@
 //! Native admission: joins the bounded wire contract, the pairing provider and
-//! the session registry. Media routes exist only with [`Receiver::with_mirroring`]
-//! and [`Receiver::with_direct`].
+//! the session registry. Each media route requires a separate opt-in.
+#[cfg(feature = "mirroring")]
+use crate::output::video::{self, Profile};
 use crate::{
     auth::native::{NativeProvider, Pairing, Requests},
     control::native::{Accepts, Decoder, MediaType, Reject, Request, Response, Route, Status},
@@ -26,15 +27,34 @@ const CLOSE_POLL: Duration = Duration::from_secs(1);
 #[cfg(feature = "direct")]
 const EVENT_POLL: Duration = Duration::from_millis(20);
 
+#[cfg(feature = "mirroring")]
+use crate::session::{
+    feedback::FeedbackTimeout,
+    ownership::{OutputGate, Ownership},
+};
+
 /// One pairing identity shared by every connection of this process.
 pub struct Receiver {
+    #[cfg(feature = "mirroring")]
+    output_gate: OutputGate,
     pairing: Pairing,
     origin: Instant,
     auth_timeout: Duration,
-    grant_lifetime: Duration,
     show_pin: Box<dyn Fn(&str) + Send + Sync>,
     #[cfg(feature = "mirroring")]
     mirror: Option<crate::mirror::Outputs>,
+    #[cfg(feature = "mirroring")]
+    gain: crate::output::gain::Settings,
+    #[cfg(feature = "mirroring")]
+    routing: crate::output::routing::Routing,
+    #[cfg(feature = "mirroring")]
+    music: Option<crate::music::Stage>,
+    #[cfg(all(unix, feature = "mirroring"))]
+    exports: Option<crate::export::Exports>,
+    #[cfg(feature = "mirroring")]
+    mirror_profile: Profile,
+    #[cfg(feature = "mirroring")]
+    video_observer: video::stats::session::Observer,
     #[cfg(feature = "direct")]
     direct: Option<crate::direct::Stage>,
 }
@@ -69,6 +89,13 @@ impl Receiver {
         Self::with_limits(AUTH_TIMEOUT, GRANT_LIFETIME, show_pin)
     }
 
+    /// Select the protected identity before calling `identity` or binding.
+    /// Keep a clone of `store` for local listing and revocation.
+    pub fn with_trust(mut self, store: crate::auth::trust::Store) -> Self {
+        self.pairing = self.pairing.with_trust(store);
+        self
+    }
+
     /// As [`Receiver::new`], with shorter limits. Longer ones are capped at its
     /// defaults.
     pub fn with_limits(
@@ -79,33 +106,172 @@ impl Receiver {
         let auth_timeout = auth_timeout.min(AUTH_TIMEOUT);
         let grant_lifetime = grant_lifetime.min(GRANT_LIFETIME);
         Self {
+            #[cfg(feature = "mirroring")]
+            output_gate: OutputGate::new(Ownership::Hold),
             pairing: Pairing::new(grant_lifetime).describe(FEATURES, MODEL),
             origin: Instant::now(),
             auth_timeout,
-            grant_lifetime,
             show_pin: Box::new(show_pin),
             #[cfg(feature = "mirroring")]
             mirror: None,
+            #[cfg(feature = "mirroring")]
+            gain: Default::default(),
+            #[cfg(feature = "mirroring")]
+            routing: Default::default(),
+            #[cfg(feature = "mirroring")]
+            music: None,
+            #[cfg(all(unix, feature = "mirroring"))]
+            exports: None,
+            #[cfg(feature = "mirroring")]
+            mirror_profile: Profile::MIRROR,
+            #[cfg(feature = "mirroring")]
+            video_observer: Default::default(),
             #[cfg(feature = "direct")]
             direct: None,
         }
+    }
+
+    /// Supply a receiver-local gate shared with a supporting desktop backend.
+    /// This replaces both ownership and feedback settings. Call last when
+    /// configuring those policies, before serving any connection.
+    #[cfg(feature = "mirroring")]
+    pub fn with_output_gate(mut self, gate: OutputGate) -> Self {
+        self.output_gate = gate;
+        self
+    }
+
+    /// Serialize output ownership across all media routes. Hold is the default.
+    #[cfg(feature = "mirroring")]
+    pub fn with_ownership(mut self, policy: Ownership) -> Self {
+        self.output_gate = OutputGate::with_timeout(policy, self.output_gate.timeout());
+        self
+    }
+
+    /// Opt in to sender feedback expiry. Use FeedbackTimeout::default() for
+    /// the 15 second compatibility setting. Other deadlines are independent.
+    #[cfg(feature = "mirroring")]
+    pub fn with_feedback_timeout(mut self, timeout: FeedbackTimeout) -> Self {
+        self.output_gate = OutputGate::with_timeout(self.output_gate.policy(), timeout);
+        self
+    }
+
+    /// Choose picture presentation and audio clocks independently. The
+    /// reported latency never shifts a deadline.
+    #[cfg(feature = "mirroring")]
+    pub fn with_routing(mut self, routing: crate::output::routing::Routing) -> Self {
+        self.routing = routing;
+        self
+    }
+
+    /// Set the starting level and limiter for each new audio owner.
+    #[cfg(feature = "mirroring")]
+    pub fn with_gain(mut self, settings: crate::output::gain::Settings) -> Self {
+        self.gain = settings;
+        self
     }
 
     /// Lets a paired sender start screen video, and sound if that has an output.
     /// Experimental. Advertises exactly those, and shortens PINs.
     #[cfg(feature = "mirroring")]
     pub fn with_mirroring(mut self, outputs: crate::mirror::Outputs) -> Self {
+        self.mirror_profile = Profile::MIRROR;
         self.mirror = Some(outputs);
         let features = self.features();
         self.pairing = self.pairing.describe(features, MODEL).with_short_pin();
         self
     }
 
+    /// Enables standalone realtime ALAC only after the selected sink and
+    /// decoder pass validation. Does not enable mirroring or buffered audio.
+    #[cfg(feature = "mirroring")]
+    pub fn with_music(mut self, output: crate::music::Output) -> io::Result<Self> {
+        self.music = Some(crate::music::Stage::new(output)?);
+        let features = self.features();
+        self.pairing = self.pairing.describe(features, MODEL).with_short_pin();
+        Ok(self)
+    }
+
+    /// Operator consent for owned, clear mirror sessions only. No direct playback tap.
+    #[cfg(all(unix, feature = "mirroring"))]
+    pub fn with_exports(mut self, exports: crate::export::Exports) -> Self {
+        self.exports = Some(exports);
+        self
+    }
+
+    /// Install one nonblocking observer, before serving. Emits a summary
+    /// at mirror stream close or when a profiled direct item is retired.
+    /// Returns false rather than silently replacing an earlier observer.
+    #[cfg(feature = "mirroring")]
+    pub fn observe_video(
+        &self,
+        observe: impl Fn(video::stats::Report) + Send + Sync + 'static,
+    ) -> bool {
+        self.video_observer.set(Box::new(observe)).is_ok()
+    }
+
+    /// As [Self::with_mirroring], for a profile checked against the host's output.
+    #[cfg(feature = "mirroring")]
+    pub fn with_mirror_profile(
+        self,
+        outputs: crate::mirror::Outputs,
+        profile: Profile,
+    ) -> Result<Self, video::Error> {
+        if profile.route() != video::Route::Mirror {
+            return Err(video::Error::Route);
+        }
+        let mut receiver = self.with_mirroring(outputs);
+        receiver.mirror_profile = profile;
+        Ok(receiver)
+    }
+
     /// Lets a paired sender play videos by URL. Experimental. Advertises exactly
     /// that, shortens PINs and remembers paired senders until the process ends.
     #[cfg(feature = "direct")]
-    pub fn with_direct(mut self, outputs: crate::direct::Outputs) -> Self {
-        self.direct = Some(crate::direct::Stage::new(outputs));
+    pub fn with_direct(self, outputs: crate::direct::Outputs) -> Self {
+        self.with_direct_hls(outputs, Default::default())
+    }
+
+    /// As [Self::with_direct], with receiver-local audio preferences for every master.
+    #[cfg(feature = "direct")]
+    pub fn with_direct_hls(self, outputs: crate::direct::Outputs, hls: crate::direct::Hls) -> Self {
+        self.install_direct(outputs, hls, None)
+    }
+    #[cfg(feature = "direct")]
+    pub fn with_direct_profile(
+        self,
+        outputs: crate::direct::Outputs,
+        profile: Profile,
+    ) -> Result<Self, video::Error> {
+        self.with_direct_hls_profile(outputs, Default::default(), profile)
+    }
+    /// Route-checked direct playout. A sink expecting different raw frame
+    /// boundaries cannot safely receive the chosen profile.
+    #[cfg(feature = "direct")]
+    pub fn with_direct_hls_profile(
+        self,
+        outputs: crate::direct::Outputs,
+        hls: crate::direct::Hls,
+        profile: Profile,
+    ) -> Result<Self, video::Error> {
+        if outputs.picture != profile.picture()? {
+            return Err(video::Error::Dimensions);
+        }
+        Ok(self.install_direct(outputs, hls, Some(profile)))
+    }
+
+    #[cfg(feature = "direct")]
+    fn install_direct(
+        mut self,
+        outputs: crate::direct::Outputs,
+        hls: crate::direct::Hls,
+        profile: Option<Profile>,
+    ) -> Self {
+        self.direct = Some(crate::direct::Stage::new(
+            outputs,
+            hls,
+            profile,
+            self.video_observer.clone(),
+        ));
         let features = self.features();
         self.pairing = self
             .pairing
@@ -119,6 +285,9 @@ impl Receiver {
     #[cfg(feature = "mirroring")]
     fn features(&self) -> u64 {
         let mut features = FEATURES;
+        if self.music.is_some() {
+            features |= crate::discovery::native::MUSIC_FEATURES;
+        }
         if let Some(outputs) = &self.mirror {
             features |= mirror_features(outputs);
         }
@@ -152,6 +321,7 @@ impl Receiver {
     /// Serves one connection until it closes, is denied or its grant expires.
     /// Every return path drops the registry, which cancels the attempt.
     pub fn serve(&self, socket: TcpStream) -> io::Result<()> {
+        self.pairing.refresh_trust().map_err(|_| denied())?;
         let (provider, requests) = self.pairing.attempt(socket.peer_addr()?.ip());
         let mut sessions = Sessions::new(1, self.auth_timeout);
         let started = self.now();
@@ -217,7 +387,7 @@ impl Receiver {
                 (reply.channel, reply.keys, reply.controller)
             {
                 // The registry decides before the sender learns it succeeded.
-                sessions.advance_to(now).map_err(|_| denied())?;
+                sessions.advance_to(self.now()).map_err(|_| denied())?;
                 if sessions.state(id) != Some(State::Ready) {
                     return Err(denied());
                 }
@@ -238,15 +408,22 @@ impl Receiver {
         }
     }
 
-    /// Keeps an authorized control channel open. Without mirroring or direct
-    /// playback only `/info` has a handler. Every return path drops both sessions.
+    /// Every return path releases the media resources and registry grant.
     fn authorized(
         &self,
         verified: Verified,
         sessions: &mut Sessions,
         id: &SessionId,
     ) -> io::Result<()> {
-        let expiry = self.now() + self.grant_lifetime;
+        let expiry = sessions.grant_deadline(id).ok_or_else(denied)?;
+        #[cfg(feature = "mirroring")]
+        let grant_deadline = self.origin + expiry;
+        // A slow reader must not hold revoked media open for REQUEST_LIMIT.
+        let write_limit = if self.pairing.revocable() {
+            CLOSE_POLL
+        } else {
+            REQUEST_LIMIT
+        };
         let Verified {
             mut socket,
             mut channel,
@@ -259,7 +436,17 @@ impl Receiver {
             Some(outputs) => {
                 accepts.media = true;
                 let control = socket.try_clone()?;
-                Some(crate::mirror::Session::new(control, verified.keys, outputs))
+                let session = crate::mirror::Session::new(control, verified.keys, outputs)
+                    .with_profile(
+                        self.mirror_profile.routed(self.routing.video),
+                        self.video_observer.clone(),
+                    )
+                    .with_gain(self.gain)
+                    .with_routing(self.routing)
+                    .with_admission(self.output_gate.clone(), grant_deadline);
+                #[cfg(unix)]
+                let session = session.with_exports(self.exports.as_ref());
+                Some(session)
             }
             None => None,
         };
@@ -272,11 +459,52 @@ impl Receiver {
                     http: true,
                 };
                 let (peer, local) = (socket.peer_addr()?, socket.local_addr()?);
-                Some(stage.join(verified.controller, peer, local))
+                Some(
+                    stage
+                        .join(
+                            verified.controller,
+                            peer,
+                            local,
+                            self.output_gate.clone(),
+                            socket.try_clone()?,
+                            grant_deadline,
+                        )
+                        .with_output(self.gain, self.routing.video),
+                )
             }
             None => None,
         };
+        // Re-evaluate on every request and read, including early wakeups from
+        // a deadline that has since been renewed or replaced.
+        #[cfg(feature = "mirroring")]
+        let deadline_for = |control: &TcpStream, feedback| -> io::Result<Duration> {
+            let deadline = self
+                .output_gate
+                .feedback_deadline(control, Instant::now(), feedback)
+                .map_err(|_| io::ErrorKind::TimedOut)?;
+            Ok(deadline.map_or(expiry, |d| {
+                expiry.min(d.saturating_duration_since(self.origin))
+            }))
+        };
+        #[cfg(not(feature = "mirroring"))]
+        let deadline_for = |_: &TcpStream, _: bool| -> io::Result<Duration> { Ok(expiry) };
+        #[cfg(feature = "mirroring")]
+        let music_clock = crate::media::VirtualClock::default();
+        #[cfg(feature = "mirroring")]
+        let mut music = self.music.as_ref().map(|stage| {
+            accepts.media = true;
+            crate::music::Session::new(stage, &music_clock, self.output_gate.clone())
+                .with_output(self.gain, self.routing.music)
+        });
         let mut decoder = Decoder::accepting(accepts);
+        #[cfg(all(unix, feature = "mirroring"))]
+        {
+            decoder.capture_control = mirror.is_some()
+                && self
+                    .exports
+                    .as_ref()
+                    .is_some_and(crate::export::Exports::exports_control);
+        }
         let mut chunk = [0; 4096];
         let mut started: Option<Duration> = None;
         loop {
@@ -284,8 +512,9 @@ impl Receiver {
             self.check_grant(sessions, id)?;
             #[cfg(feature = "direct")]
             while let Some(event) = direct.as_ref().and_then(crate::direct::Session::outgoing) {
+                self.check_grant(sessions, id)?;
                 let sealed = channel.seal(&event).map_err(|_| denied())?;
-                let deadline = expiry.min(self.now() + REQUEST_LIMIT);
+                let deadline = deadline_for(&socket, false)?.min(self.now() + write_limit);
                 write_by(&mut socket, &sealed, self.origin + deadline)?;
             }
             // Never format provider errors: open the frame or drop the peer.
@@ -297,13 +526,35 @@ impl Receiver {
                 }
                 decoder.push(&plain);
                 loop {
-                    let (response, echo, close) = match decoder.next_request() {
+                    let next = decoder.next_request();
+                    let feedback =
+                        matches!(&next, Ok(Some(request)) if request.route == Route::Feedback);
+                    if feedback {
+                        self.check_grant(sessions, id)?;
+                    }
+                    deadline_for(&socket, feedback)?;
+                    let (response, echo, close) = match next {
                         Ok(None) => break,
                         Ok(Some(Request {
                             route: Route::Info,
                             echo,
                             ..
                         })) => (self.info()?, echo, false),
+                        #[cfg(feature = "mirroring")]
+                        Ok(Some(request))
+                            if !mirror.as_ref().is_some_and(|m| m.is_engaged())
+                                && music.as_ref().is_some_and(|m| m.claims(&request)) =>
+                        {
+                            self.check_grant(sessions, id)?;
+                            let session = music.as_mut().ok_or_else(denied)?;
+                            let handled =
+                                session.handle(&socket, &request, self.now(), id, grant_deadline);
+                            decoder.music_parameters(session.active());
+                            match handled {
+                                Ok(response) => (response, request.echo, false),
+                                Err(status) => (Response::empty(status), request.echo, true),
+                            }
+                        }
                         #[cfg(feature = "direct")]
                         Ok(Some(request))
                             if direct.is_some()
@@ -346,7 +597,7 @@ impl Receiver {
                     let sealed = channel
                         .seal(&response.encode(&echo))
                         .map_err(|_| denied())?;
-                    let deadline = expiry.min(self.now() + REQUEST_LIMIT);
+                    let deadline = deadline_for(&socket, false)?.min(self.now() + write_limit);
                     write_by(&mut socket, &sealed, self.origin + deadline)?;
                     // Any bytes left over belong to the next request.
                     started = Some(self.now());
@@ -358,13 +609,22 @@ impl Receiver {
             if channel.buffered() == 0 && decoder.is_empty() {
                 started = None;
             }
-            let limit = started.map_or(expiry, |first| expiry.min(first + REQUEST_LIMIT));
+            let until = deadline_for(&socket, false)?;
+            let limit = started.map_or(until, |first| until.min(first + REQUEST_LIMIT));
             let remaining = limit.saturating_sub(self.now());
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            #[cfg_attr(not(feature = "direct"), expect(unused_mut))]
+            #[cfg_attr(not(feature = "mirroring"), expect(unused_mut))]
             let mut poll = CLOSE_POLL;
+            #[cfg(feature = "mirroring")]
+            if let Some(music) = &mut music {
+                self.check_grant(sessions, id)?;
+                music.poll(self.now())?;
+                if music.active() {
+                    poll = Duration::from_millis(2);
+                }
+            }
             #[cfg(feature = "direct")]
             if direct.as_ref().is_some_and(|d| d.is_reversed()) {
                 poll = EVENT_POLL;
@@ -391,6 +651,7 @@ impl Receiver {
     }
 
     fn check_grant(&self, sessions: &mut Sessions, id: &SessionId) -> io::Result<()> {
+        self.pairing.refresh_trust().map_err(|_| denied())?;
         sessions.advance_to(self.now()).map_err(|_| denied())?;
         if sessions.state(id) != Some(State::Ready) {
             return Err(denied());
@@ -404,10 +665,28 @@ impl Receiver {
         #[cfg(feature = "direct")]
         let shows = shows || self.direct.is_some();
         #[cfg(feature = "mirroring")]
-        let displays = shows.then(crate::mirror::displays);
+        let displays =
+            shows.then(|| crate::mirror::display(self.mirror_profile.routed(self.routing.video)));
         #[cfg(not(feature = "mirroring"))]
         let displays = None;
-        let body = self.pairing.info(&self.identity()?.txt(), displays)?;
+        #[cfg(feature = "mirroring")]
+        let audio = self
+            .mirror
+            .as_ref()
+            .is_some_and(|outputs| outputs.sound.is_some());
+        #[cfg(feature = "direct")]
+        let audio = audio
+            || self
+                .direct
+                .as_ref()
+                .is_some_and(crate::direct::Stage::has_sound);
+        #[cfg(feature = "mirroring")]
+        let latency = audio.then_some(self.routing.latency_micros());
+        #[cfg(not(feature = "mirroring"))]
+        let latency = None;
+        let body = self
+            .pairing
+            .info_with_latency(&self.identity()?.txt(), displays, latency)?;
         Ok(Response::with_body(
             Status::Ok,
             MediaType::BinaryPlist,

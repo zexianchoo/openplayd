@@ -7,4 +7,7 @@
 - [ ] 14.3 [Feedback recovery](specs/feedback-recovery/spec.md): inject missed feedback, stale timers and interrupted input. Measure reconnect and release.
 - [ ] 14.4 [Desktop lifecycle](specs/desktop-lifecycle/spec.md): implement close, retention and inhibition policies and prove cleanup under faults.
 
-Begin 14.1 and the desktop mock independently. Use 14.2 generations in 14.3 and 14.4 before integrating. Record library and CLI results, pinned reference differences and physical observations separately under [T15](../qualify-receiver-e2e/runbook.md). No implementation or qualification yet.
+[Local implementation evidence](evidence.md) covers native HLS, ownership,
+feedback expiry and a fake desktop. Keep the gates open for integration,
+independent comparison and device qualification. Record reference and physical
+observations separately under [T15](../qualify-receiver-e2e/runbook.md).

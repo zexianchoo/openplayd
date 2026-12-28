@@ -2,7 +2,11 @@
 use crate::media::{AudioFrame, AudioSink, video::Format};
 use std::time::Duration;
 
+pub mod gain;
+#[cfg(feature = "artwork")]
+pub mod now_playing;
 mod null;
+pub mod routing;
 pub use null::NullVideo;
 
 /// Fallible output for the paired owner, sharing its video error type.
@@ -70,3 +74,4 @@ pub trait VideoSink {
 pub mod gstreamer;
 #[cfg(feature = "mirroring")]
 pub mod player;
+pub mod video;

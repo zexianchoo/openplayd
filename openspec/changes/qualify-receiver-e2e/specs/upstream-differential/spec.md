@@ -13,3 +13,7 @@ Qualification SHALL map stable upstream options, defaults and implicit sender be
 
 #### Verification
 For [16.3](../../tasks.md), follow [reference comparison](../../runbook.md#reference-comparison). Omit one mapping and change a known output to prove that neither omission nor divergence can pass.
+
+2026-12-28, issues #8, #20 and #21: `python3 -B -m scripts.e2e.reference` checks the local pinned inventory, not a running reference. `python3 -B -m unittest scripts.e2e.test_reference` passed four synthetic controls, including removed mappings, changed observed frame count, wrong pin and unmatched settings. See [record format](../../../../../scripts/e2e/README.md). No paired service or device observation was collected. Full upstream comparison remains open.
+
+`python3 -B -m scripts.e2e.reference --audit macos pairs.json` checks an archived platform snapshot without starting a receiver. On 2026-12-28 an empty array exited 1 and identified 76 not-run cases. Five synthetic reference tests passed, including a complete synthetic Linux snapshot, an omission, a changed exit, duplicate case and mixed binaries. This checks file comparison, not baseline execution or platform support.
