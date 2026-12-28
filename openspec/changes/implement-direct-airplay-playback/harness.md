@@ -26,8 +26,9 @@ counts as late.
 
 In a tree without the direct receiver this route prints `BLOCKED` and exits with 2.
 
-The routes other than the self-test need FFmpeg with libx264. Reference and YouTube also need
-Google Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--runs N` narrow or
+Every route needs Python 3.10 or later. macOS ships 3.9 as `/usr/bin/python3`, which fails. The
+routes other than the self-test need FFmpeg with libx264. Reference and YouTube also need Google
+Chrome and Python Playwright. `--formats mp4|hls`, `--cases NAME` and `--runs N` narrow or
 repeat a run. Nothing opens a window, makes a sound, is advertised or, except for YouTube,
 leaves loopback. The YouTube check is manual, anonymous, saves nothing and refuses to run in CI.
 

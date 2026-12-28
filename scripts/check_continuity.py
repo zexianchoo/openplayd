@@ -2,7 +2,7 @@
 judge the pictures and sound that come out. See docs in openspec/changes/
 implement-direct-airplay-playback/harness.md. No window, sound, LAN or public network.
 
---self-test needs only Python. The rest needs FFmpeg with libx264, and
+--self-test needs only Python 3.10 or later. The rest needs FFmpeg with libx264, and
 --player chrome needs Google Chrome and Playwright. Chrome is a reference that checks
 this harness. Only --player receiver can say anything about openplayd.
 """
