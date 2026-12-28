@@ -5,16 +5,54 @@
 - [x] 1.4 Run feature checks, add operator instructions and record sanitized evidence, limitations and rollback.
 
 ## 2. Local continuity harness
-- [ ] 2.1 Generate numbered moving video with audio markers in ordinary and HLS variants. Provide a loopback fault origin and real receiver/sink driver. No live Mac display, sound or LAN.
+- [x] 2.1 Generate numbered moving video with audio markers in ordinary and HLS variants. Provide a loopback fault origin and real receiver/sink driver. No live Mac display, sound or LAN.
 - [ ] 2.2 Cover the seek matrix and transition failure in `specs/playback-continuity/spec.md`, including latency, rebuffering, frozen output and audio-only advance. Prove positive and negative controls, cleanup and repeatability.
 - [ ] 2.3 Exercise the opt-in YouTube player during playback where feasible. Record the exact route and any blocked steps separately from generated video and the earlier pre-publication relay.
-- [ ] 2.4 Document reproducible commands, bounded offline CI coverage, versions, per-case thresholds and measured results. Do not report mock-only passes as end-to-end.
+- [x] 2.4 Document reproducible commands, bounded offline CI coverage, versions, per-case thresholds and measured results. Do not report mock-only passes as end-to-end.
 
 ## 3. Integration and device gates
-- [ ] 3.1 Run both fixture formats against the integrated receiver, repeat with injected network faults and compare with the healthy baseline. Confirm existing mirror and audio regression suites pass.
+- [x] 3.1 Run both fixture formats against the integrated receiver, repeat with injected network faults and compare with the healthy baseline. Confirm existing mirror and audio regression suites pass.
 - [ ] 3.2 On an authorized idle Dell, verify direct iPhone YouTube and ordinary video separately per `../qualify-youtube-playback/specs/youtube-device/spec.md`. Verify mirroring separately, rollback and record remaining gaps. Do not cut over on local evidence alone.
 
 ## Evidence
+
+**Section 2, December 28, 2026. Simulated sender, loopback server, outputs in memory.** All 38 cases passed, 19 in each format, in one run. Receiver 6212ada in e0d6247, two isolated Ubuntu runners with 4 cores, Rust 1.101.0, FFmpeg 8.0.1, [run 52238709170](https://github.com/zexianchoo/openplayd/actions/runs/52238709170), attempt 1. No result was taken on a busy machine. Commands, cases and limits are in [harness.md](harness.md).
+
+Worst values in milliseconds, MP4 / HLS. Gaps are listed as MP4, then HLS. Limits: 3000 to the first output (5000 after a fault), 2000 for a gap, 150 between sound and picture.
+
+| Case | Result | First output after a seek | Longest gap, pictures / sound | Sound against picture |
+| --- | --- | --- | --- | --- |
+| `control-healthy` | Pass | 102 / 184 | 40 / 40, 40 / 40 | 1 / 16 |
+| `control-pause` | Pass | 93 / 155 | 40 / 40, 40 / 40 | 35 / 51 |
+| `plant-repeat` | Pass | | | |
+| `plant-gap` | Pass | | | |
+| `plant-seek` | Pass | 90 / 147 | 40 / 40, 40 / 40 | 1 / 16 |
+| `plant-silence` | Pass | | | |
+| `journey` | Pass | 102 / 155 | 40 / 40, 40 / 160 | 54 / 121 |
+| `delay` | Pass | 2063 / 2108 | 40 / 40, 40 / 80 | 1 / 16 |
+| `drop` | Pass | 164 / 165 | 40 / 40, 40 / 40 | 93 / 114 |
+| `missing-once` | Pass | 164 / 169 | 40 / 40, 41 / 40 | 98 / 121 |
+| `stall-4s` | Pass | 94 / 151 | 40 / 40, 40 / 80 | 1 / 16 |
+| `throttle` | Pass | 93 / 156 | 40 / 40, 40 / 40 | 1 / 16 |
+| `seek-while-starved` | Pass | 99 / 159 | 40 / 40, 40 / 160 | 1 / 16 |
+| `pause-while-starved` | Pass | 94 / 160 | 40 / 40, 42 / 40 | 1 / 16 |
+| `stop-while-starved` | Pass | 93 / 153 | 40 / 40, 40 / 40 | 1 / 17 |
+| `trickle-back` | Pass | 89 / 151 | 41 / 40, 40 / 80 | 12 / 17 |
+| `trickle-seeks` | Pass | 94 / 151 | 40 / 40, 40 / 40 | 1 / 16 |
+| `failed-replacement` | Pass | 89 / 155 | 40 / 40, 40 / 80 | 49 / 82 |
+| `dead-origin` | Pass | 94 / 150 | 40 / 40, 40 / 40 | 1 / 17 |
+
+- **Freeze detection:** each `plant` case reported the planted fault and no other, with the last advancing picture and sound.
+- **Failures:** a dead server was reported after 12.1 / 12.0 s, a failed next clip after 9.6 s in both formats. The limit is 15 s.
+- **Slow server (`throttle`):** after a seek, no picture came for 10.2 s, until the server was healthy again. The table shows that case's start and its playback after recovery.
+- **Regression:** the mirror, audio and direct playback suites and the self-test passed at e0d6247 on Linux, macOS and Windows, [run 52237926868](https://github.com/zexianchoo/openplayd/actions/runs/52237926868). Tests that play films by URL run only on Linux.
+- **One-off run:** the matrix used a temporary workflow that is not merged. Repeat it with `python3 scripts/check_continuity.py` on a quiet computer.
+
+**Open in 2.2.** Every fault starts with a seek, so a buffer that runs dry during uninterrupted playback is not covered. Repeatability needs more than one run. Outputs are checked to be closed after a stop, worker threads are not counted.
+
+**Open in 2.3.** The YouTube web player has no valid complete run. It never reaches openplayd.
+
+No iPhone, native YouTube app, `ffplay` window, display, speaker or Dell was involved. Task 3.2 remains open.
 
 **Section 1, December 26, 2026. Simulated only.** macOS arm64, stable Rust, FFmpeg 8.0. The sender is cidermill-airplay's, the origin is on loopback, and the films are generated with a number in every picture and a beep each second. No Apple device, YouTube, public server, LAN advertisement, visible window or audible sound was used. Requirements are in `specs/direct-airplay/spec.md`.
 

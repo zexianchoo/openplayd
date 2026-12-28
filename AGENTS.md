@@ -11,6 +11,10 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/ingress.rs` | Loopback publisher CLI, bounded sequential PCM sessions and binary stdout |
 | `scripts/soak_ingress.py` | Repeated publication, daemon memory and teardown timing |
 | `scripts/check_youtube.py` | Manual anonymous YouTube player to local audio/video relay check |
+| `scripts/check_continuity.py` | Seek, rebuffer and freeze cases on generated clips, judged from the pictures and sound that come out. `--self-test` needs only Python |
+| `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the player that drives the receiver for that check |
+| `tests/continuity.rs` | Driver for that check, not a test by itself. Joins the direct receiver to a simulated paired sender on loopback and reports every picture and sound, needs `--features direct` |
+| `scripts/check_youtube_playback.py` | Manual anonymous seek, scrub, outage and next-film check inside the YouTube web player, never in CI and never evidence for the receiver |
 | `openspec/changes/implement-direct-airplay-playback/` | Direct video receiver contract and evidence, and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
@@ -31,7 +35,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/ffplay_fullscreen.sh` | Packed as `bin/ffplay` in the Debian trial, makes only the video player fill the screen |
 | `scripts/check_debian_bundle.sh` | Runs the packed Debian build and `try_mirror.sh` in a container without a network, needs Docker |
 | `scripts/check_agents.py` | Check that this map matches tracked paths |
-| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak, feature checks and the Debian 13 trial artifact |
+| `.github/workflows/test.yml` | Three-platform builds, probe lifecycle, short PCM soak, continuity harness self-test, feature checks and the Debian 13 trial artifact |
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
@@ -77,7 +81,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 - Read your issue, integration prerequisites, [source map](openspec/changes/migrate-uxplay-to-rust/design.md) and [test gate](openspec/changes/migrate-uxplay-to-rust/testing.md). Use one branch/worktree per issue. Never edit a sibling worktree or publish to main from a worker.
 - If a prerequisite has not landed, work on separable fixtures and interfaces first. Do not duplicate the prerequisite. Record integration blockers in the handoff.
-- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube check may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. Do not import credentials, private captures or anything that plays protected (DRM) video. The one FairPlay exception is the [mirroring setup and key unwrap](openspec/changes/implement-m9-mirroring/design.md#fairplay-setup-and-mirror-keys).
+- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube checks may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. Do not import credentials, private captures or anything that plays protected (DRM) video. The one FairPlay exception is the [mirroring setup and key unwrap](openspec/changes/implement-m9-mirroring/design.md#fairplay-setup-and-mirror-keys).
 - Check existing tests first. Add a failing regression case before fixing a bug. Keep parsing independent of sockets and rendering. Bound inputs and queues. Return errors instead of panicking on sender data.
 - Credit upstream adaptations with path, revision, notices and change date. Review new dependency licenses. Avoid unrelated lockfile changes.
 
