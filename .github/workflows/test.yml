@@ -25,7 +25,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -77,9 +77,15 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          # Prepare the separate smoke-test image while compiling, not during timed tests.
+          failed=0
+          scripts/check_debian_bundle.sh --prepare > "$RUNNER_TEMP/image.log" 2>&1 & image=$!
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/debian \
             rust:1-trixie \
-            cargo build --release --locked --features direct --bin openplayd
+            cargo build --release --locked --features direct --bin openplayd || failed=1
+          wait "$image" || failed=1
+          cat "$RUNNER_TEMP/image.log"
+          if (( failed )); then exit 1; fi
           name=openplayd-debian13-x86_64
           mkdir -p "$name/bin"
           cp scripts/ffplay_fullscreen.sh "$name/bin/ffplay"
@@ -89,7 +95,7 @@ jobs:
           tar czf "$name.tar.gz" "$name"
       - name: Check the Debian 13 build
         if: runner.os == 'Linux'
-        run: scripts/check_debian_bundle.sh openplayd-debian13-x86_64.tar.gz
+        run: scripts/check_debian_bundle.sh --prepared openplayd-debian13-x86_64.tar.gz
       - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux'
         with:
