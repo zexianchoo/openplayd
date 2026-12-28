@@ -12,7 +12,14 @@ pub struct Reply {
     head: String,
     body: Vec<u8>,
     hang: bool,
-    slow: Option<usize>,
+    slow: Option<Slow>,
+}
+
+/// After `quick` bytes, sends `count` more each `pause`.
+struct Slow {
+    quick: usize,
+    count: usize,
+    pause: Duration,
 }
 
 impl Reply {
@@ -55,7 +62,21 @@ impl Reply {
     /// After this many bytes, sends one more each 500 ms. Found by QA: no single
     /// read takes long, so only the rate gives this away.
     pub fn trickle(mut self, after: usize) -> Self {
-        self.slow = Some(after);
+        self.slow = Some(Slow {
+            quick: after,
+            count: 1,
+            pause: Duration::from_millis(500),
+        });
+        self
+    }
+
+    /// Sends this many bytes a second.
+    pub fn throttle(mut self, rate: usize) -> Self {
+        self.slow = Some(Slow {
+            quick: 0,
+            count: (rate / 10).max(1),
+            pause: Duration::from_millis(100),
+        });
         self
     }
 
@@ -128,12 +149,14 @@ fn serve(
         thread::sleep(Duration::from_secs(30));
     }
     stream.write_all(reply.head.as_bytes()).ok()?;
-    let quick = reply.slow.unwrap_or(usize::MAX).min(reply.body.len());
-    let (quick, slow) = reply.body.split_at(quick);
+    let Some(slow) = reply.slow else {
+        return stream.write_all(&reply.body).ok();
+    };
+    let (quick, rest) = reply.body.split_at(slow.quick.min(reply.body.len()));
     stream.write_all(quick).ok()?;
-    for byte in slow {
-        thread::sleep(Duration::from_millis(500));
-        stream.write_all(&[*byte]).ok()?;
+    for bytes in rest.chunks(slow.count) {
+        thread::sleep(slow.pause);
+        stream.write_all(bytes).ok()?;
     }
     Some(())
 }

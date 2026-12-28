@@ -79,6 +79,11 @@ fn command(program: &OsStr, start: &Start) -> Command {
         .args(["-protocol_whitelist", "http,tcp", "-f", start.demuxer])
         .stdin(Stdio::null())
         .stderr(Stdio::piped());
+    if start.demuxer == "hls" {
+        // Otherwise it asks for the next segment early and shows nothing until
+        // that arrives. The relay already fetches ahead.
+        command.args(["-http_multiple", "0"]);
+    }
     command
 }
 
@@ -237,14 +242,9 @@ pub struct Description {
     pub sound: bool,
 }
 
-/// Opens the input without decoding it. `None` if it failed, took longer than
-/// `limit` or is no longer `wanted`.
-pub fn describe(
-    program: &OsStr,
-    start: &Start,
-    limit: Duration,
-    wanted: impl Fn() -> bool,
-) -> Option<Description> {
+/// Opens the input without decoding it. `None` if it failed or is no longer
+/// `wanted`.
+pub fn describe(program: &OsStr, start: &Start, wanted: impl Fn() -> bool) -> Option<Description> {
     let mut child = command(program, start)
         .args(["-loglevel", "info", "-i", &start.url])
         .stdout(Stdio::null())
@@ -259,11 +259,10 @@ pub fn describe(
         }
         let _ = sender.send(text);
     });
-    let end = Instant::now() + limit;
     let text = loop {
         match report.recv_timeout(Duration::from_millis(20)) {
             Ok(text) => break Some(text),
-            Err(mpsc::RecvTimeoutError::Timeout) if wanted() && Instant::now() < end => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if wanted() => {}
             Err(_) => break None,
         }
     };

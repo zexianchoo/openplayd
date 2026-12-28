@@ -79,12 +79,23 @@ fn film() -> &'static Film {
             "-i film.mp4 -c copy -hls_time 2 -hls_playlist_type vod film.m3u8",
             b"",
         );
+        run(
+            "-i film.mp4 -c copy -hls_time 6 -hls_playlist_type vod long.m3u8",
+            b"",
+        );
         Film {
             mp4: fs::read(folder.join("film.mp4")).unwrap(),
             folder,
         }
     })
 }
+
+fn size(name: &str) -> usize {
+    fs::metadata(film().folder.join(name)).unwrap().len() as usize
+}
+
+/// Bytes a second.
+const SLOW_FILE: usize = 4000;
 
 /// The film as a file and as a playlist.
 fn healthy(path: &str, range: Range) -> Reply {
@@ -523,6 +534,62 @@ fn seeking_back_to_a_segment_that_trickled_recovers() {
     assert!(shown[0].abs_diff(390) <= 2, "{shown:?}");
     consecutive(&shown[1..]);
     assert!(begun.elapsed() < Duration::from_secs(5));
+}
+
+/// Found by QA: playback ended 12 s after a seek although data kept arriving,
+/// and FFmpeg waited for a second segment before it showed the first.
+#[test]
+fn a_seek_waits_for_a_slow_segment_but_not_for_a_trickling_one() {
+    let mode = Arc::new(AtomicUsize::new(0));
+    let now = mode.clone();
+    let origin = Origin::new(move |path, range| {
+        let reply = healthy(path, range);
+        match now.load(Ordering::SeqCst) {
+            1 => reply.throttle(size("long1.ts") / 15),
+            2 => reply.trickle(2000),
+            _ => reply,
+        }
+    });
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let mut phone = home.phone();
+    // Only the last segment, so neither the one below nor its successor is held.
+    assert_eq!(phone.play(&origin.url("/long.m3u8"), 19.0), 200);
+    room.expect(0, 10);
+    mode.store(1, Ordering::SeqCst);
+    phone.channel.scrub(7.0).unwrap();
+    let (from, begun) = (room.count(), Instant::now());
+    eventually(Duration::from_secs(22), || {
+        room.count() >= from + 20 || room.failed().is_some()
+    });
+    assert_eq!(room.failed(), None, "{:?}", begun.elapsed());
+    assert!(begun.elapsed() > Duration::from_secs(13), "not slow enough");
+    let shown = room.since(from);
+    assert!(shown[0].abs_diff(210) <= 2, "{shown:?}");
+    consecutive(&shown[1..]);
+
+    mode.store(2, Ordering::SeqCst);
+    phone.channel.scrub(1.0).unwrap();
+    let begun = Instant::now();
+    eventually(Duration::from_secs(15), || room.failed().is_some());
+    assert!(begun.elapsed() > Duration::from_secs(8));
+    assert_eq!(room.open.load(Ordering::SeqCst), 0);
+}
+
+/// Loading has the same limits, and so has a file.
+#[test]
+fn a_slow_file_loads_and_plays() {
+    let origin = Origin::new(|path, range| healthy(path, range).throttle(SLOW_FILE));
+    let home = home(&[&origin]);
+    let mut phone = home.phone();
+    let begun = Instant::now();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 12.0), 200);
+    eventually(Duration::from_secs(50), || {
+        home.room.count() >= 10 || home.room.failed().is_some()
+    });
+    println!("first pictures after {:?}", begun.elapsed());
+    assert_eq!(home.room.failed(), None, "{:?}", begun.elapsed());
+    assert!(home.room.since(0)[0].abs_diff(360) <= 2);
 }
 
 /// Found by QA: twenty seeks while a file trickled used up every connection.
