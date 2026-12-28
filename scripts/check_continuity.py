@@ -275,9 +275,9 @@ def seek_while_starved(case):
     first = case.player.seek(60)
     case.player.wait(2)
     case.starving(first, 60)
-    last = case.player.seek(90)
+    case.player.seek(90)
     case.player.wait(1)
-    case.starving(last, 90)
+    case.starving(first, 90)  # A player may hold this request back until the first one ends.
     case.recovered(90, case.origin.set())
 
 

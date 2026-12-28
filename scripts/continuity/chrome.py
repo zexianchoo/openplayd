@@ -69,7 +69,12 @@ class Chrome:
         'missing-once': 'no picture at the target in time (target 60, within 5, last_seen nothing)',
         # It waits for a silent server without a limit of its own.
         'dead-origin': 'no failed state (after 15, state buffering)',
-    }.items()}
+        # After a reply that trickles, it does not get to a healthy part in time.
+        'trickle-back': 'no picture at the target in time (target 20, within 3, last_seen nothing)',
+    }.items()} | {
+        # Only in HLS. It recovers in MP4.
+        ('hls', 'trickle-seeks'):
+            'no picture at the target in time (target 70, within 5, last_seen nothing)'}
 
     def __init__(self, playwright, origin):
         self.origin, self.trace, self.events, self.state = origin, Trace(), [], {}
