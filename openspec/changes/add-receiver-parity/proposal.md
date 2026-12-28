@@ -18,6 +18,8 @@ A TV receiver should remember a trusted phone after a restart, play music withou
 - `sender-volume`: [11.4](specs/sender-volume/spec.md), acknowledged per-session gain and mute.
 - `video-profiles`: [11.5](specs/video-profiles/spec.md), negotiated mirror settings and direct video output.
 
+- `receiver-remote`: [11.6](specs/receiver-remote/spec.md), optional AOC Media integration and playback independent of remote availability. See the [architecture and implementation plan](design.md#implementation-plan).
+
 ### Modified Capabilities
 None in the shipped probe. The new contracts extend opt-in modes only.
 

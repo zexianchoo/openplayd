@@ -9,6 +9,11 @@ With operator opt-in the receiver SHALL display the authenticated owner's track 
 - **WHEN** the owner supplies title, artist, album and valid cover bytes for the current track with display enabled
 - **THEN** the local display shows the cover and matching plain text, and the authorized controller receives the same text and current cover reference without interrupting audio
 
+#### Scenario: Switch from music to video
+
+- **WHEN** a standalone music session gives way to direct YouTube video or screen mirroring
+- **THEN** the receiver clears the previous album art, metadata and reference without fetching thumbnails, and video is not covered by the music display
+
 #### Scenario: Disclosure denied
 
 - **WHEN** display is disabled or a controller lacks authorization

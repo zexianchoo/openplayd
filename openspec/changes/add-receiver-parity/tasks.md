@@ -8,6 +8,8 @@
 - [ ] 11.4 [Sender volume](specs/sender-volume/spec.md): replace constant reads and acknowledged no-ops with applied gain, mute and readback. Measure all supported sound routes and verify the TV mixer stays unchanged.
 - [ ] 11.5 [Video profiles](specs/video-profiles/spec.md): implement profile selection, transforms, decoder checks and delay adjustment. Qualify each supported combination against actual output, including seek and stall recovery.
 
+- [ ] 11.6 [Integrate the optional AOC Media remote](specs/receiver-remote/spec.md): implement status first, verify shared fixtures with the companion agent, then qualify each control separately. Test app closure, stalled clients, lost connectivity and stale commands without interrupting playback.
+
 ## Order and evidence
 
 11.1, 11.2 and 11.5 can start independently on M8/M9. Use ephemeral pairing for 11.2 until 11.1 is ready. Start 11.4 on the existing mirror and direct paths. Finish its music coverage and integrate 11.3 after 11.2. No task requires an iOS change.
