@@ -592,6 +592,28 @@ fn a_slow_file_loads_and_plays() {
     assert!(home.room.since(0)[0].abs_diff(360) <= 2);
 }
 
+/// Steady data does not buy endless buffering.
+#[test]
+#[ignore = "takes a minute"]
+fn a_source_too_slow_for_any_picture_ends_after_a_minute() {
+    let origin = Origin::new(|path, range| match path {
+        "/long1.ts" => Reply::ok(&vec![0x47; 400_000]).throttle(4000),
+        _ => healthy(path, range),
+    });
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/long.m3u8"), 19.0), 200);
+    room.expect(0, 10);
+    phone.channel.scrub(7.0).unwrap();
+    let begun = Instant::now();
+    eventually(Duration::from_secs(63), || room.failed().is_some());
+    println!("ended after {:?}", begun.elapsed());
+    assert!(begun.elapsed() > Duration::from_secs(58));
+    assert_eq!(room.failed(), Some(Reason::Stalled));
+    assert_eq!(room.open.load(Ordering::SeqCst), 0);
+}
+
 /// Found by QA: twenty seeks while a file trickled used up every connection.
 #[test]
 fn many_seeks_in_a_trickling_file_leave_room_to_recover() {

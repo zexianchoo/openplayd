@@ -26,13 +26,14 @@
 | Recover or fail explicitly | `a_brief_outage_...`, `a_blocked_display_is_no_progress` | A segment missing four times cost no picture. A lasting outage ended with an error and closed outputs less than 15 s after the last picture |
 | Replace or stop | `a_failed_replacement_...`, `only_the_sender_...` | No old picture after a failed replacement. Stop while loading took under 2 s. Disconnecting closed the outputs |
 | Recover after a slow source | `seeking_back_to_a_segment_that_trickled_recovers`, `many_seeks_in_a_trickling_file_leave_room_to_recover` | Independent QA of `2c2173f` found both broken, 3 of 3 times, with a source that sent one byte each 500 ms. Fixed on December 27: the new tests fail without the fix, and QA's eight tests passed three times with it, recovering in under 0.5 s |
+| Keep going on a slow source | `a_seek_waits_for_a_slow_segment_but_not_for_a_trickling_one`, `a_slow_file_loads_and_plays`, manual `a_source_too_slow_for_any_picture_ends_after_a_minute` | Independent QA of `6212ada` found that a seek failed after 12 s while data kept arriving. Fixed on December 27: a segment that took about 15 s to arrive then played, and one that trickled still ended within 15 s. A source too slow for any picture ended after 60.0 s. Both slow cases fail if arriving data is ignored. The segment case also fails if FFmpeg requests the next segment early |
 | Sender-assisted playlists | `the_sender_supplies_playlists_...` | Both playlists came from the sender. Wrong and repeated answers were refused |
 
 Run `cargo test --locked --features direct`. The direct tests passed in four consecutive runs. The mirror tests in `tests/native.rs` run beside direct playback in this build, and also passed without it (`--features discovery,mirroring`).
 
 Two manual checks used SDL's dummy drivers:
 
-- `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cargo test --locked --features direct --test direct -- --ignored` drives real `ffplay` through six seeks and two stops. It passed with no stall counted.
+- `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cargo test --locked --features direct --test direct -- --ignored ffplay` drives real `ffplay` through six seeks and two stops. It passed with no stall counted.
 - `python3 scripts/check_player_delay.py --pictures --seconds 15 --runs 2`, also with `--warm 0`. `ffplay` held sound 35 to 40 ms longer than pictures. The receiver writes sound at least 35 ms ahead, which offsets this. Display and speaker delay are not included.
 
 **Limits.** Output is fixed at 1280x720 and 30 pictures per second. After a seek in HLS, the first picture can be written twice. A grant lasts four hours, and playback ends with it. Closing the window counts as a failure. Not tested: Linux and Windows playback on a real screen, slow computers, HTTPS video servers, long videos and every Apple sender. Task 3.2 remains open.
