@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="title desc">
+  <title id="title">openplayd</title>
+  <desc id="desc">A sound wave crosses a night sky and becomes the reflection of a sunset on a receiver screen.</desc>
+  <defs>
+    <linearGradient id="night" x2="1" y2=".4">
+      <stop stop-color="#0b1528"/><stop offset=".6" stop-color="#10263a"/><stop offset="1" stop-color="#114552"/>
+    </linearGradient>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#69549a"/><stop offset=".45" stop-color="#ea7772"/><stop offset="1" stop-color="#ffc17b"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#fba27b"/><stop offset=".48" stop-color="#616a96"/><stop offset="1" stop-color="#163554"/>
+    </linearGradient>
+    <linearGradient id="signal"><stop stop-color="#6eedd1"/><stop offset="1" stop-color="#ffc07e"/></linearGradient>
+    <clipPath id="glass"><rect x="790" y="63" width="329" height="190" rx="11"/></clipPath>
+    <path id="star" d="M0-6Q0 0 6 0Q0 0 0 6Q0 0-6 0Q0 0 0-6"/>
+  </defs>
+  <rect width="1200" height="320" rx="22" fill="url(#night)"/>
+  <g fill="none" stroke="#74ead9" opacity=".14">
+    <circle cx="951" cy="155" r="198"/><circle cx="951" cy="155" r="234"/><circle cx="951" cy="155" r="270"/>
+    <circle cx="951" cy="155" r="306" stroke-dasharray="2 8" stroke-width="2"/>
+  </g>
+  <g fill="#b0f9ef">
+    <use href="#star" x="719" y="48"/><use href="#star" x="1152" y="202"/><use href="#star" x="671" y="260"/>
+    <circle cx="588" cy="67" r="2"/><circle cx="1150" cy="73" r="2"/><circle cx="727" cy="222" r="2"/><circle cx="822" cy="282" r="2"/>
+  </g>
+  <g transform="translate(65 98)">
+    <path d="M81 21a46 46 0 1 0 0 64" fill="none" stroke="#71efd0" stroke-width="12" stroke-linecap="round"/>
+    <path fill="#ffbc73" d="M45 31Q39 28 39 35V71Q39 78 45 75L78 57Q85 53 78 49Z"/>
+  </g>
+  <text x="183" y="179" font-family="Arial,Helvetica,sans-serif" font-size="92" letter-spacing="-4" font-weight="700" fill="#f6f9ff">openplay<tspan fill="#71efd0">d</tspan></text>
+  <text x="188" y="228" font-family="Arial,Helvetica,sans-serif" font-size="28" letter-spacing=".6" fill="#c0d7e2">AirPlay receiver in Rust</text>
+  <path d="M619 155h12m10-10v20m11-34v48m11-67v86m11-60v34m11-22v10m11-29v48m11-88v128m11-105v82m11-55v28m11-20v12m11-31v50m11-40v30m11-15h25" stroke="url(#signal)" stroke-width="5" stroke-linecap="round"/>
+  <path stroke="#7dcabb" stroke-width="6" stroke-linecap="round" d="M923 279h63M954 260v17"/>
+  <rect x="780" y="53" width="349" height="210" rx="19" fill="#091727" stroke="#86dace" stroke-width="3"/>
+  <g clip-path="url(#glass)">
+    <path d="M790 63h329v112H790z" fill="url(#sky)"/>
+    <circle cx="990" cy="148" r="67" fill="#ffc477" opacity=".2"/>
+    <circle cx="990" cy="148" r="48" fill="#ffdf92"/>
+    <path d="M790 161l77-46 60 46 41-14 33 14 66-42 52 13v50H790Z" fill="#975478"/>
+    <path d="M790 110l58 32 24-4 57 29 61 6 53-23 34 1 42-26v59H790Z" fill="#463965"/>
+    <path d="M790 171h329v82H790z" fill="url(#lake)"/>
+    <path d="M950 176h74m-62 5h49m-39 6h24m5 0h11m-47 8h38m-24 7h12m-21 7h25m-15 8h10m-17 10h25" stroke="#ffe5aa" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M790 150q72 39 151 48l-86 17 99 38H790Zm329 10-82 32 49 7-77 24 110 3Z" fill="#193552"/>
+    <path d="M790 190l157 58 54 5H790Zm329 1-157 62h157Z" fill="#0a2135"/>
+    <path d="M824 103h72m-43-8h60m122 9h47" stroke="#ffcdac" opacity=".65" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>
