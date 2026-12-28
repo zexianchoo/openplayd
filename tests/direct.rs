@@ -1,6 +1,9 @@
 //! Videos by URL through the real control path, relay and FFmpeg, into outputs in
 //! memory. The sender is the provider crate's, so this shows self-consistency,
-//! not Apple interoperability. Needs `ffmpeg` with libx264.
+//! not Apple interoperability. Needs `ffmpeg` with libx264 and, for the
+//! encrypted HLS fixtures, its crypto output protocol.
+#[path = "direct/encrypted.rs"]
+mod encrypted;
 #[path = "../src/direct/testing.rs"]
 mod testing;
 
