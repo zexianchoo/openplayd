@@ -1,5 +1,16 @@
 ## ADDED Requirements
 
+### Requirement: Reusable receiver library
+The receiver SHALL expose reusable behavior through the public Rust library. The standalone executable SHALL use that library for protocol, session and media behavior. Library callers SHALL control configuration, output selection, storage and shutdown without spawning the CLI or parsing its diagnostics.
+
+#### Scenario: Embedded and standalone use
+- **WHEN** an external Rust consumer and the CLI run equivalent authorized input against equivalent configured sinks
+- **THEN** both produce the same ordered media and session outcomes and release the selected resources on shutdown
+
+#### Scenario: Import without startup
+- **WHEN** a consumer creates a configuration or inspects supported features without starting a receiver
+- **THEN** the library does not bind a port, advertise, access a device, create persistent state or install process-wide handlers
+
 ### Requirement: Separate Rust receiver core
 The daemon SHALL run headless protocol tests without linking UxPlay or loading a native renderer. Capabilities SHALL reflect available providers and backends.
 

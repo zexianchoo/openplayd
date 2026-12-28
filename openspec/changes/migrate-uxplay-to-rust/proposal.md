@@ -1,13 +1,13 @@
 ## Why
 
-openplayd currently answers a local RTSP probe. UxPlay spans a C++ executable, a C session library, platform glue and renderers. Translating these files one by one would preserve coupling without demonstrating that a sender can actually play media. We will migrate observable behavior in independently testable slices.
+openplayd aims to reproduce all supported UxPlay functionality as a reusable Rust library with a standalone CLI. UxPlay spans a C++ executable, a C session library, platform glue and renderers. Translating these files one by one would preserve coupling without demonstrating that a sender can actually play media. We will migrate observable behavior in independently testable slices.
 
 ## What Changes
 
 - Pin a reference release and inventory every translation unit in [the design](design.md). Keep C outside the shipped daemon.
 - Introduce typed control, session and media boundaries before adding a real renderer. Default to loopback. Enable only features that pass [the test plan](testing.md).
 - Establish reproducible comparison fixtures, timing and resource budgets, and sender acceptance reports. Track work in [tasks](tasks.md).
-- Do not claim full UxPlay parity. Recording, platform workarounds and protected playback are not initial goals.
+- Track every stable upstream feature in the [parity inventory](parity.md), including recording and platform-specific behavior. Do not claim parity until supported combinations have evidence.
 
 ## Capabilities
 
@@ -38,5 +38,11 @@ These issues track implementation and verification. A proposed scenario does not
 | [M7: Release readiness](https://github.com/zexianchoo/openplayd/issues/8) | M0 through M6 | [T7](testing.md#acceptance-matrix) |
 | [M8: Native AirPlay pairing](https://github.com/zexianchoo/openplayd/issues/20) | M1, M2, M3 and reviewed provider | [T8](testing.md#acceptance-matrix) |
 | [M9: Native screen mirroring](https://github.com/zexianchoo/openplayd/issues/21) | M4, M5, M8 and operator-selected outputs | [T9](testing.md#acceptance-matrix) |
+| [M10: Receiver parity](../add-receiver-parity/proposal.md#impact) | M8 and M9 for relevant routes | [T10](testing.md#acceptance-matrix) |
+| [M11: Receiver configuration and access](../configure-receiver-access/proposal.md#impact) | M2, M8 and 11.1 for registration | [T11](testing.md#acceptance-matrix) |
+| [M12: Media output](../configure-media-output/proposal.md#impact) | M4, M5, M9 and applicable M10 routes | [T12](testing.md#acceptance-matrix) |
+| [M13: Playback policies](../complete-playback-policies/proposal.md#impact) | M3, M6, direct playback and relevant output paths | [T13](testing.md#acceptance-matrix) |
+| [M14: Receiver media export](../export-receiver-media/proposal.md#impact) | M4, M5 and appropriate native routes | [T14](testing.md#acceptance-matrix) |
+| [M15: Public library and end-to-end qualification](../qualify-receiver-e2e/proposal.md#impact) | Start alongside M10. Qualify each route as it lands | [T15](testing.md#acceptance-matrix) |
 
 M8 and M9 extend the original plan. Their numbers preserve existing issue references, not release order. M7 must collect T8 for native pairing claims and both T8 and T9 for native mirroring claims. Neither qualifies direct YouTube AirPlay.

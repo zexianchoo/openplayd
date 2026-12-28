@@ -1,6 +1,6 @@
 # Migration test plan
 
-T0–T7 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+T0–T15 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -42,6 +42,12 @@ See the [opt-in player test](../qualify-youtube-playback/tasks.md) for browser p
 | T7 Release | 100 connect/stop cycles, 30-minute clear A/V run and device matrix below. | Zero panics, deadlocks, leaked session slots or unexpected disconnects. Every advertised combination has evidence. |
 | [T8 Native pairing](../implement-m8-pairing/tasks.md) | After T2, test first pairing, cancellation, disconnect and reconnect separately on iPhone and Mac. Replay timeout, expiry and stale decisions offline. | Only an unexpired, current-owner grant reaches Ready. No output on rejection, no inherited grant on reconnect, teardown within 2 s. Record real sender and receiver confirmation. |
 | [T9 Native screen mirroring](../implement-m9-mirroring/tasks.md) | After T8, select OS Screen Mirroring on each sender. Test format change, physical A/V timing, interruption and reconnect. | Correct geometry and sound on selected devices, 1,800 physical pairs with zero misses and p95 ≤ 80 ms after warm-up, no stale output or live session resources after 2 s. |
+| [T10 Receiver parity](../add-receiver-parity/tasks.md) | Run each task's offline cases, then compare with the pinned reference. Separately exercise iPhone and Mac restart and revocation, standalone music, rapid track changes, sender gain and each claimed video profile. Exercise library and CLI entry points. | Fresh grants only, exact pre-gain PCM on clean synthetic input, no stale covers, measured gain matches readback and actual video matches the selected profile. Require T8 for native sessions, T9 for mirrored output and the direct continuity checks for direct video. Report each task and route separately. |
+| [T11 Receiver configuration and access](../configure-receiver-access/tasks.md) | Try configuration precedence, occupied ports, distinct receivers, simulated discovery loss and conflicting admission policies. | No accidental publication, partial binds or stale grants. Verify real discovery, denial, reconnect and revocation separately. |
+| [T12 Media output](../configure-media-output/tasks.md) | Measure time-coded samples and color charts across sink, decoder, clock, gain and geometry choices. | Selected outputs and readbacks agree with observations. No unintended fallback. Qualify each actual device and backend. |
+| [T13 Playback policies](../complete-playback-policies/tasks.md) | Switch tracks, owners and routes. Simulate feedback loss, stale completions and interrupted output. | Only current output survives. Verify recovery, window and inhibitor cleanup on the target platform. |
+| [T14 Receiver media export](../export-receiver-media/tasks.md) | Use owned fixtures, reopen outputs, inspect a loopback collector and force disk and teardown failures. | No implicit export. Verify content, intended destinations, bounds, permissions, finalization and expiry. |
+| [T15 Public library and end-to-end qualification](../qualify-receiver-e2e/tasks.md) | Run the [qualification runbook](../qualify-receiver-e2e/runbook.md) for each claimed route, including both entry points and reference, device and soak checks. | Require applicable earlier gates, observed output, bounded cleanup, restoration and reviewed evidence per combination. No substitution between tiers. |
 
 ## Measurement and device runs
 
