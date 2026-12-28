@@ -25,6 +25,7 @@
 | Seek while playing or paused | `seeks_in_a_file_...`, `seeks_in_a_playlist_...` | First picture within 2 of the target, consecutive after that. Of five quick seeks only the last was shown. A paused seek wrote one picture and no sound |
 | Recover or fail explicitly | `a_brief_outage_...`, `a_blocked_display_is_no_progress` | A segment missing four times cost no picture. A lasting outage ended with an error and closed outputs less than 15 s after the last picture |
 | Replace or stop | `a_failed_replacement_...`, `only_the_sender_...` | No old picture after a failed replacement. Stop while loading took under 2 s. Disconnecting closed the outputs |
+| Recover after a slow source | `seeking_back_to_a_segment_that_trickled_recovers`, `many_seeks_in_a_trickling_file_leave_room_to_recover` | Independent QA of `2c2173f` found both broken, 3 of 3 times, with a source that sent one byte each 500 ms. Fixed on December 27: the new tests fail without the fix, and QA's eight tests passed three times with it, recovering in under 0.5 s |
 | Sender-assisted playlists | `the_sender_supplies_playlists_...` | Both playlists came from the sender. Wrong and repeated answers were refused |
 
 Run `cargo test --locked --features direct`. The direct tests passed in four consecutive runs. The mirror tests in `tests/native.rs` run beside direct playback in this build, and also passed without it (`--features discovery,mirroring`).

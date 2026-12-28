@@ -496,6 +496,63 @@ fn a_brief_outage_is_survived_and_a_lasting_one_ends_playback() {
     consecutive(&home.room.expect(from, 10));
 }
 
+/// Found by QA: a segment that was left while it trickled was never fetched again.
+#[test]
+fn seeking_back_to_a_segment_that_trickled_recovers() {
+    let first = AtomicBool::new(true);
+    let origin = Origin::new(move |path, range| match path {
+        "/film6.ts" if first.swap(false, Ordering::SeqCst) => healthy(path, range).trickle(2000),
+        _ => healthy(path, range),
+    });
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.m3u8"), 3.0), 200);
+    room.expect(0, 30);
+    phone.channel.scrub(13.0).unwrap();
+    eventually(Duration::from_secs(2), || {
+        origin.hits().contains(&"/film6.ts".to_owned())
+    });
+    thread::sleep(Duration::from_millis(300));
+    let from = room.count();
+    phone.channel.scrub(3.0).unwrap();
+    assert!(room.expect(from, 30)[0].abs_diff(90) <= 2);
+    phone.channel.scrub(13.0).unwrap();
+    let (from, begun) = (room.count(), Instant::now());
+    let shown = room.expect(from, 20);
+    assert!(shown[0].abs_diff(390) <= 2, "{shown:?}");
+    consecutive(&shown[1..]);
+    assert!(begun.elapsed() < Duration::from_secs(5));
+}
+
+/// Found by QA: twenty seeks while a file trickled used up every connection.
+#[test]
+fn many_seeks_in_a_trickling_file_leave_room_to_recover() {
+    let slow = Arc::new(AtomicBool::new(false));
+    let now = slow.clone();
+    let origin = Origin::new(move |path, range| match now.load(Ordering::SeqCst) {
+        true => healthy(path, range).trickle(100),
+        false => healthy(path, range),
+    });
+    let home = home(&[&origin]);
+    let room = &home.room;
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 1.0), 200);
+    room.expect(0, 30);
+    slow.store(true, Ordering::SeqCst);
+    for seek in 0..20 {
+        phone.channel.scrub(2.0 + f64::from(seek)).unwrap();
+        thread::sleep(Duration::from_millis(400));
+    }
+    assert_eq!(room.failed(), None);
+    slow.store(false, Ordering::SeqCst);
+    phone.channel.scrub(5.0).unwrap();
+    let (from, begun) = (room.count(), Instant::now());
+    let shown = room.expect(from, 10);
+    assert!(shown[0].abs_diff(150) <= 2, "{shown:?}");
+    assert!(begun.elapsed() < Duration::from_secs(5));
+}
+
 #[test]
 fn a_failed_replacement_and_a_stop_while_loading_leave_nothing_behind() {
     let origin = Origin::new(|path, range| match path {

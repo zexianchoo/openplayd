@@ -20,6 +20,9 @@ use ureq::{
 const MAX_REDIRECTS: usize = 5;
 /// Longest wait for a name, a connection, or the next bytes.
 const QUIET: Duration = Duration::from_secs(3);
+/// A body that brings less than this in `QUIET` of waiting has stalled, even if
+/// each byte arrives in time. That is about 11 kbit/s.
+const LEAST: usize = 4 * 1024;
 /// How long a resource may keep failing.
 const GIVE_UP: Duration = Duration::from_secs(10);
 const LONGEST_PAUSE: Duration = Duration::from_secs(1);
@@ -71,7 +74,35 @@ impl Resolver for Guard {
     }
 }
 
-pub struct Fetcher(Agent);
+pub struct Fetcher {
+    agent: Agent,
+    policy: Policy,
+}
+
+/// Fails once a body has nearly stopped. Counts only the time spent waiting for
+/// it, so a reader that pauses is not taken for a slow source.
+struct Paced<R> {
+    body: R,
+    waited: Duration,
+    count: usize,
+}
+
+impl<R: Read> Read for Paced<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let begun = Instant::now();
+        let count = self.body.read(buffer)?;
+        self.waited += begun.elapsed();
+        self.count += count;
+        if self.waited >= QUIET {
+            if count > 0 && self.count < LEAST {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.waited = Duration::ZERO;
+            self.count = 0;
+        }
+        Ok(count)
+    }
+}
 
 pub struct Opened {
     /// Where redirects ended.
@@ -97,15 +128,23 @@ impl Fetcher {
             .timeout_per_write(Some(QUIET))
             .build();
         let guard = Guard {
-            policy,
+            policy: policy.clone(),
             names: DefaultResolver::default(),
         };
-        Self(Agent::with_parts(config, DefaultConnector::new(), guard))
+        Self {
+            agent: Agent::with_parts(config, DefaultConnector::new(), guard),
+            policy,
+        }
+    }
+
+    /// Another one with the same policy, which outlives a shutdown of this one.
+    pub fn renew(&self) -> Self {
+        Self::new(self.policy.clone())
     }
 
     /// Fails every request in progress and every later one.
     pub fn shutdown(&self) {
-        self.0.clone().shutdown();
+        self.agent.clone().shutdown();
     }
 
     /// Requests `target`, or its bytes from `offset` on, at most `length`.
@@ -119,7 +158,7 @@ impl Fetcher {
             if matches!(target.scheme(), Scheme::Sender(_)) {
                 return Err(Failure::Final(Reason::Denied));
             }
-            let mut request = self.0.get(target.to_string());
+            let mut request = self.agent.get(target.to_string());
             if let Some((offset, length)) = range {
                 let last = length.map(|length| (offset + length - 1).to_string());
                 let value = format!("bytes={offset}-{}", last.unwrap_or_default());
@@ -156,7 +195,11 @@ impl Fetcher {
             return Ok(Opened {
                 target,
                 partial,
-                body: Box::new(response.into_body().into_reader()),
+                body: Box::new(Paced {
+                    body: response.into_body().into_reader(),
+                    waited: Duration::ZERO,
+                    count: 0,
+                }),
             });
         }
         Err(Failure::Final(Reason::Denied))

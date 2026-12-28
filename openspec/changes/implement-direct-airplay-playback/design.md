@@ -29,7 +29,7 @@ Requests and events follow UxPlay `026f9ba` and cidermill-airplay 0.10.0. No App
 
 Only the sender that started a video controls it. Its other connections may too. Closing the connection that sent `/play` stops the video, so nothing plays on without a sender. Another sender gets 403 for commands and 503 for `/play` until the video ends, fails or stops.
 
-FFmpeg never reaches the network. It reads from a loopback relay with a random path for each decoder start, so a request from a replaced decoder fails. Pictures and sound are written by one thread that first drops the old decoder, which is why late output cannot appear after a seek, replacement or stop.
+FFmpeg never reaches the network. It reads from a loopback relay with a random path for each decoder start, so a request from a replaced decoder fails. Its unfinished downloads are cancelled too, so an abandoned slow one cannot block the next decoder. A download that brings less than 4 KiB in 3 s of waiting counts as stalled and is tried again. Pictures and sound are written by one thread that first drops the old decoder, which is why late output cannot appear after a seek, replacement or stop.
 
 ## Verification and rollout
 

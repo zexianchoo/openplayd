@@ -12,6 +12,7 @@ pub struct Reply {
     head: String,
     body: Vec<u8>,
     hang: bool,
+    slow: Option<usize>,
 }
 
 impl Reply {
@@ -23,6 +24,7 @@ impl Reply {
             ),
             body: body.to_vec(),
             hang: false,
+            slow: None,
         }
     }
 
@@ -48,6 +50,13 @@ impl Reply {
     /// Breaks the connection after this many bytes.
     pub fn truncate(&mut self, sent: usize) {
         self.body.truncate(sent);
+    }
+
+    /// After this many bytes, sends one more each 500 ms. Found by QA: no single
+    /// read takes long, so only the rate gives this away.
+    pub fn trickle(mut self, after: usize) -> Self {
+        self.slow = Some(after);
+        self
     }
 
     pub fn hang() -> Self {
@@ -119,5 +128,12 @@ fn serve(
         thread::sleep(Duration::from_secs(30));
     }
     stream.write_all(reply.head.as_bytes()).ok()?;
-    stream.write_all(&reply.body).ok()
+    let quick = reply.slow.unwrap_or(usize::MAX).min(reply.body.len());
+    let (quick, slow) = reply.body.split_at(quick);
+    stream.write_all(quick).ok()?;
+    for byte in slow {
+        thread::sleep(Duration::from_millis(500));
+        stream.write_all(&[*byte]).ok()?;
+    }
+    Some(())
 }
