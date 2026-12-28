@@ -12,4 +12,4 @@
 - [ ] 2.2 Collect Linux, macOS and Windows matrix results and verify scoped behavior on each target.
 - [ ] 2.3 Attach authorized second-host T2 evidence including failure cases and cache timing before completing parent task 3.1.
 
-See [evidence and blockers](evidence.md). No second-host or reference run was performed.
+See [evidence and blockers](evidence.md). The [December 28 two-host attempt](evidence.md#trusted-lan-attempt-december-28-2026) stopped before publication. No reference comparison.
