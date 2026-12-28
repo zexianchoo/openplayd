@@ -5,7 +5,7 @@
 - [x] 1.4 Run feature checks, add operator instructions and record sanitized evidence, limitations and rollback.
 
 ## 2. Local continuity harness
-- [ ] 2.1 Generate numbered moving video with audio markers in ordinary and HLS variants. Provide a loopback fault origin and real receiver/sink driver. No live Mac display, sound or LAN.
+- [x] 2.1 Generate numbered moving video with audio markers in ordinary and HLS variants. Provide a loopback fault origin and real receiver/sink driver. No live Mac display, sound or LAN.
 - [ ] 2.2 Cover the seek matrix and transition failure in `specs/playback-continuity/spec.md`, including latency, rebuffering, frozen output and audio-only advance. Prove positive and negative controls, cleanup and repeatability.
 - [ ] 2.3 Exercise the opt-in YouTube player during playback where feasible. Record the exact route and any blocked steps separately from generated video and the earlier pre-publication relay.
 - [ ] 2.4 Document reproducible commands, bounded offline CI coverage, versions, per-case thresholds and measured results. Do not report mock-only passes as end-to-end.
@@ -15,6 +15,20 @@
 - [ ] 3.2 On an authorized idle Dell, verify direct iPhone YouTube and ordinary video separately per `../qualify-youtube-playback/specs/youtube-device/spec.md`. Verify mirroring separately, rollback and record remaining gaps. Do not cut over on local evidence alone.
 
 ## Evidence
+
+**Section 2, December 28, 2026. Simulated sender, outputs in memory.** Harness 2f5741a with receiver 2c2173f, GitHub's Ubuntu runner, [run 52236232052](https://github.com/zexianchoo/openplayd/actions/runs/52236232052). Commands, cases and limits are in [harness.md](harness.md).
+
+| Case | MP4 | HLS |
+| --- | --- | --- |
+| `plant-repeat`: a repeated picture while sound goes on must be found | Pass | Pass |
+| `failed-replacement`: the next clip fails, then go back and seek | Pass | Pass |
+| Slowest picture after a seek, 3000 ms allowed | 123 ms | 239 ms |
+| Longest gap in pictures / sound, 2000 ms allowed | 40 / 40 ms | 40 / 80 ms |
+| Largest distance between sound and picture, 150 ms allowed | 117 ms | 138 ms |
+
+The self-test passed on all three systems in the same run. The Linux job took 544 of its 600 seconds, so it has no room for more cases.
+
+Task 2.1 is complete. Tasks 2.2 to 2.4 and 3.1 stay open: the other cases have no valid result with this receiver. A full local run at 13f3df6 is void, because the laptop slept 74 times during it. `trickle-back` and `trickle-seeks` have not run yet.
 
 **Section 1, December 26, 2026. Simulated only.** macOS arm64, stable Rust, FFmpeg 8.0. The sender is cidermill-airplay's, the origin is on loopback, and the films are generated with a number in every picture and a beep each second. No Apple device, YouTube, public server, LAN advertisement, visible window or audible sound was used. Requirements are in `specs/direct-airplay/spec.md`.
 
