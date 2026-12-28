@@ -3,7 +3,7 @@
 
 ### 2026-12-21: macOS arm64, receiver 295d583
 
-Run `cargo build --locked --bin openplayd` then `python3 -B scripts/check_youtube.py` as described in the [README](../../../README.md#run-the-youtube-end-to-end-relay-check). Headless Chrome 159.0.8154.112, Playwright Python 1.66.1, FFmpeg 8.0, no account. The source was the public Blender Foundation upload named in the design. Nothing from the browser was saved to the repository. The first playback paused at 36.79 seconds and the second at 36.51 seconds. Both sought to 65 seconds and played for three more seconds. The player supplied an in-memory WebM sample, from which FFmpeg converted up to two seconds of each track.
+Run `cargo build --locked --bin openplayd` then `python3 -B scripts/check_youtube.py` as described in the [README](../../../docs/receiver-guide.md#run-the-youtube-end-to-end-relay-check). Headless Chrome 159.0.8154.112, Playwright Python 1.66.1, FFmpeg 8.0, no account. The source was the public Blender Foundation upload named in the design. Nothing from the browser was saved to the repository. The first playback paused at 36.79 seconds and the second at 36.51 seconds. Both sought to 65 seconds and played for three more seconds. The player supplied an in-memory WebM sample, from which FFmpeg converted up to two seconds of each track.
 
 | Run | L16 sent and received | H.264 decoded before and after publication | Outcome |
 | --- | --- | --- | --- |
