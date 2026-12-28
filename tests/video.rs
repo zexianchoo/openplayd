@@ -451,6 +451,75 @@ fn profile_counts_are_per_session_and_never_derived_from_sender_reports() {
 }
 
 #[test]
+fn high_refresh_is_not_implied_by_a_higher_ceiling() {
+    use openplayd::output::video::{Capabilities, Error, Profile, Route};
+    let mut request = Profile::MIRROR.target();
+    request.refresh_hz = 144;
+    let mut caps = Capabilities::PLAYER;
+    caps.refresh_hz = 240;
+    assert_eq!(request.resolve(Route::Mirror, caps), Err(Error::Display));
+    caps.refresh_hz = 144;
+    assert_eq!(
+        request.resolve(Route::Mirror, caps).unwrap().target(),
+        request
+    );
+}
+
+#[test]
+fn high_refresh_selects_only_listed_rates_without_raising_throughput() {
+    use openplayd::output::video::{Capabilities, Error, Profile, Route};
+    let mut caps = Capabilities {
+        refresh_hz: 240,
+        display: Some(1),
+        ..Capabilities::PLAYER
+    };
+    let mut request = Profile::DIRECT.target();
+    request.display = caps.display;
+    for (hz, modes, selected) in [
+        (240, &[120, 240, 144, 60][..], 240),
+        (240, &[60, 144, 120], 144),
+        (240, &[60, 120], 120),
+        (144, &[240, 144], 144),
+        (144, &[120, 240], 120),
+        (144, &[240, 60], 60),
+        (120, &[60], 60),
+    ] {
+        request.refresh_hz = hz;
+        for route in [Route::Mirror, Route::Direct] {
+            let profile = request.resolve_display(route, caps, modes).unwrap();
+            assert_eq!(profile.target(), request);
+            assert_eq!(profile.selected_hz(), selected);
+            #[cfg(feature = "direct")]
+            if route == Route::Direct {
+                assert_eq!(profile.picture().unwrap().rate, 30);
+            }
+        }
+    }
+    request.refresh_hz = 240;
+    for modes in [&[][..], &[90], &[0, 60], &[60, 241], &[60; 256]] {
+        assert!(request.resolve_display(Route::Direct, caps, modes).is_err());
+    }
+    let resolve = |request: openplayd::output::video::Request, caps| {
+        request.resolve_display(Route::Direct, caps, &[120, 60])
+    };
+    request.refresh_hz = 256;
+    assert_eq!(resolve(request, caps), Err(Error::Rate));
+    request.refresh_hz = 240;
+    for fps in [0, 3, 31, 60, 144, 240] {
+        request.fps = fps;
+        assert_eq!(resolve(request, caps), Err(Error::Rate));
+    }
+    caps.max_fps = 240;
+    assert_eq!(resolve(request, caps), Err(Error::Rate));
+    request.fps = 60;
+    assert_eq!(resolve(request, caps).unwrap().target().fps, 60);
+    caps.frame_bytes = 1;
+    assert_eq!(resolve(request, caps), Err(Error::Memory));
+    request.display = None;
+    assert_eq!(resolve(request, caps), Err(Error::Display));
+}
+
+#[test]
 fn targets_are_route_local_and_checked_before_use() {
     use openplayd::output::video::{Capabilities, Error, Profile, Route};
     let mut request = Profile::MIRROR.target();

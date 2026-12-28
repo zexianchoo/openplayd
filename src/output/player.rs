@@ -345,8 +345,11 @@ impl Player {
 
     /// Configure video only. Raw pictures have already been transformed by the decoder.
     pub fn with_profile(mut self, profile: Profile) -> io::Result<Self> {
-        profile
-            .target()
+        // Validate the existing selection, never negotiate another fallback
+        // after the receiver has committed to its mirror description.
+        let mut selected = profile.target();
+        selected.refresh_hz = profile.selected_hz();
+        selected
             .resolve(profile.route(), crate::output::video::Capabilities::PLAYER)
             .map_err(|_| io::ErrorKind::Unsupported)?;
         match (self.media, profile.route()) {
@@ -582,6 +585,32 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn high_refresh_player_checks_selected_target_without_changing_frame_arguments() {
+        use crate::output::video::Capabilities;
+        let mut target = Profile::MIRROR.target();
+        target.refresh_hz = 240;
+        let software = target
+            .resolve_display(Route::Mirror, Capabilities::PLAYER, &[60])
+            .unwrap();
+        let other = target
+            .resolve(
+                Route::Mirror,
+                Capabilities {
+                    refresh_hz: 240,
+                    ..Capabilities::PLAYER
+                },
+            )
+            .unwrap();
+        let stub = Script::new("no-display", "exit 0");
+        assert!(stub.player().with_profile(software).is_ok());
+        assert!(stub.player().with_profile(other).is_err());
+        assert_eq!(
+            video_args(ARGS, software),
+            video_args(ARGS, Profile::MIRROR)
+        );
     }
 
     #[test]

@@ -1381,6 +1381,43 @@ mod mirroring {
     }
 
     #[test]
+    fn high_refresh_info_uses_selected_period_not_preference_or_frame_rate() {
+        use openplayd::output::video::{Capabilities, Profile, Route};
+        let mut target = Profile::MIRROR.target();
+        target.refresh_hz = 240;
+        target.fps = 24;
+        for selected in [240, 144, 120, 60] {
+            let caps = Capabilities {
+                refresh_hz: selected,
+                ..Capabilities::PLAYER
+            };
+            let profile = target
+                .resolve_display(Route::Mirror, caps, &[selected])
+                .unwrap();
+            let receiver = Receiver::new(|_| {})
+                .with_mirror_profile(
+                    Outputs {
+                        video: Box::new(|| panic!("info must not open a display")),
+                        sound: None,
+                    },
+                    profile,
+                )
+                .unwrap();
+            let mut peer = connect(&Arc::new(receiver));
+            let info: Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
+            let screen = info["displays"].as_array().unwrap()[0]
+                .as_dictionary()
+                .unwrap();
+            assert_eq!(screen["maxFPS"].as_unsigned_integer(), Some(24));
+            assert_eq!(
+                screen["refreshRate"].as_real(),
+                Some(1.0 / f64::from(selected))
+            );
+            peer.finish().unwrap();
+        }
+    }
+
+    #[test]
     fn profile_reaches_info_without_advertising_another_codec() {
         use openplayd::output::video::{Capabilities, Profile, Route};
         let mut target = Profile::DIRECT.target();

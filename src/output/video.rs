@@ -28,6 +28,8 @@ pub enum Error {
 pub struct Capabilities {
     pub width: u32,
     pub height: u32,
+    /// Refresh ceiling for this geometry. For strict high-refresh selection
+    /// this must be the exact supported rate, not just an upper bound.
     pub refresh_hz: u16,
     pub max_fps: u16,
     pub frame_bytes: usize,
@@ -53,6 +55,7 @@ impl Capabilities {
 pub struct Request {
     pub width: u32,
     pub height: u32,
+    /// Display preference, not a request for this many video frames per second.
     pub refresh_hz: u16,
     pub fps: u16,
     pub overscan: bool,
@@ -71,11 +74,13 @@ pub struct Request {
 pub struct Profile {
     route: Route,
     target: Request,
+    selected_hz: u16,
 }
 
 impl Profile {
     pub const MIRROR: Self = Self {
         route: Route::Mirror,
+        selected_hz: 60,
         target: Request {
             width: 1920,
             height: 1080,
@@ -101,6 +106,7 @@ impl Profile {
     };
     pub const DIRECT: Self = Self {
         route: Route::Direct,
+        selected_hz: 60,
         target: Request {
             width: 1280,
             height: 720,
@@ -118,8 +124,14 @@ impl Profile {
     pub fn route(self) -> Route {
         self.route
     }
+    /// Configured preference, including the original refresh before fallback.
     pub fn target(self) -> Request {
         self.target
+    }
+
+    /// Resolved display target for negotiation, not a measurement.
+    pub fn selected_hz(self) -> u16 {
+        self.selected_hz
     }
 
     #[cfg(feature = "direct")]
@@ -136,7 +148,48 @@ impl Profile {
 }
 
 impl Request {
+    /// Strict selection. Above 60 Hz require an exact capability, never infer
+    /// intermediate modes from the highest rate. See [`Self::resolve_display`].
     pub fn resolve(self, route: Route, caps: Capabilities) -> Result<Profile, Error> {
+        if self.refresh_hz > 60 && self.refresh_hz != caps.refresh_hz {
+            return Err(Error::Display);
+        }
+        self.checked(route, caps, self.refresh_hz)
+    }
+
+    /// Resolve against rates supplied by a trusted backend for this display
+    /// at the requested size. Only the named high-refresh tiers allow fallback.
+    /// An empty list is unavailable, never permission to use a different screen.
+    pub fn resolve_display(
+        self,
+        route: Route,
+        caps: Capabilities,
+        supported_hz: &[u16],
+    ) -> Result<Profile, Error> {
+        if !(1..=255).contains(&self.refresh_hz) {
+            return Err(Error::Rate);
+        }
+        if supported_hz.len() > 255
+            || supported_hz
+                .iter()
+                .any(|&hz| hz == 0 || hz > 255 || hz > caps.refresh_hz)
+        {
+            return Err(Error::Display);
+        }
+        let selected = if supported_hz.contains(&self.refresh_hz) {
+            self.refresh_hz
+        } else if matches!(self.refresh_hz, 120 | 144 | 240) {
+            [144, 120, 60]
+                .into_iter()
+                .find(|hz| *hz < self.refresh_hz && supported_hz.contains(hz))
+                .ok_or(Error::Display)?
+        } else {
+            return Err(Error::Display);
+        };
+        self.checked(route, caps, selected)
+    }
+
+    fn checked(self, route: Route, caps: Capabilities, selected_hz: u16) -> Result<Profile, Error> {
         // Built-in paths cannot verify hardware. A host registry can open
         // explicit hardware through Factories, never via a silent fallback.
         if matches!(self.decoder, Decoder::V4l2 | Decoder::VideoToolbox) {
@@ -163,7 +216,7 @@ impl Request {
         {
             return Err(Error::Dimensions);
         }
-        if w > caps.width || h > caps.height || self.refresh_hz > caps.refresh_hz {
+        if w > caps.width || h > caps.height || selected_hz > caps.refresh_hz {
             return Err(Error::Display);
         }
         if self.refresh_hz > 255
@@ -171,7 +224,7 @@ impl Request {
             // One frame of direct PCM plus the 35 ms lead must fit the
             // 64 KiB sound queue even when the decoder is running ahead.
             || (route == Route::Direct && self.fps < 4)
-            || self.fps > self.refresh_hz
+            || self.fps > selected_hz
             || self.fps > 60
             || self.fps > caps.max_fps
         {
@@ -183,6 +236,7 @@ impl Request {
         Ok(Profile {
             route,
             target: self,
+            selected_hz,
         })
     }
 }

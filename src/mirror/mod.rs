@@ -493,7 +493,7 @@ pub(crate) fn display(profile: Profile) -> Value {
     // This field is the period of a display refresh in seconds, not the frame cap.
     display.insert(
         "refreshRate".into(),
-        (1.0 / f64::from(target.refresh_hz)).into(),
+        (1.0 / f64::from(profile.selected_hz())).into(),
     );
     display.insert("overscanned".into(), target.overscan.into());
     display.insert("uuid".into(), "e0ff8a27-6738-3d56-8a16-cc53aacee925".into());
