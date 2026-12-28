@@ -1,6 +1,6 @@
 # Receiver guide
 
-[← openplayd](../README.md) · [Compatibility](../COMPATIBILITY.md) · [Test procedures](../scripts/e2e/README.md)
+[← openplayd](../README.md) · [What has been tested](#what-has-been-tested) · [Test procedures](../scripts/e2e/README.md)
 
 Run commands from the repository root. The default build uses a local RTSP listener. Only enable discovery or native receiver modes on a trusted network. Use low speaker volume for the first test and keep pairing PINs out of logs.
 
@@ -43,17 +43,37 @@ Only on a trusted LAN, use `cargo run --locked --features discovery -- --adverti
 
 ## Try native pairing
 
-Experimental. This mode has not been shown to pair with a real iPhone or Mac. The one Mac we tested is not expected to pair with it, because that Mac needed a four-digit PIN and [features](../COMPATIBILITY.md#temporary-probe-with-a-real-mac) that only `--mirror` offers. To pair a Mac, [try screen mirroring](#try-screen-mirroring) instead.
+Use `--native` only to test pairing. It refuses all media requests. To see a desktop, [try screen mirroring](#try-screen-mirroring) instead. You don't need to run `--native` first.
 
-On a trusted LAN, run `cargo run --release --locked --features discovery,pairing -- --native --bind <local-ip>:7000` in a terminal. It advertises an AirPlay receiver that can only pair. The PIN appears in that terminal, and startup fails if stdout is redirected. On macOS the app running it needs Local Network access, otherwise startup reports that it cannot announce. After pairing there is nothing to play: every media request is refused. By default this mode saves nothing and each connection needs a new PIN. An iPhone or Mac may not list a receiver that offers no media.
+On a trusted network, replace `192.168.1.42` with the receiver's LAN address and run:
 
-**Optional persistent pairing:** put `--persistent` immediately after `--native`, `--mirror`, `--direct` or `--music`. The private `pairings.json` registry is in `~/Library/Application Support/openplayd` on macOS, or `$XDG_STATE_HOME/openplayd` (default `~/.local/state/openplayd`) on Linux. Private keys stay separate in Keychain or a provisioned systemd credential. Read [storage requirements and limitations](../openspec/changes/add-receiver-parity/trust.md) first. Unavailable storage fails closed. `--list-pairings` shows local handles and `--forget-pairing HANDLE` revokes one. No real key store or Apple reconnect is qualified yet.
+```sh
+cargo run --release --locked --features discovery,pairing -- --native --bind 192.168.1.42:7000
+```
+
+Keep the terminal open for the PIN. Startup fails if you redirect stdout. On macOS, the terminal app needs Local Network access to announce the receiver. By default, each connection needs a new PIN.
+
+A device may not list a receiver that offers no media. Only simulated senders have paired in this mode. [The Mac we tried](../COMPATIBILITY.md#temporary-probe-with-a-real-mac) needed a four-digit PIN and features that `--native` doesn't advertise.
+
+## Persistent pairing
+
+To keep pairings across restarts, put `--persistent` immediately after `--native`, `--mirror`, `--direct` or `--music`, before `--bind`. Use `--list-pairings` to see local handles and `--forget-pairing HANDLE` to revoke one.
+
+The private `pairings.json` registry lives in `~/Library/Application Support/openplayd` on macOS or `$XDG_STATE_HOME/openplayd` (default `~/.local/state/openplayd`) on Linux. Private keys stay separate in Keychain or a provisioned systemd credential. Check the [storage requirements](../openspec/changes/add-receiver-parity/trust.md) first. If storage is unavailable, startup fails. Real key stores and Apple device reconnects remain unverified.
 
 ## Try screen mirroring
 
-Experimental. It has worked in short runs with one Mac, and has not been tried with an iPhone. Install an FFmpeg build with `ffplay`. On a trusted LAN, run `cargo run --release --locked --features discovery,mirroring -- --mirror --bind <local-ip>:7000` in a terminal. Type the four-digit PIN from that terminal on the sender. The screen should open in an `ffplay` window, one at a time. Closing the window ends the session.
+For video only, install FFmpeg with `ffplay` and replace `192.168.1.42` with the receiver's address on your trusted network:
 
-Add `--sound` at the end to also play sound, if the sender asks for it, on the system's default audio output. Without `--sound` or `--null-sound`, a request for sound is refused. One Mac has sent sound to a test build with the same settings, and no iPhone has been tried. Sound waits for the matching picture, up to half a second. This was only tested with a simulated sender, and delay inside the players and speakers is not corrected.
+```sh
+cargo run --release --locked --features discovery,mirroring -- \
+  --mirror --bind 192.168.1.42:7000
+```
+
+Choose **openplayd** under **Screen Mirroring** and enter the four-digit PIN from the terminal. Only one screen can be shown at a time. Close the `ffplay` window to end the session or press **Ctrl+C** in the terminal to stop the receiver.
+
+- **Sound:** The receiver refuses requests for sound unless you specify `--sound` or `--null-sound`. Add `--sound` as in the [quick start](../README.md#try-screen-mirroring) for the default speakers or [choose another output](#choose-where-sound-plays). If the sender includes sound, openplayd waits up to half a second for the matching picture. It doesn't correct for delay in the players or speakers.
+- **If pairing fails:** Check that you're using `--mirror`, not `--native`. Mirroring advertises buffered audio because [the Mac we tested](#what-has-been-tested) required it for pairing, but it can't play buffered audio.
 
 ### Routing and timing
 
@@ -77,15 +97,22 @@ To list the names:
 
 Choosing an output has been tried with real devices on one Mac, using silence. The Windows and Linux names have not been tried, and names with accents or other non-English letters might not match on Windows. Unplugging the output during a session has not been tested.
 
-This mode always advertises buffered audio, which it cannot play, because the one Mac we tested would not pair without it. It advertises mirrored sound only with `--sound` or `--null-sound`. The [M9 tasks](../openspec/changes/implement-m9-mirroring/tasks.md) list what is left.
-
 ## Standalone music
 
-The experimental `--music` route accepts pushed realtime ALAC (44.1 kHz, 16-bit stereo, 352 samples per channel) from a paired sender. It does not start video, fetch a URL or accept buffered audio. No iPhone or Mac has tried this route.
+Use `--music` for real-time Apple Lossless (ALAC) audio without a video window. It accepts 44.1 kHz, 16-bit stereo with 352 samples per channel, not buffered audio or URLs. [Only a simulated sender has been tested](#what-has-been-tested).
 
-Build with `--features discovery,mirroring`. The CLI syntax is `openplayd --music --bind IP:PORT --sound [DEVICE]`. It requires a trusted LAN, an operator terminal for the pairing PIN and `ffplay`. The required `--sound` selects the default output or an [exact device name](#choose-where-sound-plays). The output check runs before advertisement. For a silent test without advertising or a device, use `cargo test --locked --features discovery,mirroring --lib --test native music::`. The [Rust consumer](../tests/native/music.rs) supplies a memory sink to `Receiver::with_music`.
+Install FFmpeg with `ffplay`. On a trusted network, replace `192.168.1.42` with the receiver's LAN address and run this in a terminal for the pairing PIN:
+
+```sh
+cargo run --release --locked --features discovery,mirroring -- \
+  --music --bind 192.168.1.42:7000 --sound
+```
+
+Keep `--sound` for the default output or add an [exact device name](#choose-where-sound-plays) after it. The receiver checks the output before announcing itself on the network.
 
 Add `--music-sync 40` after sound selection to delay the local music timeline by 40 ms. The range is -999 to 999 ms. This is not evidence of synchronization with a sender clock. Include the `artwork` feature and append `--artwork` to display track metadata and covers in a Unix terminal. Neither recording nor a display is required for audio.
+
+For a silent test without advertising or a device, use `cargo test --locked --features discovery,mirroring --lib --test native music::`. The [Rust example](../tests/native/music.rs) sends the audio to memory with `Receiver::with_music`.
 
 ## Profiles and optional exports
 
@@ -103,22 +130,22 @@ On Unix, mirror and standalone music can optionally [record or forward owned cle
 
 ## Try playing videos directly
 
-**No Apple device has tried this.** It was tested on one computer with a simulated sender, generated videos and a local web server. An iPhone or Mac might not list the receiver or might refuse to play to it.
+With `--direct`, the sender supplies a video URL and openplayd fetches and plays the video. [Only a simulated sender has been tested](#what-has-been-tested). A Mac or iPhone might not list the receiver or start playback.
 
-Here the sender gives the receiver a video's address, and the receiver fetches and plays it. Install both `ffmpeg` and `ffplay`. On a trusted LAN, run this in a terminal:
+Install `ffmpeg` and `ffplay`. On a trusted network, replace `192.168.1.42` with the receiver's LAN address and run:
 
 ```sh
-cargo run --release --locked --features direct -- --direct --bind <local-ip>:7000 --sound
+cargo run --release --locked --features direct -- --direct --bind 192.168.1.42:7000 --sound
 ```
 
-Leave out `--sound` for silent videos, or [choose the output](#choose-where-sound-plays). To allow mirroring as well, use `--mirror --bind <local-ip>:7000 --direct --sound`. Type the four-digit PIN from the terminal on the sender. By default the receiver remembers paired senders until it stops.
+Enter the four-digit PIN from the terminal on the sending device. By default, openplayd remembers paired senders until it stops. Omit `--sound` for video only, or [choose the output](#choose-where-sound-plays). To allow mirroring as well, use `--mirror --bind 192.168.1.42:7000 --direct --sound` after the `--`.
 
 - **What plays:** clear, complete videos over HTTP or HTTPS, as one file (such as MP4) or as HLS. The default output is 1280x720 at 30 pictures per second.
 - **What is refused:** protected or live videos, speeds other than normal, and addresses on your own network or this computer.
 - **Who controls it:** the sender that started the video. Others are refused until it ends or stops unless `--takeover` is enabled.
 - **When the source fails:** the receiver retries. If the source sends nothing or almost nothing and no new picture can be shown for 12 seconds, it closes the window and tells the sender that playback failed, instead of leaving a frozen picture. On a slow connection that keeps sending, it buffers for up to 60 seconds before it gives up. The terminal says why, without naming the video.
 
-To go back, stop it with Ctrl+C and start your previous receiver. The example does not save pairings or record video. The [task list](../openspec/changes/implement-direct-airplay-playback/tasks.md) has the test results and what is left.
+Press **Ctrl+C** to stop, then start your previous receiver. This example never saves pairings to disk or records video.
 
 ## Try it on a Debian 13 TV computer
 
@@ -141,7 +168,7 @@ You need an x86_64 computer with a Wayland desktop that is already running, and 
    ./try_mirror.sh check
    ```
 
-3. **Start.** If UxPlay runs, stop its service yourself. The script refuses to start beside it. Then choose `openplayd` under Screen Mirroring on the sender and type the PIN from this terminal. The picture fills the TV.
+3. **Start.** If UxPlay runs, stop its service yourself. The script refuses to start beside it. Then choose `openplayd` under Screen Mirroring on the sender and type the PIN from this terminal. The bundled player requests full screen.
 
    ```sh
    systemctl --user stop <uxplay-service>
@@ -158,6 +185,17 @@ You need an x86_64 computer with a Wayland desktop that is already running, and 
 The TV needs no keyboard. Everything is in that one folder, and nothing starts by itself. To remove it, delete the folder and the archive.
 
 If the check picks the wrong network, port or sound output, set them: `ADDRESS=<ip> PORT=<port> OUTPUT="<name>" ./try_mirror.sh check`, and the same before `start`.
+
+## What has been tested
+
+| Mode | Result | Limits |
+| --- | --- | --- |
+| [Screen mirroring](../COMPATIBILITY.md#--mirror-with-a-real-mac) | One Mac paired and displayed its own desktop and a moving test pattern for 33 seconds, until the receiver was stopped. | No verified iPhone or second-computer setup. Delay, frame rate and reconnects weren't measured in that run. |
+| [Mirrored sound](../openspec/changes/implement-m9-mirroring/tasks.md#--mirror---sound-with-a-real-mac-december-25-2026) | A test build decoded a tone sent by the same Mac. | Output went to a silent test device. Only a simulated sender was used to check audio and video timing. |
+| [Video by URL](../openspec/changes/implement-direct-airplay-playback/tasks.md#evidence) | A simulated sender played generated videos from a local test server. | No Apple device or YouTube app was used. The [browser relay](#run-the-youtube-end-to-end-relay-check) is a separate test. |
+| [Standalone music](../openspec/changes/add-receiver-parity/music.md#paired-route-and-cli) | A simulated sender streamed ALAC. The decoded stereo samples matched the expected audio in memory. | No physical sender or speakers were used. |
+
+See the [compatibility report](../COMPATIBILITY.md) for the full results, including [local FFmpeg and HLS checks](../COMPATIBILITY.md#integrated-local-checks-december-21-2026).
 
 ## Check the native adapters
 
