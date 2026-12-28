@@ -1,6 +1,6 @@
 # Migration test plan
 
-T0–T15 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+T0–T17 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -48,6 +48,8 @@ See the [opt-in player test](../qualify-youtube-playback/tasks.md) for browser p
 | [T13 Playback policies](../complete-playback-policies/tasks.md) | Switch tracks, owners and routes. Simulate feedback loss, stale completions and interrupted output. | Only current output survives. Verify recovery, window and inhibitor cleanup on the target platform. |
 | [T14 Receiver media export](../export-receiver-media/tasks.md) | Use owned fixtures, reopen outputs, inspect a loopback collector and force disk and teardown failures. | No implicit export. Verify content, intended destinations, bounds, permissions, finalization and expiry. |
 | [T15 Public library and end-to-end qualification](../qualify-receiver-e2e/tasks.md) | Run the [qualification runbook](../qualify-receiver-e2e/runbook.md) for each claimed route, including both entry points and reference, device and soak checks. | Require applicable earlier gates, observed output, bounded cleanup, restoration and reviewed evidence per combination. No substitution between tiers. |
+| [T16 Opt-in encrypted HLS playback](../play-encrypted-hls/tasks.md) | Run the scoped parser, transport and generated paired tests. | Require actual picture and audio output across rotation and seeks, default refusal and invalid input controls. |
+| [T17 Session-bound HLS access](../scope-hls-key-access/tasks.md) | Run the scoped parser, transport and generated paired tests. | Require bounded, origin-limited requests, refusal on expiry, cancellation and fresh session isolation. |
 
 ## Measurement and device runs
 

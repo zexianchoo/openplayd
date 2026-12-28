@@ -17,6 +17,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the player that drives the receiver for that check |
 | `tests/continuity.rs` | Driver for that check, not a test by itself. Joins the direct receiver to a simulated paired sender on loopback and reports every picture and sound, needs `--features direct` |
 | `scripts/check_youtube_playback.py` | Manual anonymous seek, scrub, outage and next-film check inside the YouTube web player, never in CI and never evidence for the receiver |
+| `openspec/changes/play-encrypted-hls/` | M16: Opt-in encrypted HLS playback and T16 evidence |
+| `openspec/changes/scope-hls-key-access/` | M17: Session-bound HLS access and T17 evidence |
 | `openspec/changes/implement-direct-airplay-playback/` | Direct video receiver contract and evidence, and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |

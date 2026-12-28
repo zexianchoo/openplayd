@@ -122,3 +122,17 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 - [ ] 16.3 [Upstream comparison](../qualify-receiver-e2e/specs/upstream-differential/spec.md): map every stable behavior to tests. Capture paired reference and candidate results, including intentional differences.
 - [ ] 16.4 [Physical journeys](../qualify-receiver-e2e/specs/physical-airplay-journeys/spec.md): run the Apple sender matrix, measure actual output, test recovery and verify rollback for each claimed combination.
 - [ ] 16.5 [Release evidence](../qualify-receiver-e2e/specs/release-evidence-matrix/spec.md): automate bounded test tiers and artifact checks, perform integrated lifecycle and timing soaks, and publish the reviewed per-platform evidence matrix.
+
+## 17. M16 Opt-in encrypted HLS playback
+
+[Change](../play-encrypted-hls/tasks.md) · [T16](testing.md#acceptance-matrix)
+
+- [ ] 17.1 [Select supported encryption](../play-encrypted-hls/specs/hls-identity-playlists/spec.md)
+- [ ] 17.2 [Play bounded whole segments](../play-encrypted-hls/specs/hls-segment-playback/spec.md)
+
+## 18. M17 Session-bound HLS access
+
+[Change](../scope-hls-key-access/tasks.md) · [T17](testing.md#acceptance-matrix)
+
+- [ ] 18.1 [Restrict key requests](../scope-hls-key-access/specs/hls-key-transport/spec.md)
+- [ ] 18.2 [Isolate playback generations](../scope-hls-key-access/specs/hls-key-lifetime/spec.md)
