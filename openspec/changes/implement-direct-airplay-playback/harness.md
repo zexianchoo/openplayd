@@ -51,7 +51,7 @@ Keep the computer awake, with a laptop open or on power. A case during which it 
 
 ## Cases
 
-Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s segments.
+Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s segments, and one variant uses 6 s segments.
 
 | Cases | Requirement |
 | --- | --- |
@@ -60,6 +60,7 @@ Both formats are 120 s of H.264 and AAC at 25 pictures per second. HLS uses 2 s 
 | `plant-silence` | Sound that stops while the picture goes on is found |
 | `journey` | Forward, backward, four seeks within 14 s, scrubbing, paused and near-end seeks, the end, next clip |
 | `delay`, `drop`, `missing-once`, `stall-4s`, `throttle` | Recovery from a late, cut, refused, stalled or slow input. `throttle` measures how long pictures are missing |
+| `slow`, `slow-6s-segments` | 35 s at 0.7 of the clip's bit rate, longer than any time limit of the player. Pauses are fine. Giving up, or no picture at all, is a failure because data keeps arriving. The second case is HLS only |
 | `run-dry` | The server goes silent twice during playback, without a seek, until no picture is left. Counts rebuffers |
 | `seek-while-starved`, `pause-while-starved`, `stop-while-starved` | The last request wins during a stall. Stop, then reconnect |
 | `trickle-back`, `trickle-seeks` | A reply that delivers one byte at a time. Seek away and back, or 20 seeks before the input heals |

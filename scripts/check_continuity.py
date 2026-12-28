@@ -43,11 +43,18 @@ class Case:
     def path(self, name):
         return f'{name}.mp4' if self.form == 'mp4' else f'{name}/master.m3u8'
 
-    def open(self, clip='a', plant=None):
+    def open(self, clip='a', plant=None, cut=''):
+        """`cut` names a variant with other HLS segments."""
         self.clip = clip
         self.length = PLANT_SECONDS if plant else SECONDS[clip]
         self.origin.seconds = self.length
-        return self.player.open(self.path(f'clip-{clip}' + (f'-{plant}' if plant else '')))
+        return self.player.open(self.path(f'clip-{clip}' + (f'-{plant}' if plant else '') + cut))
+
+    def rate(self, cut=''):
+        """Bytes per second of clip a in this format."""
+        folder = self.origin.folder
+        files = [folder / 'clip-a.mp4'] if self.form == 'mp4' else (folder / f'clip-a{cut}').glob('*.ts')
+        return sum(file.stat().st_size for file in files) / SECONDS['a']
 
     def settled(self, target, asked, seconds=AFTER + 1.5, within=SETTLE):
         """Plays on for `seconds`, then checks everything since `asked`."""
@@ -192,15 +199,22 @@ def starved(fault, clears=None, target=60):
     return run
 
 
-def throttled(case):
-    """Too slow for playback during 10 seconds, so it stops and starts."""
-    case.settled(0, case.open())
-    size = (case.origin.folder / 'clip-a.mp4').stat().st_size
-    case.origin.set(Fault('throttle', value=size / SECONDS['a'] * .4))
+def throttled(case, share=.4, lasts=10, cut=''):
+    """Too slow for playback for a while, so it stops and starts. Never a failure, because
+    data keeps arriving."""
+    case.settled(0, case.open(cut=cut))
+    case.origin.set(Fault('throttle', value=case.rate(cut) * share))
     asked = case.player.seek(60)
-    case.player.wait(10)
+    while time.time() < asked + lasts:
+        case.player.wait(.2)
+        if case.player.status() == 'failed':
+            case.reached(asked)
+            fail('gave up although data kept arriving', after=time.time() - asked)
     case.reached(asked)
     healed = case.origin.set()
+    # Long enough for several segments, so waiting all the time is a failure too.
+    if lasts > 30 and not progress(case.player.trace.window('video', asked, healed), 'a'):
+        fail('no picture although data kept arriving', after=healed - asked)
     end = case.player.wait(AFTER + RECOVER)
     moved = progress(case.player.trace.window('video', asked, end), 'a')
     gaps = [b[0] - a[0] for a, b in zip([(asked, 0), *moved], moved) if b[0] - a[0] > .3]
@@ -216,6 +230,16 @@ def throttled(case):
     case.measured.append(detector.check_moving(case.player.trace, 'a', begin, end - .4))
     if first[1] < 59 or first[1] > 60 + healed - asked + 1:
         fail('resumed elsewhere', media=first[1])
+
+
+def slow(case):
+    """Longer than any time limit of the player."""
+    throttled(case, .7, 35)
+
+
+def slow_long_segments(case):
+    """One segment alone takes 8.6 seconds to arrive."""
+    throttled(case, .7, 35, '-6s')
 
 
 def run_dry(case):
@@ -346,6 +370,8 @@ CASES = {
     'missing-once': starved(lambda: Fault('missing', count=1)),
     'stall-4s': starved(lambda: Fault('stall'), clears=4),
     'throttle': throttled,
+    'slow': slow,
+    'slow-6s-segments': slow_long_segments,
     'run-dry': run_dry,
     'seek-while-starved': seek_while_starved,
     'pause-while-starved': pause_while_starved,
@@ -355,6 +381,7 @@ CASES = {
     'failed-replacement': failed_replacement,
     'dead-origin': dead,
 }
+ONLY = {'slow-6s-segments': 'hls'}  # No meaning in the other format
 
 
 def self_test():
@@ -474,7 +501,8 @@ def run(options, folder, start_player):
         fixtures.build(folder, 'a', plant)
     counts, named = Counter(), False
     for form, name in [(f, n) for _ in range(options.runs)
-                       for f in options.formats for n in options.cases]:
+                       for f in options.formats for n in options.cases
+                       if ONLY.get(n, f) == f]:
         for _ in range(TRIES):
             slept, start = detector.sleep_meter(), time.time()
             origin = Origin(folder)
@@ -511,6 +539,8 @@ def main():
     options = parser.parse_args()
     if options.self_test:
         return self_test()
+    if not any(ONLY.get(n, f) == f for f in options.formats for n in options.cases):
+        parser.error('none of these cases exists in this format')
     if options.player == 'receiver' and not (ROOT / 'tests/continuity.rs').exists():
         print('BLOCKED: this tree has no direct playback receiver to test')
         sys.exit(2)
