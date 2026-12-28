@@ -74,3 +74,49 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 - [ ] 11.3 [Display now-playing metadata and artwork](../add-receiver-parity/specs/now-playing-artwork/spec.md) only for the current track and owner.
 - [ ] 11.4 [Apply native sender volume](../add-receiver-parity/specs/sender-volume/spec.md) with mute, limits and accurate readback independent of system volume.
 - [ ] 11.5 [Configure video profiles](../add-receiver-parity/specs/video-profiles/spec.md) and verify actual negotiation, geometry, timing and decoder selection.
+
+## 12. M11 Receiver configuration and access
+
+[Proposal](../configure-receiver-access/proposal.md) · [Tasks and evidence](../configure-receiver-access/tasks.md) · [T11](testing.md#acceptance-matrix)
+
+- [ ] 12.1 [Receiver startup](../configure-receiver-access/specs/receiver-startup/spec.md): resolve files and arguments, check information exits and safe diagnostics.
+- [ ] 12.2 [Receiver identity and ports](../configure-receiver-access/specs/receiver-identity-ports/spec.md): exercise name and ID selection, port expansion and concurrent receivers.
+- [ ] 12.3 [Receiver discovery paths](../configure-receiver-access/specs/receiver-discovery-paths/spec.md): qualify both DNS-SD services, BLE handoff, loss and withdrawal using 12.2 endpoints.
+- [ ] 12.4 [Receiver admission](../configure-receiver-access/specs/receiver-admission/spec.md): enforce device lists and credential modes, then verify return and revocation with M10 11.1.
+
+## 13. M12 Media output
+
+[Proposal](../configure-media-output/proposal.md) · [Tasks and evidence](../configure-media-output/tasks.md) · [T12](testing.md#acceptance-matrix)
+
+- [ ] 13.1 [Output routing and synchronization](../configure-media-output/specs/output-routing-sync/spec.md): verify sink selection, suppression, latency and both clocks.
+- [ ] 13.2 [Session gain curve](../configure-media-output/specs/session-gain-curve/spec.md): extend 11.4 and measure initial, flat and tapered levels.
+- [ ] 13.3 [Renderer selection](../configure-media-output/specs/renderer-selection/spec.md): qualify decode, conversion, color and both sink branches.
+- [ ] 13.4 [Display and frame reporting](../configure-media-output/specs/display-frame-reporting/spec.md): extend 11.5 and verify window behavior, rates and reports.
+
+## 14. M13 Playback policies
+
+[Proposal](../complete-playback-policies/proposal.md) · [Tasks and evidence](../complete-playback-policies/tasks.md) · [T13](testing.md#acceptance-matrix)
+
+- [ ] 14.1 [HLS player and language](../complete-playback-policies/specs/direct-hls-selection/spec.md): wire ordered preferences and original audio into direct output. Verify actual audio across seeks and clip changes.
+- [ ] 14.2 [Ownership](../complete-playback-policies/specs/sender-ownership/spec.md): test competing senders before enabling opt-in handover across routes.
+- [ ] 14.3 [Feedback recovery](../complete-playback-policies/specs/feedback-recovery/spec.md): inject missed feedback, stale timers and interrupted input. Measure reconnect and release.
+- [ ] 14.4 [Desktop lifecycle](../complete-playback-policies/specs/desktop-lifecycle/spec.md): implement close, retention and inhibition policies and prove cleanup under faults.
+
+## 15. M14 Receiver media export
+
+[Proposal](../export-receiver-media/proposal.md) · [Tasks and evidence](../export-receiver-media/tasks.md) · [T14](testing.md#acceptance-matrix)
+
+- [ ] 15.1 [MP4 recording](../export-receiver-media/specs/receiver-mp4-recording/spec.md): qualify muxing, rollover, finalization and HLS exclusion.
+- [ ] 15.2 [Stream dumps](../export-receiver-media/specs/receiver-stream-dumps/spec.md): compare packet bytes, rotation and limits.
+- [ ] 15.3 [RTP forwarding](../export-receiver-media/specs/receiver-rtp-forwarding/spec.md): verify selected destinations, payloads and cancellation.
+- [ ] 15.4 [Private sidecars](../export-receiver-media/specs/receiver-private-sidecars/spec.md): extend M10 and verify replacement, permissions and expiry.
+
+## 16. M15 Public library and end-to-end qualification
+
+[Proposal](../qualify-receiver-e2e/proposal.md) · [Tasks and evidence](../qualify-receiver-e2e/tasks.md) · [T15](testing.md#acceptance-matrix)
+
+- [ ] 16.1 [Public receiver lifecycle](../qualify-receiver-e2e/specs/public-receiver-lifecycle/spec.md): expose reusable entry points and build a separate consumer from only public exports. Compare with the shipped CLI and verify teardown under failure.
+- [ ] 16.2 [Offline receiver path](../qualify-receiver-e2e/specs/receiver-path-e2e/spec.md): extend the generated-media driver through the actual binary and selected renderers. Exercise both entry points, planted faults, reconnects, disabled capabilities and output inspection.
+- [ ] 16.3 [Upstream comparison](../qualify-receiver-e2e/specs/upstream-differential/spec.md): map every stable behavior to tests. Capture paired reference and candidate results, including intentional differences.
+- [ ] 16.4 [Physical journeys](../qualify-receiver-e2e/specs/physical-airplay-journeys/spec.md): run the Apple sender matrix, measure actual output, test recovery and verify rollback for each claimed combination.
+- [ ] 16.5 [Release evidence](../qualify-receiver-e2e/specs/release-evidence-matrix/spec.md): automate bounded test tiers and artifact checks, perform integrated lifecycle and timing soaks, and publish the reviewed per-platform evidence matrix.

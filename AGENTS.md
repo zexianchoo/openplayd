@@ -39,6 +39,11 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/specs/rtsp-control/` | Current wire contract |
 | `openspec/changes/add-receiver-discovery/` | Proposed opt-in LAN registration and withdrawal |
 | `openspec/changes/add-receiver-parity/` | Proposed M10 contracts for persistent trust, standalone ALAC, artwork, session volume and video profiles, with separate T10 device checks |
+| `openspec/changes/configure-receiver-access/` | Proposed M11: CLI configuration, identity, port allocation, discovery paths and admission |
+| `openspec/changes/configure-media-output/` | Proposed M12: Sink selection, latency, gain curves, decoder and display behavior |
+| `openspec/changes/complete-playback-policies/` | Proposed M13: HLS selection, owner changes, feedback recovery and desktop lifecycle |
+| `openspec/changes/export-receiver-media/` | Proposed M14: Opt-in recording, bounded dumps, forwarding and private local snapshots |
+| `openspec/changes/qualify-receiver-e2e/` | Proposed M15: Public receiver lifecycle, independent entry points, upstream comparisons, device journeys and release evidence |
 | `openspec/changes/add-three-platform-ci/` | Native executable checks and hosted CI budget |
 | `openspec/changes/migrate-uxplay-to-rust/` | C/C++ source mapping, milestones, test gates and evidence format |
 | `src/config.rs` | Default loopback, opt-in discovery and separate native, mirror and direct argument parsing, capability and admission limits, CLI tests |

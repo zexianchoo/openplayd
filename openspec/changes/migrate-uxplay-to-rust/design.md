@@ -30,7 +30,11 @@ Paths are relative to the pinned tree. C files include their companion headers. 
 | [M8](../implement-m8-pairing/design.md) | `lib/raop_handlers.h`, `lib/pairing.c` | `control/`, `auth/`, `session/`: map native requests to an established provider, bind the result to the current owner and attempt, and cancel on disconnect. M3 supplies policy, not pairing. | T8 |
 | [M9](../implement-m9-mirroring/design.md) | `lib/raop_rtp_mirror.c`, `lib/mirror_buffer.c`, `renderers/{audio,video}_renderer.c` | `transport/`, `media/`, `session/`, `output/`: validate the selected route and supported clear formats, schedule both tracks on one clock, and reset both on teardown. | T9 |
 | [M10](../add-receiver-parity/design.md) | `uxplay.cpp`, `lib/pairing.c`, `lib/raop_handlers.h`, `renderers/{audio,video}_renderer.c` | Extend opt-in native routes with private registration, standalone lossless sound, current-track artwork, per-session gain and validated display profiles. | T10 |
-| Deferred | `renderers/mux_renderer.c`, `renderers/x_display_fix.h` | Recording and X-specific display workarounds require separate proposals and platform tests. Do not advertise or silently accept unsupported options. | T7 |
+| [M11](../configure-receiver-access/design.md) | uxplay.cpp, lib/dnssd.c, lib/raop_handlers.h | CLI configuration, identity, port allocation, discovery paths and admission. | T11 |
+| [M12](../configure-media-output/design.md) | renderers/audio_renderer.c, renderers/video_renderer.c, renderers/x_display_fix.h | Sink selection, latency, gain curves, decoder and display behavior. | T12 |
+| [M13](../complete-playback-policies/design.md) | uxplay.cpp, lib/airplay_video.c, lib/raop_handlers.h | HLS selection, owner changes, feedback recovery and desktop lifecycle. | T13 |
+| [M14](../export-receiver-media/design.md) | uxplay.cpp, renderers/mux_renderer.c | Opt-in recording, bounded dumps, forwarding and private local snapshots. | T14 |
+| [M15](../qualify-receiver-e2e/design.md) | uxplay.cpp, lib/raop.h, pinned executable | Public receiver lifecycle, independent entry points, upstream comparisons, device journeys and release evidence. | T15 |
 
 ### One slice per pull request
 
@@ -63,4 +67,4 @@ Start with bounded synchronous workers. One session owner serializes transitions
 
 ## Migration Plan
 
-Land M0 then M1. M2 and M3 can proceed independently after M1. M4 depends on M3. M5 depends on M4 for clock and sink contracts. M6 depends on M3 and M5. M7 requires T0–T6 evidence for every claimed feature. Each milestone is reversible: disable its advertised capability, revert its integration commit, rerun the previous fixture set and verify default loopback operation. No persistent format changes are planned.
+Land M0 then M1. M2 and M3 can proceed independently after M1. M4 depends on M3. M5 depends on M4 for clock and sink contracts. M6 depends on M3 and M5. M7 requires T0–T6 evidence for every claimed feature. Each milestone is reversible: disable its advertised capability, revert its integration commit, rerun the previous fixture set and verify default loopback operation. Keep M10 opt-in registrations separate from transient session state. Preserve the private store on rollback without granting access to unsupported records. Begin the M15 public consumer and fixture work alongside M10. Use [the runbook](../qualify-receiver-e2e/runbook.md) to qualify each route independently.
