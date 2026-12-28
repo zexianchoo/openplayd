@@ -120,6 +120,8 @@ class Origin:
                 while entry['sent'] < len(data):
                     # A fault set later also hits a transfer that has already begun.
                     now = origin.fault
+                    if fault and fault is not now and fault.kind in ('stall', 'throttle'):
+                        fault = None  # It is over, and the next one counts again.
                     if fault is None and now and now.left is None and now.path.search(path):
                         if now.kind in ('stall', 'throttle', 'drop'):
                             fault, entry['fault'] = now, now.kind

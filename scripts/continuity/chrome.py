@@ -62,9 +62,14 @@ TAP = r"""({selector, columns, rows, top, part, rate}) => {
 
 class Chrome:
     name = 'chrome (reference, not the receiver)'
-    # (format, case): how its failure starts. Chrome asks once, reports an error on the 404
-    # within milliseconds and never asks again. The receiver has no such excuse.
-    limits = {(form, 'missing-once'): 'no picture at the target in time' for form in ('mp4', 'hls')}
+    # (format, case): its exact failure, after the case has proven that the fault was reached.
+    # Any other outcome counts as wrong. The receiver has no such excuse.
+    limits = {(form, name): failure for form in ('mp4', 'hls') for name, failure in {
+        # It asks once, reports an error on the 404 within milliseconds and never asks again.
+        'missing-once': 'no picture at the target in time (target 60, within 5, last_seen nothing)',
+        # It waits for a silent server without a limit of its own.
+        'dead-origin': 'no failed state (after 15, state buffering)',
+    }.items()}
 
     def __init__(self, playwright, origin):
         self.origin, self.trace, self.events, self.state = origin, Trace(), [], {}
