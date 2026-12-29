@@ -13,6 +13,10 @@ pub fn information(help: bool) -> io::Result<()> {
         )?;
         writeln!(
             out,
+            "  Prefix OPTIONS or native receiver modes with --metrics 127.0.0.1:PORT for local GET /metrics"
+        )?;
+        writeln!(
+            out,
             "  openplayd [--port PORT]                   Loopback OPTIONS probe (default 7000)"
         )?;
         writeln!(
@@ -166,6 +170,7 @@ pub fn information(help: bool) -> io::Result<()> {
 // Keep raw arguments, sender data and OS error text out of the logging API.
 pub enum Event {
     Listening(SocketAddr),
+    MetricsFailed,
     Usage,
     PortInUse,
     BindFailed,
@@ -218,6 +223,9 @@ pub fn stderr(event: Event) {
         Event::Listening(addr) => {
             let _ = writeln!(output, "openplayd: RTSP on {addr}");
             return;
+        }
+        Event::MetricsFailed => {
+            "cannot start metrics: put --metrics 127.0.0.1:PORT or [::1]:PORT before receiver options"
         }
         Event::Usage => "usage: openplayd [--port PORT]",
         Event::PortInUse => "port in use",

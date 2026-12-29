@@ -270,7 +270,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     }
     match Startup::parse(args, &Sources::system()).and_then(resolve) {
         Ok(None) => ExitCode::SUCCESS,
-        Ok(Some(config)) => match crate::run(config, log) {
+        Ok(Some(config)) => match crate::run(config, None, log) {
             Ok(()) => ExitCode::SUCCESS,
             Err(event) => {
                 log(event);

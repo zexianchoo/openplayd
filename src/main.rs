@@ -16,6 +16,38 @@ use std::{env, io, net::SocketAddr, process::ExitCode, sync::mpsc, time::Duratio
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
+    let metrics = if args.peek().is_some_and(|a| a == "--metrics") {
+        args.next();
+        let Some(addr) = args
+            .next()
+            .and_then(|a| a.to_str()?.parse::<SocketAddr>().ok())
+        else {
+            diagnostics::stderr(Event::MetricsFailed);
+            return ExitCode::FAILURE;
+        };
+        if matches!(addr, SocketAddr::V6(v) if v.scope_id() != 0)
+            || args.peek().is_some_and(|a| {
+                !matches!(
+                    a.to_str(),
+                    Some(
+                        "--port"
+                            | "--advertise"
+                            | "--bind"
+                            | "--native"
+                            | "--mirror"
+                            | "--music"
+                            | "--direct"
+                    )
+                )
+            })
+        {
+            diagnostics::stderr(Event::MetricsFailed);
+            return ExitCode::FAILURE;
+        }
+        Some(addr)
+    } else {
+        None
+    };
     let mode = args.peek().and_then(|arg| arg.to_str());
     if matches!(mode, Some("-h" | "--help" | "-v" | "--version")) {
         let help = matches!(mode, Some("-h" | "--help"));
@@ -92,7 +124,7 @@ fn main() -> ExitCode {
             diagnostics::stderr(Event::NativeUsage);
             return ExitCode::FAILURE;
         };
-        if native_args.len() > 768 || native_args.iter().any(|a| a == "--") {
+        if native_args.len() > 768 || native_args.iter().any(|a| a == "--" || a == "--metrics") {
             diagnostics::stderr(Event::NativeUsage);
             return ExitCode::FAILURE;
         }
@@ -114,11 +146,13 @@ fn main() -> ExitCode {
             diagnostics::stderr(Event::DesktopUnavailable);
             return ExitCode::FAILURE;
         }
-        options.and_then(|(addr, media)| run_native(addr, media, persistent, diagnostics::stderr))
+        options.and_then(|(addr, media)| {
+            run_native(addr, media, persistent, metrics, diagnostics::stderr)
+        })
     } else {
         Config::parse(args)
             .map_err(|_| Event::Usage)
-            .and_then(|config| run(config, diagnostics::stderr))
+            .and_then(|config| run(config, metrics, diagnostics::stderr))
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -256,7 +290,13 @@ impl Media {
 }
 
 #[cfg(not(all(feature = "discovery", feature = "pairing")))]
-fn run_native(_: SocketAddr, media: Option<Media>, _: bool, _: fn(Event)) -> Result<(), Event> {
+fn run_native(
+    _: SocketAddr,
+    media: Option<Media>,
+    _: bool,
+    _: Option<SocketAddr>,
+    _: fn(Event),
+) -> Result<(), Event> {
     Err(media.map_or(Event::NativeUnavailable, |media| media.unavailable()))
 }
 
@@ -265,6 +305,7 @@ fn run_native(
     addr: SocketAddr,
     media: Option<Media>,
     persistent: bool,
+    metrics: Option<SocketAddr>,
     log: fn(Event),
 ) -> Result<(), Event> {
     use openplayd::native;
@@ -288,7 +329,7 @@ fn run_native(
         None => receiver,
     };
     let host = Receiver::advertised(addr).map_err(|_| Event::DiscoveryFailed)?;
-    serve(host.with_native(receiver), log, stopped)
+    serve(host.with_native(receiver), metrics, log, stopped)
 }
 
 #[cfg(all(feature = "discovery", feature = "mirroring"))]
@@ -485,7 +526,7 @@ fn with_players(
     Err(media.unavailable())
 }
 
-fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
+fn run(config: Config, metrics: Option<SocketAddr>, log: fn(Event)) -> Result<(), Event> {
     let stopped = stop_signal()?;
     let Capabilities::OptionsOnly = config.capabilities;
     let host = match config.endpoint {
@@ -495,12 +536,28 @@ fn run(config: Config, log: fn(Event)) -> Result<(), Event> {
             Receiver::advertised(addr).map_err(|_| Event::DiscoveryFailed)?
         }
     };
-    serve(host, log, stopped)
+    serve(host, metrics, log, stopped)
 }
 
-fn serve(host: Receiver, log: fn(Event), stopped: mpsc::Receiver<()>) -> Result<(), Event> {
+fn serve(
+    mut host: Receiver,
+    metrics: Option<SocketAddr>,
+    log: fn(Event),
+    stopped: mpsc::Receiver<()>,
+) -> Result<(), Event> {
+    use openplayd::telemetry::{Metrics, http::Exporter};
+    let exporter = if let Some(addr) = metrics {
+        let counters = Metrics::default();
+        host = host.with_metrics(counters.clone());
+        Some(Exporter::bind(addr, counters).map_err(|_| Event::MetricsFailed)?)
+    } else {
+        None
+    };
     let mut running = host.start().map_err(diagnostic)?;
     log(Event::Listening(running.local_addr()));
+    if let Some(ref exporter) = exporter {
+        eprintln!("openplayd: metrics on {}", exporter.local_addr());
+    }
     while !running.is_finished()
         && matches!(
             stopped.recv_timeout(Duration::from_millis(10)),

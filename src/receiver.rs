@@ -20,6 +20,7 @@ use std::{
 
 #[cfg(feature = "discovery")]
 use crate::discovery::AdvertisedListener;
+use crate::telemetry::Metrics;
 
 pub const MAX_CONNECTIONS: usize = 32;
 const POLL: Duration = Duration::from_millis(10);
@@ -86,6 +87,7 @@ enum Endpoint {
 /// A validated, not yet started instance. Each start consumes its own providers.
 pub struct Receiver {
     endpoint: Endpoint,
+    metrics: Option<Metrics>,
     #[cfg(all(feature = "discovery", feature = "pairing"))]
     native: Option<crate::native::Receiver>,
 }
@@ -94,6 +96,7 @@ impl Receiver {
     fn new(endpoint: Endpoint) -> Self {
         Self {
             endpoint,
+            metrics: None,
             #[cfg(all(feature = "discovery", feature = "pairing"))]
             native: None,
         }
@@ -112,6 +115,13 @@ impl Receiver {
     pub fn advertised(addr: SocketAddr) -> Result<Self, Error> {
         crate::discovery::requested(true, Some(addr)).map_err(|_| Error::InvalidConfig)?;
         Ok(Self::new(Endpoint::Advertised(addr)))
+    }
+
+    /// Retain a clone to read aggregate counters during and after the run.
+    /// This does not open a listener or install a global recorder.
+    pub fn with_metrics(mut self, metrics: Metrics) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     /// Replace the probe with a configured native provider. A loopback endpoint
@@ -137,7 +147,8 @@ impl Receiver {
                         .map_err(advertise_error)?,
                 ),
             };
-            return listener.start(caps, move |socket| native.serve(socket));
+            let native = native.with_metrics(self.metrics.clone());
+            return listener.start(caps, self.metrics, move |socket| native.serve(socket));
         }
         let listener = match self.endpoint {
             Endpoint::Local(addr) => Listener::local(addr)?,
@@ -148,7 +159,7 @@ impl Receiver {
                     .ok_or(Error::Discovery)?,
             ),
         };
-        listener.start(Capabilities::OptionsOnly, crate::serve)
+        listener.start(Capabilities::OptionsOnly, self.metrics, crate::serve)
     }
 }
 
@@ -430,22 +441,24 @@ impl Listener {
     fn start(
         self,
         caps: Capabilities,
+        metrics: Option<Metrics>,
         serve: impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static,
     ) -> Result<Running, Error> {
         let addr = self.local_addr()?;
         Running::spawn(addr, caps, move |control| {
-            self.run(control, Arc::new(serve))
+            self.run(control, metrics.as_ref(), Arc::new(serve))
         })
     }
 
     fn run(
         mut self,
         control: Control,
+        metrics: Option<&Metrics>,
         serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
     ) -> Result<(), Error> {
         let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
         let result = self
-            .admit(&control, serve, &mut workers)
+            .admit(&control, metrics, serve, &mut workers)
             .and_then(|()| workers.reap(&control));
         workers.cancel();
         #[cfg(feature = "discovery")]
@@ -463,6 +476,7 @@ impl Listener {
     fn admit(
         &mut self,
         control: &Control,
+        metrics: Option<&Metrics>,
         serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
         workers: &mut Workers,
     ) -> Result<(), Error> {
@@ -482,13 +496,20 @@ impl Listener {
                 continue;
             };
             if workers.0.len() >= MAX_CONNECTIONS {
+                if let Some(metrics) = metrics {
+                    metrics.rejected();
+                }
                 control.report(SessionOutcome::Refused);
                 continue;
             }
             let cancel = stream.try_clone().map_err(|_| Error::Worker)?;
             let serve = Arc::clone(&serve);
+            let connection = metrics.map(Metrics::connected);
             let worker = thread::Builder::new()
-                .spawn(move || serve(stream).is_ok())
+                .spawn(move || {
+                    let _connection = connection;
+                    serve(stream).is_ok()
+                })
                 .map_err(|_| Error::Worker)?;
             workers.0.push((cancel, worker));
         }

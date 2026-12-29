@@ -38,6 +38,10 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/check_player_delay.py` | Manual, unseen and silent timing of both `ffplay` processes with the arguments in `src/output/player.rs`, never in CI. Needs macOS or Linux, `ffmpeg`, libx264 and SDL 2 |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
 | `src/main.rs` | Standalone CLI dispatch, explicit export selection, output and receiver lifecycle |
+| `src/telemetry.rs` | Receiver-scoped counters, snapshots and Prometheus text |
+| `src/telemetry/` | Optional bounded loopback HTTP exporter and socket tests |
+| `tests/metrics_cli.rs` | Process-level scrape, opt-in and cleanup checks |
+| `tests/telemetry.rs` | Public receiver lifecycle and aggregate privacy tests |
 | `src/receiver.rs` | Public validated listeners and finite clear ingress, explicit bind, effective capabilities, bounded admission, transport outcomes and shutdown |
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |
