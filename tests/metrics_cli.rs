@@ -112,6 +112,22 @@ fn metrics_follow_rtsp_and_stop_with_the_process() {
 }
 
 #[test]
+fn rtsp_bind_failure_releases_metrics_without_announcing_readiness() {
+    let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = busy.local_addr().unwrap().port().to_string();
+    let http = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let (mut child, lines) = launch(&["--metrics", &http.to_string(), "--port", &port]);
+    assert!(!wait(&mut child));
+    let diagnostic = lines.iter().collect::<String>();
+    assert!(diagnostic.contains("port in use"));
+    assert!(!diagnostic.contains("metrics on") && !diagnostic.contains("RTSP on"));
+    TcpListener::bind(http).unwrap();
+}
+
+#[test]
 fn metrics_are_opt_in_and_invalid_invocations_do_not_start_rtsp() {
     let (_probe, lines) = launch(&["--port", "0"]);
     endpoint(&lines, "openplayd: RTSP on ");

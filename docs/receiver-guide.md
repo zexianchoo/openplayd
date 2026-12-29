@@ -5,7 +5,7 @@
 Run commands from the repository root. The default build uses a local RTSP listener. Only enable discovery or native receiver modes on a trusted network. Use low speaker volume for the first test and keep pairing PINs out of logs.
 
 - **Local inputs:** [Audio and video](#receive-a-local-stream) · [HLS playlist](#pipe-a-local-hls-playlist-to-a-player) · [YouTube relay](#run-the-youtube-end-to-end-relay-check)
-- **Network setup:** [Discovery](#optional-discovery) · [Pairing](#try-native-pairing) · [Storage](#persistent-pairing)
+- **Network setup:** [Discovery](#optional-discovery) · [Pairing](#try-native-pairing) · [Storage](#persistent-pairing) · [Metrics](#local-metrics)
 - **Playback:** [Mirroring](#try-screen-mirroring) · [Music](#standalone-music) · [Direct video](#try-playing-videos-directly)
 - **Output:** [Sound devices](#choose-where-sound-plays) · [Gain](#sender-volume) · [Sync](#routing-and-timing) · [Profiles and export](#profiles-and-optional-exports)
 - **Platforms:** [Debian 13](#try-it-on-a-debian-13-tv-computer) · [GStreamer](#check-the-native-adapters)
@@ -40,6 +40,33 @@ cargo run --quiet --locked -- --hls ./recording/index.m3u8 | ffplay -f mpegts -i
 ```
 
 This one-shot mode opens no listener and does not fetch URLs. It copies the listed MPEG-TS segments to binary stdout without decoding. Use a finite FFmpeg-style version 3 media playlist with `ENDLIST` and simple sibling filenames. The limits are 64 KiB per playlist, 512 entries and 1 MiB per segment. Master playlists, live updates, protected content, unsupported tags, paths and symlink entries are rejected. A later error can leave an already-written prefix. See the [profile](../openspec/changes/implement-m6-hls/design.md#local-output-73) and [decode check](../openspec/changes/implement-m6-hls/evidence.md#local-output-73).
+
+## Local metrics
+
+To check the receiver from the same computer, start the local probe with metrics enabled:
+
+```sh
+cargo run --locked -- --metrics 127.0.0.1:9797 --port 0
+```
+
+In a second terminal, run `curl -fsS http://127.0.0.1:9797/metrics`. To monitor playback instead, put `--metrics 127.0.0.1:9797` **before** `--mirror`, `--direct` or `--music` in the examples below. The option also works before `--native` and the advertised OPTIONS probe. You can use `[::1]:9797` instead, or choose port `0` and read the assigned address from stderr.
+
+For Prometheus on the same machine, add a job under `scrape_configs`:
+
+```yaml
+scrape_configs:
+  - job_name: openplayd
+    static_configs:
+      - targets: ['127.0.0.1:9797']
+```
+
+- `openplayd_active_connections` counts open control connections. `openplayd_rejections_total` counts capacity refusals, not incorrect PINs. Look at `openplayd_pairing_total{outcome="failure"}` for unsuccessful or abandoned pairing attempts.
+- `openplayd_active_media_sessions`, `openplayd_media_starts_total` and `openplayd_media_ends_total` distinguish `mirror`, `direct` and `music`. A direct clip resumed after reaching its end starts a new active interval.
+- `rate(openplayd_video_frames_submitted_total[1m])` estimates frames per second sent to output, **not** confirmed monitor refresh. Compare it with `openplayd_video_frames_dropped_total`. `openplayd_audio_output_samples_total` counts individual PCM channel samples, two per stereo sample frame.
+
+HTTP is off unless requested. The endpoint is local and unauthenticated: other users of the computer can read these totals. openplayd does not push metrics anywhere, save history, or include PINs, addresses, device names, media titles or URLs. Stopping the receiver closes the endpoint. A new process starts at zero.
+
+For Rust applications, keep a clone of `openplayd::telemetry::Metrics::default()` and pass it to `receiver.with_metrics(metrics.clone())` before `start()`. Call `metrics.snapshot()` for typed counters or `metrics.prometheus()` for text. To serve HTTP separately, retain the guard returned by `openplayd::telemetry::http::Exporter::bind(addr, metrics)` until shutdown.
 
 ## Optional discovery
 

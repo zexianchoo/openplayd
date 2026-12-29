@@ -148,7 +148,7 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 [Change](../expose-receiver-metrics/tasks.md) · [T19](testing.md#acceptance-matrix)
 
-- [ ] 20.1 [Collect bounded in-process measurements](../expose-receiver-metrics/specs/receiver-telemetry/spec.md)
-- [ ] 20.2 [Expose a bounded local scraper](../expose-receiver-metrics/specs/prometheus-loopback/spec.md)
-- [ ] 20.3 [Bind metrics to the receiver lifetime](../expose-receiver-metrics/specs/metrics-cli/spec.md)
-- [ ] 20.4 [Measure before and after tuning](../expose-receiver-metrics/specs/receiver-performance/spec.md)
+- [x] 20.1 [Collect bounded in-process measurements](../expose-receiver-metrics/specs/receiver-telemetry/spec.md)
+- [x] 20.2 [Expose a bounded local scraper](../expose-receiver-metrics/specs/prometheus-loopback/spec.md)
+- [x] 20.3 [Bind metrics to the receiver lifetime](../expose-receiver-metrics/specs/metrics-cli/spec.md)
+- [x] 20.4 [Measure before and after tuning](../expose-receiver-metrics/specs/receiver-performance/spec.md)

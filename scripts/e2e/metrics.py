@@ -53,17 +53,19 @@ def sample(addr, count):
 
 
 def probe(addr, count):
-    timings = []
+    replies, timings = [], []
     for _ in range(count):
         start = time.monotonic_ns()
         with socket.create_connection(addr, timeout=3) as peer:
             peer.sendall(b'OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: private-probe\r\n\r\n')
             peer.shutdown(socket.SHUT_WR)
             with peer.makefile('rb') as f:
-                response = f.read(1024)
+                status = f.readline(1024)
+                replies.append((time.monotonic_ns() - start) / 1e6)
+                response = status + f.read(1024)
         assert response.startswith(b'RTSP/1.0 200 OK') and b'CSeq: 1\r\n' in response
         timings.append((time.monotonic_ns() - start) / 1e6)
-    return timings
+    return replies, timings
 
 
 def latency(values):
@@ -85,7 +87,7 @@ def run(binary, count=100):
             stalled.sendall(b'GET /metrics HTTP/1.1\r\n')
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 scrapes = pool.submit(sample, http, count)
-                probes = probe(rtsp, count)
+                replies, probes = probe(rtsp, count)
                 pulls = scrapes.result()
         _, denied = exchange(http, b'GET /other HTTP/1.1\r\nHost: localhost\r\n\r\n')
         assert denied.startswith(b'HTTP/1.1 4') and b'openplayd_' not in denied
@@ -104,7 +106,8 @@ def run(binary, count=100):
             proc.wait()
         proc.stderr.close()
     now = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return {'count_each': count, 'options': latency(probes), 'metrics': latency(pulls),
+    return {'count_each': count, 'status_line': latency(replies),
+            'options': latency(probes), 'metrics': latency(pulls),
             'child_cpu_ms': round(1000 * ((now.ru_utime - prev.ru_utime) +
                                          (now.ru_stime - prev.ru_stime)), 2)}
 

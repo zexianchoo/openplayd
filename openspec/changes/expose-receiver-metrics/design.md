@@ -6,7 +6,7 @@ Attach a cloneable `Metrics` handle to a public receiver. Use bounded atomic cou
 
 ## Export and lifecycle
 
-`openplayd --metrics 127.0.0.1:9090 --port 0` opts in. Use the same prefix before native modes; do not expose metrics on the RTSP listener. Accept numeric IPv4 or IPv6 loopback addresses only. Port zero requests an assigned port. Local users can read aggregates; this is not a public or authenticated HTTP service. Serve GET /metrics as [Prometheus text 0.0.4](https://prometheus.io/docs/instrumenting/exposition_formats/), with HELP, TYPE and final newline. Cap request size, concurrent work and wall time. Reject unsupported input without reflecting it. Never block the receiver on a slow scrape. Release the endpoint on every exit, including failed startup.
+`openplayd --metrics 127.0.0.1:9797 --port 0` opts in. Use the same prefix before native modes; do not expose metrics on the RTSP listener. Accept only `127.0.0.1` or `[::1]`. Port zero requests an assigned port. Local users can read aggregates; this is not a public or authenticated HTTP service. Serve GET /metrics as [Prometheus text 0.0.4](https://prometheus.io/docs/instrumenting/exposition_formats/), with HELP, TYPE and final newline. Cap headers at 4096 bytes, allow eight clients and give reads and writes separate 750 ms budgets. Reject unsupported input without reflecting it. Never block the receiver on a slow scrape. Release the endpoint on every exit, including failed startup.
 
 ## Measurement
 

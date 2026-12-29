@@ -9,7 +9,7 @@ pub fn information(help: bool) -> io::Result<()> {
     if help {
         writeln!(
             out,
-            "Independent Rust rewrite of UxPlay. No verified Apple device support.\n"
+            "AirPlay receiver in Rust. Independent rewrite of UxPlay.\n"
         )?;
         writeln!(
             out,
@@ -39,12 +39,12 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(all(feature = "discovery", feature = "pairing"))]
         writeln!(
             out,
-            "  openplayd --native --bind IP:PORT         Experimental PIN pairing only, needs a terminal"
+            "  openplayd --native --bind IP:PORT         Test PIN pairing in a terminal without starting playback"
         )?;
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         writeln!(
             out,
-            "  openplayd --music --bind IP:PORT --sound [DEVICE] [--music-sync yes|no|MS]  Experimental standalone ALAC, needs a terminal and ffplay"
+            "  openplayd --music --bind IP:PORT --sound [DEVICE] [--music-sync yes|no|MS]  Play lossless audio using a terminal and ffplay"
         )?;
         #[cfg(all(feature = "discovery", feature = "mirroring", feature = "artwork"))]
         writeln!(
@@ -54,9 +54,9 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         writeln!(
             out,
-            "  openplayd --mirror --bind IP:PORT [--sound [DEVICE]]  Experimental mirroring, needs a terminal, ffplay for physical outputs\n\
+            "  openplayd --mirror --bind IP:PORT [--sound [DEVICE]]  Mirror a screen using a terminal and ffplay\n\
              \x20                                           --sound also plays sound, on the default output or the one with\n\
-             \x20                                           exactly this name. A test build has received it from one Mac"
+             \x20                                           exactly this name."
         )?;
         #[cfg(all(feature = "discovery", feature = "mirroring"))]
         writeln!(
@@ -66,8 +66,8 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(feature = "direct")]
         writeln!(
             out,
-            "  openplayd --direct --bind IP:PORT [--sound [DEVICE]]  Experimental clear videos by URL, needs a terminal,\n\
-             \x20                                           ffmpeg, ffplay for physical outputs. No Apple device has tried it. For both, use\n\
+            "  openplayd --direct --bind IP:PORT [--sound [DEVICE]]  Play videos by URL using a terminal,\n\
+             \x20                                           ffmpeg and ffplay. To also accept mirroring, use\n\
              \x20                                           --mirror --bind IP:PORT --direct [--sound [DEVICE]]"
         )?;
         #[cfg(feature = "direct")]

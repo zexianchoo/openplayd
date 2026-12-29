@@ -29,7 +29,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info`, and dispatches only explicitly enabled mirror, direct and standalone music routes |
 | `src/direct/` | Videos by URL, including opt-in authorized AES-128 identity HLS, behind `direct`: address policy, bounded fetches, HLS variant and audio-language selection, loopback relay, FFmpeg decoding, playback engine and the owning sender's requests. Enabled only by `--direct` |
 | `tests/direct/` | Generated encrypted HLS VOD through paired control and FFmpeg to memory, key rotation, expiry and seek comparisons against clear output |
-| `tests/direct.rs` | Videos by URL through paired loopback control, generated audio languages, owner transitions, feedback and real FFmpeg into memory, needs `--features direct` and `ffmpeg` with libx264. One manual `ffplay` run with SDL's dummy drivers |
+| `tests/direct.rs` | Videos by URL through the public receiver with paired loopback control, live scrape and sink comparison, generated audio languages, owner transitions, feedback and real FFmpeg into memory, needs `--features direct` and `ffmpeg` with libx264. One manual `ffplay` run with SDL's dummy drivers |
 | `src/music/` | Standalone 44.1 kHz stereo ALAC behind `discovery,mirroring`: verified setup, peer-bound realtime RTP, audio-clock playout and sink hooks. Enabled only by `--music --bind IP:PORT --sound [DEVICE] [--artwork]` or `Receiver::with_music` |
 | `src/mirror/` | Paired mirror negotiation, bounded frame reports and authorized optional export taps. Timing, sender gain and routing for sound and picture |
 | `tests/native.rs` | Paired loopback control, mirror, gain, music and Unix export acceptance checks |
@@ -37,7 +37,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/eld_tones.bin` | Synthetic AAC-ELD tones, 12 length-prefixed frames shared by the decoder and session tests |
 | `scripts/check_player_delay.py` | Manual, unseen and silent timing of both `ffplay` processes with the arguments in `src/output/player.rs`, never in CI. Needs macOS or Linux, `ffmpeg`, libx264 and SDL 2 |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
-| `src/main.rs` | Standalone CLI dispatch, explicit export selection, output and receiver lifecycle |
+| `src/main.rs` | Standalone CLI dispatch, explicit media and metrics exports, output and receiver lifecycle |
 | `src/telemetry.rs` | Receiver-scoped counters, snapshots and Prometheus text |
 | `src/telemetry/` | Optional bounded loopback HTTP exporter and socket tests |
 | `tests/metrics_cli.rs` | Process-level scrape, opt-in and cleanup checks |
@@ -67,7 +67,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker, native, mirror, music and direct diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs and the independent public Rust consumer in `m15/consumer/` |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
-| `scripts/e2e/` | T15 loopback sender for CLI and public consumer, clear PCM and decoded picture controls, pinned observation comparison and per-claim evidence checks. Never operates devices or the upstream service |
+| `scripts/e2e/` | T19 local receiver response and scrape measurements, T15 loopback sender for CLI and public consumer, clear PCM and decoded picture controls, pinned observation comparison and per-claim evidence checks. Never operates devices or the upstream service |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
 | `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch, response encoding and a separate native pairing request parser with opt-in private DACP headers |
 | `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and native plaintext control with an encryption handover |
