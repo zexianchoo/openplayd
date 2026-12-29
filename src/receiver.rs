@@ -167,7 +167,7 @@ impl Receiver {
         #[cfg(not(windows))]
         let serve_probe = |socket, _: &AtomicBool| crate::serve(socket);
         #[cfg(windows)]
-        let serve_probe = serve_windows_probe;
+        let serve_probe = crate::transport::serve_windows_probe;
         listener.start(Capabilities::OptionsOnly, self.metrics, serve_probe)
     }
 }
@@ -650,64 +650,6 @@ impl Drop for Workers {
     }
 }
 
-// A shutdown on a duplicate socket need not wake an already pending Winsock
-// recv. Check the worker's stop flag between bounded waits, without restarting
-// the header deadline or losing buffered bytes on a short timeout.
-#[cfg(any(windows, test))]
-fn serve_windows_probe(socket: TcpStream, cancelled: &AtomicBool) -> io::Result<()> {
-    use crate::control::{Frame, Response, dispatch};
-    use crate::transport::native::REQUEST_LIMIT;
-    use std::io::{BufReader, Read};
-
-    struct ProbeReader<'a> {
-        socket: &'a TcpStream,
-        cancelled: &'a AtomicBool,
-        deadline: Instant,
-    }
-    impl Read for ProbeReader<'_> {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            while !self.cancelled.load(Ordering::Acquire) {
-                let left = self.deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Err(ErrorKind::TimedOut.into());
-                }
-                self.socket
-                    .set_read_timeout(Some(left.min(Duration::from_millis(200))))?;
-                match self.socket.read(buf) {
-                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                        continue;
-                    }
-                    result => return result,
-                }
-            }
-            Ok(0)
-        }
-    }
-
-    socket.set_write_timeout(Some(REQUEST_LIMIT))?;
-    let mut input = BufReader::with_capacity(
-        4096,
-        ProbeReader {
-            socket: &socket,
-            cancelled,
-            deadline: Instant::now(),
-        },
-    );
-    let mut frame = Frame::default();
-    while !cancelled.load(Ordering::Acquire) {
-        input.get_mut().deadline = Instant::now() + REQUEST_LIMIT;
-        let Some(bytes) = frame.read(&mut input)? else {
-            break;
-        };
-        let response = dispatch(bytes);
-        response.write_to(&socket)?;
-        if matches!(response, Response::BadRequest) {
-            break;
-        }
-    }
-    Ok(())
-}
-
 #[test]
 fn probe_cancels_even_when_socket_shutdown_does_not_wake_read() {
     use std::io::Read;
@@ -719,7 +661,7 @@ fn probe_cancels_even_when_socket_shutdown_does_not_wake_read() {
     let flag = Arc::clone(&cancelled);
     let (done, result) = mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
-        let _ = done.send(serve_windows_probe(socket, &flag));
+        let _ = done.send(crate::transport::serve_windows_probe(socket, &flag));
     });
     peer.write_all(b"OPT").unwrap();
     // A short cancellation check is not a framing timeout.
