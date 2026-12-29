@@ -69,6 +69,8 @@ Use time-coded 120 s clips with unique frame IDs and audio markers. Keep a monot
 
 ## Reference comparison
 
+Start with the [upstream receiver checks](../export-receiver-media/evidence.md#153-uxplay-test-receivers-2026-12-29) for `-artp` and `-vrtp`. Record a decoder or plugin failure separately from a sender or receiver failure. A working test pattern alone says nothing about delivered pictures. For the [v1.73.7 HLS route](https://github.com/FDH2/UxPlay/blob/df67c212a433cf6dda3676dd40c097900d24e645/README.txt), use the iOS YouTube app on both receivers, check language choice, seek, replacement and end-of-stream, then verify reconnect. A generated HLS pass, an MP4 URL or browser mirroring cannot fill that row. Compare synchronized mirroring separately from audio-only ALAC, including the effects of gain, mute, pause and resume.
+
 `python3 -B -m scripts.e2e.reference --list` checks local inventory coverage. `--compare reference.json candidate.json` compares normalized, previously collected observations. It never starts UxPlay. See [record formats](../../../scripts/e2e/README.md).
 
 **Planned, 16.3.** Use the [frozen build record](../migrate-uxplay-to-rust/reference.md) and [comparison protocol](../migrate-uxplay-to-rust/testing.md#differential-replay-protocol-planned). Map every documented switch, configuration default and implicit sender behavior to its task, case, platform and expected observations. Compare the pinned help, manual and parser when updating the inventory. A new, removed or unmapped behavior requires review before moving the pin.
