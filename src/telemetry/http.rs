@@ -3,7 +3,10 @@
 use super::Metrics;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc::{self, SyncSender};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -15,7 +18,10 @@ const WRITE_LIMIT: Duration = Duration::from_millis(750);
 /// Owns the listener and its worker. Dropping this guard stops both, including pending I/O.
 pub struct Exporter {
     addr: SocketAddr,
-    stop: SyncSender<()>,
+    #[cfg(unix)]
+    stop: Option<UnixStream>,
+    #[cfg(not(unix))]
+    stop: Option<mpsc::SyncSender<()>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -34,6 +40,9 @@ impl Exporter {
         let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
+        #[cfg(unix)]
+        let (stop, shutdown) = UnixStream::pair()?;
+        #[cfg(not(unix))]
         let (stop, shutdown) = mpsc::sync_channel(1);
         let worker = thread::Builder::new().spawn(move || {
             let mut clients = Vec::with_capacity(CLIENTS);
@@ -61,7 +70,7 @@ impl Exporter {
         })?;
         Ok(Self {
             addr,
-            stop,
+            stop: Some(stop),
             worker: Some(worker),
         })
     }
@@ -74,32 +83,46 @@ impl Exporter {
 
 impl Drop for Exporter {
     fn drop(&mut self) {
-        let _ = self.stop.try_send(());
+        // Disconnect before joining. The worker observes EOF without any wake traffic.
+        drop(self.stop.take());
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
 }
 
-// A partial client must not delay another scrape. Wait for the listener or
-// any client's next operation, with a bounded timeout for drop and expiry.
+// A partial client must not delay another scrape. Wait for shutdown, the
+// listener or any client's next operation, timing out only for expiry.
 #[cfg(unix)]
-fn wait_for_work(listener: &TcpListener, clients: &[Client], stop: &mpsc::Receiver<()>) -> bool {
+fn wait_for_work(listener: &TcpListener, clients: &[Client], stop: &UnixStream) -> bool {
     use nix::poll::{PollFd, PollFlags, poll};
     use std::os::fd::AsFd;
-    let mut fds: [_; CLIENTS + 1] =
+    let mut fds: [_; CLIENTS + 2] =
         std::array::from_fn(|_| PollFd::new(listener.as_fd(), PollFlags::POLLIN));
-    for (slot, client) in fds[1..].iter_mut().zip(clients) {
+    fds[0] = PollFd::new(stop.as_fd(), PollFlags::POLLIN);
+    for (slot, client) in fds[2..].iter_mut().zip(clients) {
         let events = match client.transfer {
             Transfer::Read(_) => PollFlags::POLLIN,
             Transfer::Write(_) => PollFlags::POLLOUT,
         };
         *slot = PollFd::new(client.socket.as_fd(), events);
     }
-    matches!(
-        poll(&mut fds[..=clients.len()], 20u16),
-        Ok(_) | Err(nix::errno::Errno::EINTR)
-    ) && matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty))
+    let deadline = clients.iter().map(|client| client.deadline).min();
+    loop {
+        let timeout = deadline.map_or(nix::poll::PollTimeout::NONE, |end| {
+            // Round up so a sub-millisecond remainder cannot cause a busy loop.
+            let ms = end
+                .saturating_duration_since(Instant::now())
+                .as_nanos()
+                .div_ceil(1_000_000);
+            u16::try_from(ms).unwrap_or(u16::MAX).into()
+        });
+        match poll(&mut fds[..clients.len() + 2], timeout) {
+            Ok(_) => return fds[0].revents() == Some(PollFlags::empty()),
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(_) => return false,
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -417,6 +440,37 @@ mod tests {
             }
         }
         assert!(ticks > 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_wait_blocks_until_shutdown() {
+        use std::sync::mpsc;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (stop, shutdown) = super::UnixStream::pair().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            tx.send(super::wait_for_work(&listener, &[], &shutdown))
+                .unwrap();
+        });
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        drop(stop);
+        assert!(!rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn silent_client_expires_without_other_socket_activity() {
+        let exporter = start();
+        let start = Instant::now();
+        let mut silent = connect(exporter.local_addr());
+        assert_eq!(silent.read(&mut [0]).unwrap(), 0);
+        assert!(start.elapsed() >= super::READ_LIMIT);
+        assert!(request(exporter.local_addr(), GET).starts_with("HTTP/1.1 200"));
     }
 
     #[test]
