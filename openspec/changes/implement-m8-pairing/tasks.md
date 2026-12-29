@@ -80,7 +80,7 @@ All runs below are from December 25, 2026. The Mac reported `AirPlay/1015.8.1`, 
 These runs do not complete 9.2:
 
 - `--native` differs from the probe. It advertises only bits 46 and 48, uses 6-digit PINs and answers `OPTIONS *` with 200. The [design](design.md#status-december-25-2026) lists the open questions.
-- No iPhone has paired. The notes record no iPhone run with the features that worked for the Mac.
+- No iPhone paired during these early probes. A [later iPhone mirroring trial](../implement-m9-mirroring/tasks.md#physical-iphone-to-mac-december-29-2026-utc) passed PIN pairing and visible video on a Mac, not the pairing-only mode.
 - Cancelling, disconnecting, reconnecting, stop times and a comparison with UxPlay are not recorded.
 - The sender and receiver were the same Mac. T2 second-host discovery is still outstanding.
 

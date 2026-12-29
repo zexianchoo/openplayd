@@ -78,7 +78,7 @@ cargo run --locked \
   --advertise --bind 192.168.1.42:7000
 ```
 
-This advertises the RTSP `OPTIONS` probe, **not** a media receiver. Press **Ctrl+C** to withdraw it. See the [two-computer discovery result](#what-has-been-tested).
+This advertises the RTSP `OPTIONS` probe, **not** a media receiver. Press **Ctrl+C** to withdraw it. A [Debian peer found the macOS probe](../openspec/changes/implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc) and confirmed shutdown twice.
 
 ## Try native pairing
 
