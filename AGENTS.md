@@ -19,6 +19,8 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/check_youtube_playback.py` | Manual anonymous seek, scrub, outage and next-film check inside the YouTube web player, never in CI and never evidence for the receiver |
 | `openspec/changes/play-encrypted-hls/` | M16: Opt-in encrypted HLS playback and T16 evidence |
 | `openspec/changes/scope-hls-key-access/` | M17: Session-bound HLS access and T17 evidence |
+| `openspec/changes/make-airplay-pin-opt-in/` | M18: Opt-in AirPlay PIN and T18 evidence |
+| `openspec/changes/expose-receiver-metrics/` | M19: Receiver metrics and Prometheus and T19 evidence |
 | `openspec/changes/implement-direct-airplay-playback/` | Direct video receiver contract and evidence, and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |

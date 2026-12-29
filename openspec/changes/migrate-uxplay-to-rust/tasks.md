@@ -136,3 +136,19 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 - [x] 18.1 [Restrict key requests](../scope-hls-key-access/specs/hls-key-transport/spec.md)
 - [x] 18.2 [Isolate playback generations](../scope-hls-key-access/specs/hls-key-lifetime/spec.md)
+
+## 19. M18 Opt-in AirPlay PIN
+
+[Change](../make-airplay-pin-opt-in/tasks.md) · [T18](testing.md#acceptance-matrix)
+
+- [ ] 19.1 [Select the PIN policy explicitly](../make-airplay-pin-opt-in/specs/airplay-pin-policy/spec.md)
+- [ ] 19.2 [Isolate guest playback from trusted pairing](../make-airplay-pin-opt-in/specs/airplay-guest-session/spec.md)
+
+## 20. M19 Receiver metrics and Prometheus
+
+[Change](../expose-receiver-metrics/tasks.md) · [T19](testing.md#acceptance-matrix)
+
+- [ ] 20.1 [Collect bounded in-process measurements](../expose-receiver-metrics/specs/receiver-telemetry/spec.md)
+- [ ] 20.2 [Expose a bounded local scraper](../expose-receiver-metrics/specs/prometheus-loopback/spec.md)
+- [ ] 20.3 [Bind metrics to the receiver lifetime](../expose-receiver-metrics/specs/metrics-cli/spec.md)
+- [ ] 20.4 [Measure before and after tuning](../expose-receiver-metrics/specs/receiver-performance/spec.md)

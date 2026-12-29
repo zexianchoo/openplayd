@@ -1,6 +1,6 @@
 # Migration test plan
 
-T0–T17 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+T0–T19 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -50,6 +50,8 @@ See the [opt-in player test](../qualify-youtube-playback/tasks.md) for browser p
 | [T15 Public library and end-to-end qualification](../qualify-receiver-e2e/tasks.md) | Run the [qualification runbook](../qualify-receiver-e2e/runbook.md) for each claimed route, including both entry points and reference, device and soak checks. | Require applicable earlier gates, observed output, bounded cleanup, restoration and reviewed evidence per combination. No substitution between tiers. |
 | [T16 Opt-in encrypted HLS playback](../play-encrypted-hls/tasks.md) | Run the scoped parser, transport and generated paired tests. | Require actual picture and audio output across rotation and seeks, default refusal and invalid input controls. |
 | [T17 Session-bound HLS access](../scope-hls-key-access/tasks.md) | Run the scoped parser, transport and generated paired tests. | Require bounded, origin-limited requests, refusal on expiry, cancellation and fresh session isolation. |
+| [T18 Opt-in AirPlay PIN](../make-airplay-pin-opt-in/tasks.md) | Review guest support and exercise both policies with simulated and physical senders. | Require isolated guest reconnects, explicit PIN enforcement and no downgrade or guest registration. |
+| [T19 Receiver metrics](../expose-receiver-metrics/tasks.md) | Scrape local CLI and paired sessions; compare matched runs before and after tuning. | Require bounded private aggregates, negative controls, teardown and preserved output. |
 
 ## Measurement and device runs
 
