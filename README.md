@@ -40,8 +40,8 @@ cargo run --release --locked \
   --bind 192.168.1.42:7000 --sound
 ```
 
-1. On your Mac, look for **openplayd** under **Screen Mirroring**.
-2. Select it and enter the four-digit PIN from the terminal. If the connection succeeds, your desktop appears in an `ffplay` window.
+1. On your iPhone or Mac, open **Control Center → Screen Mirroring**.
+2. Select **openplayd** and enter the four-digit PIN from the terminal. Your screen appears in an `ffplay` window.
 3. Press **Ctrl+C** in the terminal to stop.
 
 [Check device compatibility](docs/receiver-guide.md#what-has-been-tested) before setting up a dedicated receiver.

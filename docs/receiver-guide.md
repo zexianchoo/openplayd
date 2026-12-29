@@ -216,9 +216,9 @@ If the check picks the wrong network, port or sound output, set them: `ADDRESS=<
 
 ## What has been tested
 
-The AirPlay modes are experimental. No Apple device is certified. Here’s what worked and what remains unverified:
+These results describe individual setups. They don’t certify every device or operating system.
 
-- **[Screen mirroring](../COMPATIBILITY.md#--mirror-with-a-real-mac):** One Mac paired and displayed its own desktop and a moving test pattern for 33 seconds, until the receiver was stopped. Mirroring from an iPhone or a separate computer is unverified. The test didn’t measure delay, frame rate or reconnect behavior.
+- **[Screen mirroring](../COMPATIBILITY.md#--mirror-with-a-real-mac):** An iPhone paired with a macOS 27.3 receiver and the user confirmed the phone screen appeared on the Mac. This QA run used `--mirror --null-sound` (silent) on December 29, 2026 UTC. A separate Mac test showed the desktop and a moving pattern for 33 seconds. Neither run measured delay, frame rate or reconnect behavior.
 - **[Mirrored sound](../openspec/changes/implement-m9-mirroring/tasks.md#--mirror---sound-with-a-real-mac-december-25-2026):** A test build decoded a tone sent by the same Mac. Output went to a silent test device, not speakers. Only a simulated sender was used to check audio and video timing.
 - **[Video by URL](../openspec/changes/implement-direct-airplay-playback/tasks.md#evidence):** A simulated sender played generated videos from a local test server. No Apple device or YouTube app was used. The [browser relay](#run-the-youtube-end-to-end-relay-check) is a separate test.
 - **[Standalone music](../openspec/changes/add-receiver-parity/music.md#paired-route-and-cli):** A simulated sender streamed ALAC. The decoded stereo samples matched the expected audio in memory. No physical sender or speakers were used.
