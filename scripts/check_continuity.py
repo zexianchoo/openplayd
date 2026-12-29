@@ -455,6 +455,9 @@ def self_test():
             origin.set(Fault('throttle', value=100_000))
             link.request('GET', '/x.mp4')
             slow = link.getresponse()
+            # Headers can arrive before the origin enters its send loop. Stall
+            # a transfer in progress, not a reply with zero body bytes sent.
+            assert slow.read(1) == data[:1]
             for _ in range(2):
                 origin.set(Fault('stall'))
                 time.sleep(.3)
@@ -465,6 +468,7 @@ def self_test():
                 origin.set(Fault('throttle', value=100_000))
                 time.sleep(.2)
                 assert origin.log[-1]['sent'] > sent
+            slow.close()
             link.close()
             start = origin.set(Fault('throttle', value=200_000))
             assert get() == (200, data) and time.time() - start > .4
