@@ -14,7 +14,9 @@
   <a href="docs/receiver-guide.md">Receiver guide</a>
 </p>
 
-Try AirPlay screen mirroring in a window, [receive a stream from FFmpeg](docs/receiver-guide.md#receive-a-local-stream) or [play a local HLS recording](docs/receiver-guide.md#pipe-a-local-hls-playlist-to-a-player). **openplayd** is an independent Rust rewrite of [UxPlay](https://github.com/FDH2/UxPlay). Run it from a terminal or [embed it in a Rust app](#rust-library).
+**openplayd** turns your computer into an AirPlay receiver. Mirror a screen in a window, play a video by URL, or listen to lossless audio without opening a video player.
+
+Run it from a terminal or [embed it in a Rust app](#rust-library). It’s an independent Rust rewrite of [UxPlay](https://github.com/FDH2/UxPlay).
 
 ## Quick start
 
@@ -27,18 +29,22 @@ cd openplayd
 
 ### Try screen mirroring
 
-Install FFmpeg with `ffplay`. Use a trusted network and replace `192.168.1.42` with the LAN address of the computer running openplayd. In a terminal, start the receiver with the volume low, or omit `--sound` for video only:
+Install FFmpeg with `ffplay`. On macOS, allow Local Network access for your terminal app. Use a trusted network and replace `192.168.1.42` with the LAN address of the computer running openplayd.
+
+Start with the volume low, or omit `--sound` for video only:
 
 ```sh
-cargo run --release --locked --features discovery,mirroring -- \
-  --mirror --bind 192.168.1.42:7000 --sound
+cargo run --release --locked \
+  --features discovery,mirroring \
+  -- --mirror \
+  --bind 192.168.1.42:7000 --sound
 ```
 
 1. On your Mac, look for **openplayd** under **Screen Mirroring**.
 2. Select it and enter the four-digit PIN from the terminal. If the connection succeeds, your desktop appears in an `ffplay` window.
 3. Press **Ctrl+C** in the terminal to stop.
 
-The [Mac test](docs/receiver-guide.md#what-has-been-tested) used the same computer to send and display the screen. iPhone mirroring is unverified.
+[Check device compatibility](docs/receiver-guide.md#what-has-been-tested) before setting up a dedicated receiver.
 
 <a name="try-it"></a>
 
@@ -55,8 +61,13 @@ In a second terminal, start Python 3, paste this code and press Enter on a blank
 ```python
 import socket
 
-with socket.create_connection(("127.0.0.1", 7000), timeout=3) as s:
-    s.sendall(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+addr = ("127.0.0.1", 7000)
+request = b"OPTIONS * RTSP/1.0\r\n"
+request += b"CSeq: 1\r\n\r\n"
+with socket.create_connection(
+    addr, timeout=3
+) as s:
+    s.sendall(request)
     s.shutdown(socket.SHUT_WR)
     print(s.makefile("r").read())
 ```
@@ -72,17 +83,15 @@ Content-Length: 0
 
 Stop the listener with **Ctrl+C**. If port 7000 is busy, run `cargo run --locked -- --port 0` and replace `7000` in the Python example with the printed port.
 
+Want to try playback without an Apple device? [Stream from FFmpeg](docs/receiver-guide.md#receive-a-local-stream) or [play a local HLS recording](docs/receiver-guide.md#pipe-a-local-hls-playlist-to-a-player).
+
 ## Receiver modes
 
 ![Mirrored screen, video URL or ALAC stream → paired openplayd session → video frames or PCM audio](docs/assets/routes.svg)
 
-| Goal | Mode | What to expect |
-| :--- | :--- | :--- |
-| Show a screen | [`--mirror`](docs/receiver-guide.md#try-screen-mirroring) | H.264 video in a window, with optional sound. |
-| Play a video by URL | [`--direct`](docs/receiver-guide.md#try-playing-videos-directly) | A complete file or HLS video. No watch pages, live streams, DRM or private network URLs. |
-| Listen without video | [`--music`](docs/receiver-guide.md#standalone-music) | Real-time ALAC in 44.1 kHz stereo. Optional cover art in a Unix terminal. |
-
-Direct video and music have only been tested with simulated senders. [Compare test results by mode](docs/receiver-guide.md#what-has-been-tested).
+- **Show a screen** with [`--mirror`](docs/receiver-guide.md#try-screen-mirroring). Watch H.264 video in a window, with optional sound.
+- **Play a video by URL** with [`--direct`](docs/receiver-guide.md#try-playing-videos-directly). Use a complete file or HLS video, not a watch page, live stream, DRM video or private network URL.
+- **Listen without video** with [`--music`](docs/receiver-guide.md#standalone-music). Stream real-time ALAC in 44.1 kHz stereo and optionally show cover art in a Unix terminal.
 
 Pairings are temporary by default. To keep them across restarts, [set up persistent pairing](docs/receiver-guide.md#persistent-pairing).
 
@@ -93,13 +102,17 @@ Pairings are temporary by default. To keep them across restarts, [set up persist
 If the two projects are side by side, add `openplayd = { path = "../openplayd" }` under `[dependencies]` in your app’s `Cargo.toml`. This starts the local listener on a free port, prints its address and shuts it down:
 
 ```rust
-use openplayd::receiver::{Error, Receiver};
+use openplayd::receiver::{
+    Error, Receiver,
+};
 
 fn main() -> Result<(), Error> {
-    let receiver = Receiver::loopback(([127, 0, 0, 1], 0).into())?;
-    let mut running = receiver.start()?;
-    println!("Listening on {}", running.local_addr());
-    running.shutdown()
+    let addr = ([127, 0, 0, 1], 0);
+    let receiver =
+        Receiver::loopback(addr.into())?;
+    let mut server = receiver.start()?;
+    println!("{}", server.local_addr());
+    server.shutdown()
 }
 ```
 
