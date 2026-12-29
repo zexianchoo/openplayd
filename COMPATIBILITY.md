@@ -42,6 +42,25 @@ Limits of these results:
 
 Sources: run notes on [#20](https://github.com/zexianchoo/openplayd/issues/20) for pairing and [#21](https://github.com/zexianchoo/openplayd/issues/21) for mirroring. See also the [M8](openspec/changes/implement-m8-pairing/tasks.md#task-92) and [M9](openspec/changes/implement-m9-mirroring/tasks.md#evidence) records.
 
+## Local qualification, December 28, 2026
+
+`c66348c70d01977ad6ede5249811febcab2a349f`, macOS 27.3 arm64, Rust 1.100.1, Python 3.14.6, FFmpeg 8.0. Specification checks, not a reference comparison. Review pending.
+
+**Physical gates blocked.** The [two-host discovery attempt](openspec/changes/implement-m2-discovery/evidence.md#trusted-lan-attempt-december-28-2026) failed at the receiver's multicast send before registration. No iPhone or Mac AirPlay picker, pairing or media route was verified. The Mac's iPhone Mirroring application is not an AirPlay sender test. No physical display, speaker, interruption, reconnect or teardown measurements. Keep T2, T5, T7, T8 and T9 open.
+
+**Clear loopback only.** Built the default debug CLI and separate public consumer using the [short sender procedure](scripts/e2e/README.md). `python3 -B -m scripts.e2e.sender` passed all 16 cases initially and in ten additional rounds. `validate_reports` checked both sets each time. Each entry produced 2,048 exact stereo frames and eight clean pictures from each video publisher. Planted silence first differed at frame 1,024 and repeat and omission at picture 3. No earlier intermittent failure was reproduced. Every port rebound.
+
+| Entry | Executable SHA-256 | Maximum TEARDOWN to EOF | RSS KiB before TEARDOWN every ten sessions |
+| --- | --- | --- | --- |
+| CLI | `e95db77d0540cd178f19beabdc0eba984b579185384ded3a1b659e555ab70988` | 17.364 ms | 5344, 5456, 5520, 5520, 5520, 5536, 5536, 5536, 5536, 5536 |
+| Consumer | `aab835b0c9537825b0c9450d3cfb51e3a239fb8f61fa99abb2da10186ad70164` | 15.388 ms | 2176, 2288, 2368, 2368, 2384, 2384, 2416, 2416, 2416, 2416 |
+
+For this separate lifecycle check start each binary with `--receive l16 0 --sessions 100` using `scripts.e2e.sender.running`. Call `scripts.soak_ingress.publish` for markers 1 through 100. After each of the first 99 EOFs, `lsof -nP -a -p CHILD_PID -iTCP -FT` showed only the listener. After the last, `scripts.e2e.sender.finish` observed exit 0 and successful rebind for each. All 400 expected bytes matched in order. RSS grew initially, then held steady for at least four observations. This does not measure internal worker or registry counts, simultaneous A/V or leak freedom.
+
+**Timed headless output.** GStreamer and base plugins 1.28.10, `tests/av.rs` SHA-256 `fc0e1d70c0bac55e917bbb0b65039279ce9cc3d7dcdc1546b5484408cfc1933b`. `cargo test --locked --features gstreamer --test av realtime_native_soak -- --ignored --nocapture` passed. The [headless procedure](#timed-native-headless-output) took 1,810.005 s including warm-up. All 1,800 measured pairs arrived, p95 absolute callback difference 35.666 µs, both pipelines NULL after 6.151 ms. Queue peaks were one 4-byte PCM packet and one 8-byte RGBA frame. This measures sparse software callbacks, not physical output, ffplay, HD throughput or network synchronization.
+
+Separately, `cargo test --locked --features gstreamer --test gstreamer --test av --test t5 --test video -- --nocapture` passed 32, with the timed case ignored. The seed-42 virtual-clock appsink replay omitted 20 markers (1% loss and a two-second outage), observed 1,780 pairs and 19 recoveries, and took at most 70 ms of virtual time to recover from the next due slot. Close took 208 µs.
+
 ## Integrated local checks, December 21, 2026
 
 On macOS arm64, the [combined suite](openspec/changes/integrate-receiver-runtime/tasks.md) passed T0 restart, T1 framing, offline discovery, session lifetime, audio, video and local HLS controller tests. An independent FFmpeg publisher delivered 176,400 PCM bytes and ten H.264 frames (864,000 decoded YUV bytes) exactly. The one-shot receiver is loopback-only. Local clear HLS VOD also passed an [independent decode comparison](openspec/changes/implement-m6-hls/evidence.md#local-output-73). Accelerated native GStreamer callback timing is not a real-time device soak. No LAN service was published in these tests.

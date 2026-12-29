@@ -25,3 +25,5 @@ The manual headless soak is `cargo test --locked --all-features --test av realti
 ### Native feature prerequisites for 8.1 and 8.2
 
 Require [M8 pairing evidence](../implement-m8-pairing/tasks.md) for native authorization claims. Also require [M9 physical mirroring evidence](../implement-m9-mirroring/tasks.md) for screen mirroring. Keep unavailable combinations blocked and report [direct YouTube playback](../qualify-youtube-playback/tasks.md#2-direct-sender) independently.
+
+The [December 28 checkpoint](../../../COMPATIBILITY.md#local-qualification-december-28-2026) covers both clear loopback executables on `c66348c` and a separate 30-minute GStreamer headless soak with zero missed pairs. The [T2 attempt](../implement-m2-discovery/evidence.md#trusted-lan-attempt-december-28-2026) failed before registration. No Apple or physical output claim advances.
