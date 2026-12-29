@@ -63,6 +63,11 @@ impl AdvertisedListener {
         self.0.listener()?.local_addr()
     }
 
+    #[cfg(unix)]
+    pub(crate) fn listener(&self) -> io::Result<&TcpListener> {
+        self.0.listener()
+    }
+
     /// Nonblocking accept. Accepted streams use blocking I/O for the RTSP worker.
     pub fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
         self.0.accept()

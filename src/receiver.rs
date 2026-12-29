@@ -13,7 +13,7 @@
 use std::{
     io::{self, ErrorKind, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, mpsc},
+    sync::{Arc, Weak, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -219,7 +219,7 @@ impl Ingress {
             let mut remaining = self.sessions;
             while !control.stopping() {
                 let Some(stream) = listener.accept()? else {
-                    control.idle();
+                    listener.wait_for_input(&control)?;
                     continue;
                 };
                 remaining -= 1;
@@ -420,6 +420,30 @@ impl Listener {
         .map_err(|_| Error::Listener)
     }
 
+    // Readiness wakes admission immediately. Still check cancellation, finished
+    // workers and interface changes at the existing idle cadence.
+    #[cfg(unix)]
+    fn wait_for_input(&self, _: &Control) -> Result<(), Error> {
+        use nix::poll::{PollFd, PollFlags, poll};
+        use std::os::fd::AsFd;
+        let socket = match self {
+            Self::Local(socket) => socket,
+            #[cfg(feature = "discovery")]
+            Self::Advertised(service) => service.listener().map_err(|_| Error::Listener)?,
+        };
+        let mut fds = [PollFd::new(socket.as_fd(), PollFlags::POLLIN)];
+        match poll(&mut fds, POLL.as_millis() as u16) {
+            Ok(_) | Err(nix::errno::Errno::EINTR) => Ok(()),
+            Err(_) => Err(Error::Listener),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn wait_for_input(&self, control: &Control) -> Result<(), Error> {
+        control.idle();
+        Ok(())
+    }
+
     fn accept(&self) -> Result<Option<TcpStream>, Error> {
         let result = match self {
             Self::Local(listener) => listener.accept(),
@@ -492,7 +516,7 @@ impl Listener {
                 checked = Instant::now();
             }
             let Some(stream) = self.accept()? else {
-                control.idle();
+                self.wait_for_input(control)?;
                 continue;
             };
             if workers.0.len() >= MAX_CONNECTIONS {
@@ -502,11 +526,15 @@ impl Listener {
                 control.report(SessionOutcome::Refused);
                 continue;
             }
-            let cancel = stream.try_clone().map_err(|_| Error::Worker)?;
+            // Let the last socket close with the worker, not at the next reap.
+            // A supervisor can still wake any live worker during shutdown.
+            let guard = Arc::new(stream.try_clone().map_err(|_| Error::Worker)?);
+            let cancel = Arc::downgrade(&guard);
             let serve = Arc::clone(&serve);
             let connection = metrics.map(Metrics::connected);
             let worker = thread::Builder::new()
                 .spawn(move || {
+                    let _socket = guard;
                     let _connection = connection;
                     serve(stream).is_ok()
                 })
@@ -517,7 +545,7 @@ impl Listener {
     }
 }
 
-struct Workers(Vec<(TcpStream, JoinHandle<bool>)>);
+struct Workers(Vec<(Weak<TcpStream>, JoinHandle<bool>)>);
 
 impl Workers {
     fn reap(&mut self, control: &Control) -> Result<(), Error> {
@@ -536,7 +564,9 @@ impl Workers {
 
     fn cancel(&self) {
         for (socket, _) in &self.0 {
-            let _ = socket.shutdown(Shutdown::Both);
+            if let Some(socket) = socket.upgrade() {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
         }
     }
 

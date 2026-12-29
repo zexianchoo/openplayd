@@ -3,7 +3,7 @@
 use super::Metrics;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -38,8 +38,7 @@ impl Exporter {
         let worker = thread::Builder::new().spawn(move || {
             let mut clients = Vec::with_capacity(CLIENTS);
             // Bound accepts as well as active sockets so a flood cannot starve I/O or shutdown.
-            while shutdown.recv_timeout(Duration::from_millis(10)) == Err(RecvTimeoutError::Timeout)
-            {
+            while wait_for_work(&listener, &clients, &shutdown) {
                 for _ in 0..CLIENTS {
                     let Ok((socket, peer)) = listener.accept() else {
                         break;
@@ -80,6 +79,32 @@ impl Drop for Exporter {
             let _ = worker.join();
         }
     }
+}
+
+// A partial client must not delay another scrape. Wait for the listener or
+// any client's next operation, with a bounded timeout for drop and expiry.
+#[cfg(unix)]
+fn wait_for_work(listener: &TcpListener, clients: &[Client], stop: &mpsc::Receiver<()>) -> bool {
+    use nix::poll::{PollFd, PollFlags, poll};
+    use std::os::fd::AsFd;
+    let mut fds: [_; CLIENTS + 1] =
+        std::array::from_fn(|_| PollFd::new(listener.as_fd(), PollFlags::POLLIN));
+    for (slot, client) in fds[1..].iter_mut().zip(clients) {
+        let events = match client.transfer {
+            Transfer::Read(_) => PollFlags::POLLIN,
+            Transfer::Write(_) => PollFlags::POLLOUT,
+        };
+        *slot = PollFd::new(client.socket.as_fd(), events);
+    }
+    matches!(
+        poll(&mut fds[..=clients.len()], 20u16),
+        Ok(_) | Err(nix::errno::Errno::EINTR)
+    ) && matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty))
+}
+
+#[cfg(not(unix))]
+fn wait_for_work(_: &TcpListener, _: &[Client], stop: &mpsc::Receiver<()>) -> bool {
+    stop.recv_timeout(Duration::from_millis(10)) == Err(mpsc::RecvTimeoutError::Timeout)
 }
 
 enum Transfer {

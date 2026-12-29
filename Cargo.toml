@@ -71,7 +71,7 @@ gstreamer-app = { version = "0.25.2", features = ["v1_20"], optional = true }
 security-framework = { version = "=3.7.0", default-features = false, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.32", features = ["fs", "hostname"] }
+nix = { version = "0.32", features = ["fs", "hostname", "poll"] }
 
 [dev-dependencies]
 log = "0.4"
