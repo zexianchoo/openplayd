@@ -303,6 +303,9 @@ impl Running {
     pub fn shutdown_timeout(&mut self, budget: Duration) -> Result<(), Error> {
         let deadline = Instant::now() + budget.min(STOP_LIMIT);
         self.stop.take(); // disconnect wakes the supervisor even when idle
+        if let Some(supervisor) = &self.supervisor {
+            supervisor.thread().unpark(); // also wake an active publication
+        }
         while !self.is_finished() {
             if Instant::now() >= deadline {
                 return Err(Error::ShutdownTimeout);
@@ -343,16 +346,27 @@ impl Control {
         cancel: &mut Option<mpsc::SyncSender<()>>,
     ) -> Result<(), Error> {
         let socket = stream.try_clone().map_err(|_| Error::Worker)?;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let completed = AtomicBool::new(false);
         thread::scope(|scope| {
+            let supervisor = thread::current();
+            let done = &completed;
             let worker = thread::Builder::new()
                 .spawn_scoped(scope, move || {
-                    crate::receive(stream, profile, output).and_then(|()| output.flush())
+                    let result =
+                        crate::receive(stream, profile, output).and_then(|()| output.flush());
+                    // Signal after flush, before thread exit. An unpark alone can
+                    // arrive before is_finished() becomes true.
+                    done.store(true, Ordering::Release);
+                    supervisor.unpark();
+                    result
                 })
                 .map_err(|_| Error::Worker)?;
-            while !worker.is_finished() && !self.stopping() {
-                self.idle();
+            while !completed.load(Ordering::Acquire) && !worker.is_finished() && !self.stopping() {
+                // Retain a bounded fallback for worker panic or a spurious wake.
+                thread::park_timeout(POLL);
             }
-            let stopping = !worker.is_finished();
+            let stopping = !completed.load(Ordering::Acquire) && !worker.is_finished();
             if stopping {
                 let _ = socket.shutdown(Shutdown::Both);
                 cancel.take();
@@ -375,6 +389,7 @@ impl Control {
         !matches!(self.stopped.try_recv(), Err(mpsc::TryRecvError::Empty))
     }
 
+    #[cfg(not(unix))]
     fn idle(&self) {
         let _ = self.stopped.recv_timeout(POLL);
     }
