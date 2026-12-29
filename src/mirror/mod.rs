@@ -20,6 +20,7 @@ use crate::{
     },
     output::{gain, routing},
     session::ownership::{OutputGate, OutputLease, Route as OutputRoute},
+    telemetry::{MediaSession, Metrics},
 };
 use ::plist::{Dictionary, Value};
 use cidermill_airplay::pairing::SessionKeys;
@@ -64,6 +65,7 @@ struct Active {
     picture: Picture,
     video: Option<Video>,
     sound: Option<Sound>,
+    media: Option<MediaSession>,
     // Last: acknowledge cancellation only after both workers have joined.
     lease: Option<OutputLease>,
 }
@@ -86,6 +88,7 @@ pub struct Session<'a> {
     exports: Option<&'a crate::export::Exports>,
     profile: Profile,
     observer: Observer,
+    metrics: Option<Metrics>,
     handshake: Handshake,
     active: Option<Active>,
     admission: Option<(OutputGate, std::time::Instant)>,
@@ -103,10 +106,16 @@ impl<'a> Session<'a> {
             exports: None,
             profile: Profile::MIRROR,
             observer: Default::default(),
+            metrics: None,
             handshake: Handshake::Setup,
             active: None,
             admission: None,
         }
+    }
+
+    pub(crate) fn with_metrics(mut self, metrics: Option<Metrics>) -> Self {
+        self.metrics = metrics;
+        self
     }
 
     pub(crate) fn with_admission(
@@ -249,12 +258,15 @@ impl<'a> Session<'a> {
             local.set_port(0);
             let events = TcpListener::bind(local)?;
             let port_of_events = events.local_addr()?.port();
+            let mut picture = Picture::new().with_clock(self.routing.mirror_clock());
+            picture.metrics = self.metrics.clone();
             let active = Active {
                 _events: events,
                 timing: Timing::start(&self.control, port)?,
-                picture: Picture::new().with_clock(self.routing.mirror_clock()),
+                picture,
                 video: None,
                 sound: None,
+                media: None,
                 lease: None,
             };
             Ok((active, port_of_events))
@@ -327,7 +339,8 @@ impl<'a> Session<'a> {
                     sealed,
                     output,
                     active.picture.clone(),
-                    Meter::new(self.profile, self.observer.clone()),
+                    Meter::new(self.profile, self.observer.clone())
+                        .with_metrics(self.metrics.clone()),
                 )
             })
             .transpose()
@@ -359,6 +372,11 @@ impl<'a> Session<'a> {
         }
         active.video = video.or(active.video.take());
         active.sound = sound.or(active.sound.take());
+        if let Some(metrics) = &self.metrics {
+            active
+                .media
+                .get_or_insert_with(|| metrics.media(OutputRoute::Mirror));
+        }
         let mut reply = Dictionary::new();
         reply.insert("streams".into(), Value::Array(replies));
         encode(reply)
@@ -386,6 +404,7 @@ impl Active {
             {
                 self.picture.export = None;
             }
+            self.media = None;
             self.lease = None;
         }
     }

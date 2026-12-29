@@ -6,6 +6,12 @@ Update each item when evidence changes. A checked subtask is not acceptance of t
 
 **Backfill verification, December 21, 2026:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` passed (12 tests). Strict OpenSpec initially rejected standalone verification sections and then overlong requirements. After moving commands into scenarios, `openspec validate --all --strict --no-interactive` passed all four items and `python3 scripts/check_agents.py` covered 11 components. These local checks are not T7 acceptance.
 
+## First versioned draft
+
+December 29, 2026 UTC: created GitHub release draft `502008774` for `v0.1.0` at `3005720`, prerelease selected. Verified it is unpublished, no assets, no public tag. [Source preflight and probe-only rollback](v0.1.0.md) are **not** release approval. The later metrics and lifecycle changes are outside that tree. Issues #3, #6 and #8 remain open.
+
+Linux [run 52468636770](https://github.com/zexianchoo/openplayd/actions/runs/52468636770) failed in the two-stall origin self-test. A 50 ms delay between HTTP headers and the first throttled write reproduced the same assertion on macOS: the first stall could take effect with zero bytes sent. [PR #58](https://github.com/zexianchoo/openplayd/pull/58) waits for a verified body byte before injecting either stall. Normal and forced-delay checks passed locally and the Linux self-test step passed on the PR. A subsequent build does not change the result for `3005720`. Recheck the exact release target and review distribution notices before tagging.
+
 ## 8.1 [Compatibility matrix](specs/compatibility-matrix/spec.md)
 
 The manual headless soak is `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture` with GStreamer available. It never selects a device. Do not count the accelerated callback check as this measurement. Each scheduled second is a separate monotonic deadline, including ten warm-up seconds before the 1,800 measured pairs. The test checks both queue levels on every enqueue and samples callback times rather than comparing assigned timestamps alone.
@@ -25,3 +31,5 @@ The manual headless soak is `cargo test --locked --all-features --test av realti
 ### Native feature prerequisites for 8.1 and 8.2
 
 Require [M8 pairing evidence](../implement-m8-pairing/tasks.md) for native authorization claims. Also require [M9 physical mirroring evidence](../implement-m9-mirroring/tasks.md) for screen mirroring. Keep unavailable combinations blocked and report [direct YouTube playback](../qualify-youtube-playback/tasks.md#2-direct-sender) independently.
+
+The [December 28 checkpoint](../../../COMPATIBILITY.md#local-qualification-december-28-2026) covers both clear loopback executables on `c66348c` and a separate 30-minute GStreamer headless soak with zero missed pairs. The [T2 attempt](../implement-m2-discovery/evidence.md#trusted-lan-attempt-december-28-2026) failed before registration. The [two-host retry](../implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc) passed discovery, OPTIONS and withdrawal twice. No Apple or physical output claim advances.

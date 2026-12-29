@@ -236,6 +236,8 @@ impl Speaker {
                 }
                 if let Err(e) = self.gain.write(&mut self.output, &mut pcm) {
                     self.failure = Some(e.kind());
+                } else if let Some(metrics) = self.lineup.metrics() {
+                    metrics.pcm(pcm.len());
                 }
             }
             self.held.pop_front();
@@ -344,6 +346,27 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn telemetry_counts_only_complete_mirror_blocks() {
+        let metrics = crate::telemetry::Metrics::default();
+        let mut picture = Picture::new();
+        picture.metrics = Some(metrics.clone());
+        let (output, heard) = mpsc::channel();
+        let mut speaker =
+            Speaker::new(Box::new(Heard(output)), picture, Default::default()).unwrap();
+        let block = || Held {
+            sample: 0,
+            payload: tones()[0].into(),
+        };
+        speaker.push(block(), Instant::now);
+        assert_eq!(heard.try_recv().unwrap().len(), 480 * 4);
+        assert_eq!(metrics.snapshot().audio_output_samples_total, 480 * 2);
+        drop(heard);
+        speaker.push(block(), Instant::now);
+        assert_eq!(speaker.failure, Some(io::ErrorKind::BrokenPipe));
+        assert_eq!(metrics.snapshot().audio_output_samples_total, 480 * 2);
     }
 
     struct Rig {

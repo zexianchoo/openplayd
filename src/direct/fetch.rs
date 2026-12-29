@@ -5,7 +5,10 @@ use super::{
 };
 use std::{
     io::{self, Read},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use ureq::{
@@ -17,10 +20,13 @@ use ureq::{
         transport::{DefaultConnector, NextTimeout},
     },
 };
+use zeroize::Zeroizing;
 
 const MAX_REDIRECTS: usize = 5;
 /// Longest wait for a name, a connection, or the next bytes.
 const QUIET: Duration = Duration::from_secs(3);
+/// Even a steadily arriving segment cannot outlive the player's slow-source limit.
+const SEGMENT_DEADLINE: Duration = Duration::from_secs(60);
 /// A body that brings less than this in `QUIET` of waiting has stalled, even if
 /// each byte arrives in time. That is about 11 kbit/s.
 const LEAST: usize = 4 * 1024;
@@ -75,8 +81,17 @@ impl Resolver for Guard {
     }
 }
 
+/// ureq 3.6 logs the authority at Debug and signed paths at Trace. Never
+/// change a library caller's global logger to suppress these messages.
+pub(super) fn verbose_http() -> bool {
+    log::max_level().min(log::STATIC_MAX_LEVEL) >= log::LevelFilter::Debug
+}
+
 pub struct Fetcher {
     agent: Agent,
+    /// Never reuse a connection admitted under the sender exception.
+    encrypted: Agent,
+    stopped: AtomicBool,
     policy: Policy,
     /// When a source last kept up a useful pace. Shared with renewed fetchers.
     useful: Arc<Mutex<Instant>>,
@@ -137,7 +152,7 @@ pub struct Opened {
 }
 
 impl Fetcher {
-    pub fn new(policy: Policy) -> Self {
+    fn agent(policy: Policy) -> Agent {
         let config = Config::builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -152,11 +167,17 @@ impl Fetcher {
             .timeout_per_write(Some(QUIET))
             .build();
         let guard = Guard {
-            policy: policy.clone(),
+            policy,
             names: DefaultResolver::default(),
         };
+        Agent::with_parts(config, DefaultConnector::new(), guard)
+    }
+
+    pub fn new(policy: Policy) -> Self {
         Self {
-            agent: Agent::with_parts(config, DefaultConnector::new(), guard),
+            agent: Self::agent(policy.clone()),
+            encrypted: Self::agent(policy.for_encrypted_hls()),
+            stopped: AtomicBool::new(false),
             policy,
             useful: Arc::new(Mutex::new(Instant::now())),
         }
@@ -180,7 +201,91 @@ impl Fetcher {
 
     /// Fails every request in progress and every later one.
     pub fn shutdown(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.encrypted.clone().shutdown();
         self.agent.clone().shutdown();
+    }
+
+    fn active(&self) -> Result<(), Failure> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(Failure::Final(Reason::Unavailable));
+        }
+        Ok(())
+    }
+
+    /// The playlist parser checks origin. Never follow a redirect, accept a
+    /// range, or amend a signed query. No cookies, proxy or sender headers.
+    fn encrypted_body(
+        &self,
+        target: &Target,
+        deadline: Duration,
+        limit: usize,
+    ) -> Result<ureq::Body, Failure> {
+        self.active()?;
+        if verbose_http() || !self.policy.permits_encrypted_transport(target) {
+            return Err(Failure::Final(Reason::Denied));
+        }
+        let response = self
+            .encrypted
+            .get(target.to_string())
+            .header(header::CACHE_CONTROL, "no-cache, no-store")
+            .config()
+            .timeout_global(Some(deadline))
+            .build()
+            .call()
+            .map_err(failure)?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(Failure::Final(Reason::Denied));
+        }
+        if status != StatusCode::OK {
+            return Err(status_failure(status));
+        }
+        let headers = response.headers();
+        if headers.contains_key(header::CONTENT_RANGE)
+            || headers.contains_key(header::CONTENT_ENCODING)
+            || (headers.contains_key(header::TRANSFER_ENCODING)
+                && headers.contains_key(header::CONTENT_LENGTH))
+        {
+            return Err(Failure::Final(Reason::Unsupported));
+        }
+        let body = response.into_body();
+        if body.content_length().is_some_and(|n| n > limit as u64) {
+            return Err(Failure::Final(Reason::TooLarge));
+        }
+        Ok(body)
+    }
+
+    /// One request per segment, even when successive key URLs are identical.
+    /// Bound the whole exchange, not just the wait for each of the 16 bytes.
+    pub fn read_key(&self, target: &Target) -> Result<Zeroizing<[u8; 16]>, Failure> {
+        let body = self.encrypted_body(target, QUIET, 16)?;
+        let key = exact_key(body.into_reader())?;
+        // Shutdown itself can look like EOF on a close-delimited body.
+        self.active()?;
+        Ok(key)
+    }
+
+    pub fn read_encrypted_segment(
+        &self,
+        target: &Target,
+        limit: usize,
+    ) -> Result<Vec<u8>, Failure> {
+        let body = self.encrypted_body(target, SEGMENT_DEADLINE, limit)?;
+        let bytes = read_limited(self.paced(body), limit)?;
+        self.active()?;
+        Ok(bytes)
+    }
+
+    fn paced(&self, body: ureq::Body) -> Paced<ureq::BodyReader<'static>> {
+        Paced {
+            body: body.into_reader(),
+            waited: Duration::ZERO,
+            count: 0,
+            useful: self.useful.clone(),
+            since: Instant::now(),
+            fresh: 0,
+        }
     }
 
     /// Requests `target`, or its bytes from `offset` on, at most `length`.
@@ -220,25 +325,12 @@ impl Fetcher {
                         .and_then(content_range)
                         .ok_or(Failure::Final(Reason::Unsupported))?,
                 ),
-                // A missing segment can appear a moment later.
-                StatusCode::NOT_FOUND
-                | StatusCode::REQUEST_TIMEOUT
-                | StatusCode::TOO_EARLY
-                | StatusCode::TOO_MANY_REQUESTS => return Err(Failure::Temporary),
-                status if status.is_server_error() => return Err(Failure::Temporary),
-                _ => return Err(Failure::Final(Reason::Unavailable)),
+                _ => return Err(status_failure(status)),
             };
             return Ok(Opened {
                 target,
                 partial,
-                body: Box::new(Paced {
-                    body: response.into_body().into_reader(),
-                    waited: Duration::ZERO,
-                    count: 0,
-                    useful: self.useful.clone(),
-                    since: Instant::now(),
-                    fresh: 0,
-                }),
+                body: Box::new(self.paced(response.into_body())),
             });
         }
         Err(Failure::Final(Reason::Denied))
@@ -251,9 +343,8 @@ impl Fetcher {
         range: Option<(u64, u64)>,
         limit: usize,
     ) -> Result<(Target, Vec<u8>), Failure> {
-        let too_large = Failure::Final(Reason::TooLarge);
         if range.is_some_and(|(_, length)| length > limit as u64) {
-            return Err(too_large);
+            return Err(Failure::Final(Reason::TooLarge));
         }
         let opened = self.open(target, range.map(|(offset, length)| (offset, Some(length))))?;
         if let Some((offset, _)) = range
@@ -261,19 +352,50 @@ impl Fetcher {
         {
             return Err(Failure::Final(Reason::Unsupported));
         }
-        let mut bytes = Vec::new();
-        opened
-            .body
-            .take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Failure::Temporary)?;
-        if bytes.len() > limit {
-            return Err(too_large);
-        }
+        let bytes = read_limited(opened.body, limit)?;
         if range.is_some_and(|(_, length)| length != bytes.len() as u64) {
             return Err(Failure::Temporary);
         }
         Ok((opened.target, bytes))
+    }
+}
+
+/// Read directly into the guarded buffer. Probe for trailing bytes even on
+/// chunked or close-delimited responses, never allocating from a wire length.
+fn exact_key(mut body: impl Read) -> Result<Zeroizing<[u8; 16]>, Failure> {
+    let mut key = Zeroizing::new([0; 16]);
+    body.read_exact(&mut key[..]).map_err(|e| match e.kind() {
+        io::ErrorKind::UnexpectedEof => Failure::Final(Reason::Unsupported),
+        _ => Failure::Temporary,
+    })?;
+    let mut extra = Zeroizing::new([0]);
+    match body.read(&mut extra[..]) {
+        Ok(0) => Ok(key),
+        Ok(_) => Err(Failure::Final(Reason::TooLarge)),
+        Err(_) => Err(Failure::Temporary),
+    }
+}
+
+fn read_limited(body: impl Read, limit: usize) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+    body.take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Temporary)?;
+    if bytes.len() > limit {
+        return Err(Failure::Final(Reason::TooLarge));
+    }
+    Ok(bytes)
+}
+
+fn status_failure(status: StatusCode) -> Failure {
+    match status {
+        // A missing segment can appear a moment later.
+        StatusCode::NOT_FOUND
+        | StatusCode::REQUEST_TIMEOUT
+        | StatusCode::TOO_EARLY
+        | StatusCode::TOO_MANY_REQUESTS => Failure::Temporary,
+        status if status.is_server_error() => Failure::Temporary,
+        _ => Failure::Final(Reason::Unavailable),
     }
 }
 
@@ -313,6 +435,145 @@ mod tests {
 
     fn get(fetcher: &Fetcher, target: &Target) -> Result<Vec<u8>, Failure> {
         fetcher.read(target, None, 1000).map(|(_, bytes)| bytes)
+    }
+
+    #[test]
+    fn a_key_without_a_declared_length_still_needs_exactly_sixteen_bytes() {
+        assert!(exact_key(&[7; 15][..]).is_err());
+        assert!(exact_key(&[7; 16][..]).is_ok());
+        let mut long = io::repeat(7).take(100);
+        assert!(matches!(
+            exact_key(&mut long),
+            Err(Failure::Final(Reason::TooLarge))
+        ));
+        assert_eq!(long.limit(), 83);
+    }
+
+    #[test]
+    fn signed_key_queries_are_opaque_and_expiry_is_checked_on_every_fetch() {
+        const SIGNED: &str = "/key?sig=a+b%2Fc%3d=&part=2&part=1&&empty=&raw=?../";
+        let expired = AtomicBool::new(false);
+        let origin = Origin::new(move |path, range| {
+            if path != SIGNED || range.is_some() {
+                Reply::status(401)
+            } else if expired.swap(true, Ordering::SeqCst) {
+                Reply::status(403)
+            } else {
+                Reply::ok(&[7; 16])
+            }
+        });
+        let fetcher = fetcher(&origin);
+        let base = origin.target("/vod/list.m3u8?other=fake");
+        let signed = base.join(SIGNED).unwrap();
+        let refused = |target: &Target| {
+            matches!(
+                fetcher.read_key(target),
+                Err(Failure::Final(Reason::Unavailable))
+            )
+        };
+        assert!(refused(&origin.target("/key")));
+        assert!(fetcher.read_key(&signed).is_ok_and(|key| *key == [7; 16]));
+        assert!(refused(&signed));
+        assert_eq!(origin.hits().len(), 3);
+    }
+
+    #[test]
+    fn encrypted_resources_require_a_permitted_transport_and_a_whole_response() {
+        let origin = Origin::new(|path, _| match path {
+            "/redirect" => Reply::redirect("/full"),
+            "/partial" => Reply::ranged(&[1; 32], Some((0, Some(15)))),
+            "/cut" => Reply::cut(&[1; 17], 16),
+            "/short" => Reply::ok(&[1; 15]),
+            "/long" => Reply::ok(&[1; 17]),
+            "/empty" => Reply::ok(&[]),
+            _ => Reply::ok(&[1; 16]),
+        });
+        let denied = Fetcher::new(Policy::public());
+        let full = origin.target("/full");
+        assert!(denied.read_key(&full).is_err());
+        assert!(denied.read_encrypted_segment(&full, 16).is_err());
+        let fetcher = fetcher(&origin);
+        let port = origin.address.port();
+        let local = Target::parse(&format!("http://localhost:{port}/full")).unwrap();
+        assert!(fetcher.read_key(&local).is_err());
+        assert!(fetcher.read_encrypted_segment(&local, 16).is_err());
+        assert!(origin.hits().is_empty());
+        for path in ["/redirect", "/partial", "/cut"] {
+            let target = origin.target(path);
+            assert!(fetcher.read_key(&target).is_err());
+            assert!(fetcher.read_encrypted_segment(&target, 32).is_err());
+        }
+        assert_eq!(origin.hits().len(), 6);
+        for path in ["/short", "/long", "/empty"] {
+            assert!(matches!(
+                fetcher.read_key(&origin.target(path)),
+                Err(Failure::Final(_))
+            ));
+        }
+        assert!(matches!(
+            fetcher.read_encrypted_segment(&full, 15),
+            Err(Failure::Final(Reason::TooLarge))
+        ));
+        assert!(
+            fetcher
+                .read_encrypted_segment(&full, 16)
+                .is_ok_and(|bytes| bytes == [1; 16])
+        );
+    }
+
+    #[test]
+    fn trickling_keys_time_out_and_only_segments_count_towards_playback_progress() {
+        let origin = Origin::new(|path, _| match path {
+            "/slow" => Reply::ok(&[7; 16]).trickle(0),
+            _ => Reply::ok(&[8; LEAST]),
+        });
+        let fetcher = fetcher(&origin);
+        let before = Instant::now();
+        assert!(matches!(
+            fetcher.read_key(&origin.target("/slow")),
+            Err(Failure::Temporary)
+        ));
+        assert!(*fetcher.useful.lock().unwrap() <= before);
+        assert!(
+            fetcher
+                .read_encrypted_segment(&origin.target("/segment"), LEAST)
+                .is_ok()
+        );
+        assert!(*fetcher.useful.lock().unwrap() > before);
+    }
+
+    #[test]
+    fn shutdown_interrupts_encrypted_fetches_but_not_the_next_generation() {
+        let origin = Origin::new(|path, _| match path {
+            "/hang" => Reply::hang(),
+            _ => Reply::ok(&[7; 16]),
+        });
+        let fetcher = Arc::new(fetcher(&origin));
+        let next = fetcher.renew();
+        let spawn = |key: bool| {
+            let fetcher = fetcher.clone();
+            let target = origin.target("/hang");
+            thread::spawn(move || {
+                if key {
+                    fetcher.read_key(&target).is_err()
+                } else {
+                    fetcher.read_encrypted_segment(&target, 16).is_err()
+                }
+            })
+        };
+        let (key, segment) = (spawn(true), spawn(false));
+        let start = Instant::now();
+        while origin.hits().len() < 2 {
+            assert!(start.elapsed() < QUIET);
+            thread::sleep(Duration::from_millis(5));
+        }
+        fetcher.shutdown();
+        assert!(key.join().unwrap() && segment.join().unwrap());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let target = origin.target("/key");
+        assert!(fetcher.read_key(&target).is_err());
+        assert!(next.read_key(&target).is_ok());
+        assert_eq!(origin.hits().len(), 3);
     }
 
     #[test]

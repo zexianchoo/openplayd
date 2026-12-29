@@ -13,13 +13,19 @@
 use std::{
     io::{self, ErrorKind, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, mpsc},
+    sync::{Arc, Weak, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 #[cfg(feature = "discovery")]
 use crate::discovery::AdvertisedListener;
+use crate::telemetry::Metrics;
+#[cfg(unix)]
+use nix::poll::{PollFd, PollFlags, poll};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MAX_CONNECTIONS: usize = 32;
 const POLL: Duration = Duration::from_millis(10);
@@ -86,6 +92,7 @@ enum Endpoint {
 /// A validated, not yet started instance. Each start consumes its own providers.
 pub struct Receiver {
     endpoint: Endpoint,
+    metrics: Option<Metrics>,
     #[cfg(all(feature = "discovery", feature = "pairing"))]
     native: Option<crate::native::Receiver>,
 }
@@ -94,6 +101,7 @@ impl Receiver {
     fn new(endpoint: Endpoint) -> Self {
         Self {
             endpoint,
+            metrics: None,
             #[cfg(all(feature = "discovery", feature = "pairing"))]
             native: None,
         }
@@ -112,6 +120,13 @@ impl Receiver {
     pub fn advertised(addr: SocketAddr) -> Result<Self, Error> {
         crate::discovery::requested(true, Some(addr)).map_err(|_| Error::InvalidConfig)?;
         Ok(Self::new(Endpoint::Advertised(addr)))
+    }
+
+    /// Retain a clone to read aggregate counters during and after the run.
+    /// This does not open a listener or install a global recorder.
+    pub fn with_metrics(mut self, metrics: Metrics) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     /// Replace the probe with a configured native provider. A loopback endpoint
@@ -137,7 +152,8 @@ impl Receiver {
                         .map_err(advertise_error)?,
                 ),
             };
-            return listener.start(caps, move |socket| native.serve(socket));
+            let native = native.with_metrics(self.metrics.clone());
+            return listener.start(caps, self.metrics, move |socket, _| native.serve(socket));
         }
         let listener = match self.endpoint {
             Endpoint::Local(addr) => Listener::local(addr)?,
@@ -148,7 +164,11 @@ impl Receiver {
                     .ok_or(Error::Discovery)?,
             ),
         };
-        listener.start(Capabilities::OptionsOnly, crate::serve)
+        #[cfg(not(windows))]
+        let serve_probe = |socket, _: &AtomicBool| crate::serve(socket);
+        #[cfg(windows)]
+        let serve_probe = crate::transport::serve_windows_probe;
+        listener.start(Capabilities::OptionsOnly, self.metrics, serve_probe)
     }
 }
 
@@ -208,7 +228,7 @@ impl Ingress {
             let mut remaining = self.sessions;
             while !control.stopping() {
                 let Some(stream) = listener.accept()? else {
-                    control.idle();
+                    listener.wait_for_input(&control)?;
                     continue;
                 };
                 remaining -= 1;
@@ -231,6 +251,8 @@ pub struct Running {
     capabilities: Capabilities,
     outcomes: mpsc::Receiver<SessionOutcome>,
     stop: Option<mpsc::Sender<()>>,
+    #[cfg(unix)]
+    wake: Option<UnixStream>,
     supervisor: Option<JoinHandle<Result<(), Error>>>,
     result: Result<(), Error>,
 }
@@ -242,15 +264,25 @@ impl Running {
         run: impl FnOnce(Control) -> Result<(), Error> + Send + 'static,
     ) -> Result<Self, Error> {
         let (stop, stopped) = mpsc::channel();
+        #[cfg(unix)]
+        let (wake, wake_reader) = UnixStream::pair().map_err(|_| Error::Worker)?;
         let (events, outcomes) = mpsc::sync_channel(MAX_CONNECTIONS * 2);
+        let control = Control {
+            stopped,
+            events,
+            #[cfg(unix)]
+            wake_reader,
+        };
         let supervisor = thread::Builder::new()
-            .spawn(move || run(Control { stopped, events }))
+            .spawn(move || run(control))
             .map_err(|_| Error::Worker)?;
         Ok(Self {
             addr,
             capabilities,
             outcomes,
             stop: Some(stop),
+            #[cfg(unix)]
+            wake: Some(wake),
             supervisor: Some(supervisor),
             result: Ok(()),
         })
@@ -291,7 +323,14 @@ impl Running {
     /// cancellation and polls once. Longer budgets are capped at two seconds.
     pub fn shutdown_timeout(&mut self, budget: Duration) -> Result<(), Error> {
         let deadline = Instant::now() + budget.min(STOP_LIMIT);
-        self.stop.take(); // disconnect wakes the supervisor even when idle
+        // Publish cancellation before waking either the idle listener or
+        // a supervisor parked on a publication. Neither wake implies success.
+        self.stop.take();
+        #[cfg(unix)]
+        self.wake.take();
+        if let Some(supervisor) = &self.supervisor {
+            supervisor.thread().unpark();
+        }
         while !self.is_finished() {
             if Instant::now() >= deadline {
                 return Err(Error::ShutdownTimeout);
@@ -321,6 +360,8 @@ impl Drop for Running {
 struct Control {
     stopped: mpsc::Receiver<()>,
     events: mpsc::SyncSender<SessionOutcome>,
+    #[cfg(unix)]
+    wake_reader: UnixStream,
 }
 
 impl Control {
@@ -332,16 +373,27 @@ impl Control {
         cancel: &mut Option<mpsc::SyncSender<()>>,
     ) -> Result<(), Error> {
         let socket = stream.try_clone().map_err(|_| Error::Worker)?;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let completed = AtomicBool::new(false);
         thread::scope(|scope| {
+            let supervisor = thread::current();
+            let done = &completed;
             let worker = thread::Builder::new()
                 .spawn_scoped(scope, move || {
-                    crate::receive(stream, profile, output).and_then(|()| output.flush())
+                    let result =
+                        crate::receive(stream, profile, output).and_then(|()| output.flush());
+                    // Signal after flush, before thread exit. An unpark alone can
+                    // arrive before is_finished() becomes true.
+                    done.store(true, Ordering::Release);
+                    supervisor.unpark();
+                    result
                 })
                 .map_err(|_| Error::Worker)?;
-            while !worker.is_finished() && !self.stopping() {
-                self.idle();
+            while !completed.load(Ordering::Acquire) && !worker.is_finished() && !self.stopping() {
+                // Retain a bounded fallback for worker panic or a spurious wake.
+                thread::park_timeout(POLL);
             }
-            let stopping = !worker.is_finished();
+            let stopping = !completed.load(Ordering::Acquire) && !worker.is_finished();
             if stopping {
                 let _ = socket.shutdown(Shutdown::Both);
                 cancel.take();
@@ -364,6 +416,7 @@ impl Control {
         !matches!(self.stopped.try_recv(), Err(mpsc::TryRecvError::Empty))
     }
 
+    #[cfg(not(unix))]
     fn idle(&self) {
         let _ = self.stopped.recv_timeout(POLL);
     }
@@ -409,6 +462,36 @@ impl Listener {
         .map_err(|_| Error::Listener)
     }
 
+    #[cfg(unix)]
+    fn input_fds<'a>(&'a self, control: &'a Control) -> Result<[PollFd<'a>; 2], Error> {
+        use std::os::fd::AsFd;
+        let socket = match self {
+            Self::Local(socket) => socket,
+            #[cfg(feature = "discovery")]
+            Self::Advertised(service) => service.listener().map_err(|_| Error::Listener)?,
+        };
+        Ok([
+            PollFd::new(socket.as_fd(), PollFlags::POLLIN),
+            PollFd::new(control.wake_reader.as_fd(), PollFlags::POLLIN),
+        ])
+    }
+
+    // Keep the idle cadence for reaping workers and checking interfaces.
+    #[cfg(unix)]
+    fn wait_for_input(&self, control: &Control) -> Result<(), Error> {
+        let mut fds = self.input_fds(control)?;
+        match poll(&mut fds, POLL.as_millis() as u16) {
+            Ok(_) | Err(nix::errno::Errno::EINTR) => Ok(()),
+            Err(_) => Err(Error::Listener),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn wait_for_input(&self, control: &Control) -> Result<(), Error> {
+        control.idle();
+        Ok(())
+    }
+
     fn accept(&self) -> Result<Option<TcpStream>, Error> {
         let result = match self {
             Self::Local(listener) => listener.accept(),
@@ -430,22 +513,24 @@ impl Listener {
     fn start(
         self,
         caps: Capabilities,
-        serve: impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static,
+        metrics: Option<Metrics>,
+        serve: impl Fn(TcpStream, &AtomicBool) -> io::Result<()> + Send + Sync + 'static,
     ) -> Result<Running, Error> {
         let addr = self.local_addr()?;
         Running::spawn(addr, caps, move |control| {
-            self.run(control, Arc::new(serve))
+            self.run(control, metrics.as_ref(), Arc::new(serve))
         })
     }
 
     fn run(
         mut self,
         control: Control,
-        serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
+        metrics: Option<&Metrics>,
+        serve: Arc<impl Fn(TcpStream, &AtomicBool) -> io::Result<()> + Send + Sync + 'static>,
     ) -> Result<(), Error> {
         let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
         let result = self
-            .admit(&control, serve, &mut workers)
+            .admit(&control, metrics, serve, &mut workers)
             .and_then(|()| workers.reap(&control));
         workers.cancel();
         #[cfg(feature = "discovery")]
@@ -463,7 +548,8 @@ impl Listener {
     fn admit(
         &mut self,
         control: &Control,
-        serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
+        metrics: Option<&Metrics>,
+        serve: Arc<impl Fn(TcpStream, &AtomicBool) -> io::Result<()> + Send + Sync + 'static>,
         workers: &mut Workers,
     ) -> Result<(), Error> {
         #[cfg(feature = "discovery")]
@@ -478,17 +564,30 @@ impl Listener {
                 checked = Instant::now();
             }
             let Some(stream) = self.accept()? else {
-                control.idle();
+                self.wait_for_input(control)?;
                 continue;
             };
             if workers.0.len() >= MAX_CONNECTIONS {
+                if let Some(metrics) = metrics {
+                    metrics.rejected();
+                }
                 control.report(SessionOutcome::Refused);
                 continue;
             }
-            let cancel = stream.try_clone().map_err(|_| Error::Worker)?;
+            // Let the last socket close with the worker, not at the next reap.
+            // A supervisor can still wake any live worker during shutdown.
+            let guard = Arc::new(WorkerSocket {
+                socket: stream.try_clone().map_err(|_| Error::Worker)?,
+                cancelled: AtomicBool::new(false),
+            });
+            let cancel = Arc::downgrade(&guard);
             let serve = Arc::clone(&serve);
+            let connection = metrics.map(Metrics::connected);
             let worker = thread::Builder::new()
-                .spawn(move || serve(stream).is_ok())
+                .spawn(move || {
+                    let _connection = connection;
+                    serve(stream, &guard.cancelled).is_ok()
+                })
                 .map_err(|_| Error::Worker)?;
             workers.0.push((cancel, worker));
         }
@@ -496,7 +595,12 @@ impl Listener {
     }
 }
 
-struct Workers(Vec<(TcpStream, JoinHandle<bool>)>);
+struct WorkerSocket {
+    socket: TcpStream,
+    cancelled: AtomicBool,
+}
+
+struct Workers(Vec<(Weak<WorkerSocket>, JoinHandle<bool>)>);
 
 impl Workers {
     fn reap(&mut self, control: &Control) -> Result<(), Error> {
@@ -515,7 +619,10 @@ impl Workers {
 
     fn cancel(&self) {
         for (socket, _) in &self.0 {
-            let _ = socket.shutdown(Shutdown::Both);
+            if let Some(guard) = socket.upgrade() {
+                guard.cancelled.store(true, Ordering::Release);
+                let _ = guard.socket.shutdown(Shutdown::Both);
+            }
         }
     }
 
@@ -541,6 +648,62 @@ impl Drop for Workers {
             let _ = worker.join();
         }
     }
+}
+
+#[test]
+fn probe_cancels_even_when_socket_shutdown_does_not_wake_read() {
+    use std::io::Read;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    peer.set_read_timeout(Some(STOP_LIMIT)).unwrap();
+    let socket = listener.accept().unwrap().0;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    let (done, result) = mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        let _ = done.send(crate::transport::serve_windows_probe(socket, &flag));
+    });
+    peer.write_all(b"OPT").unwrap();
+    // A short cancellation check is not a framing timeout.
+    assert!(matches!(
+        result.recv_timeout(Duration::from_millis(350)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    peer.write_all(b"IONS * RTSP/1.0\r\nCSeq: 7\r\n\r\n")
+        .unwrap();
+    let expected = b"RTSP/1.0 200 OK\r\nCSeq: 7\r\nPublic: OPTIONS\r\nContent-Length: 0\r\n\r\n";
+    let mut reply = vec![0; expected.len()];
+    peer.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply, expected);
+    // No socket shutdown or peer close to rescue a blocked read.
+    cancelled.store(true, Ordering::Release);
+    result.recv_timeout(STOP_LIMIT).unwrap().unwrap();
+    worker.join().unwrap();
+    assert_eq!(peer.read(&mut reply).unwrap(), 0);
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn shutdown_makes_idle_listener_poll_ready() {
+    let listener = Listener::local(([127, 0, 0, 1], 0).into()).unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut running = Running::spawn(
+        listener.local_addr().unwrap(),
+        Capabilities::OptionsOnly,
+        move |control| {
+            tx.send(control).unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    // Observe readiness directly, without racing a scheduler against POLL.
+    let control = rx.recv_timeout(STOP_LIMIT).unwrap();
+    let mut fds = listener.input_fds(&control).unwrap();
+    assert_eq!(poll(&mut fds, 0u16).unwrap(), 0);
+    running.shutdown().unwrap();
+    assert!(control.stopping());
+    assert_eq!(poll(&mut fds, 0u16).unwrap(), 1);
+    assert!(listener.accept().unwrap().is_none());
 }
 
 #[cfg(all(test, feature = "discovery", target_os = "macos"))]

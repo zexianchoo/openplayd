@@ -224,6 +224,30 @@ impl Policy {
         self
     }
 
+    /// Encrypted HLS never inherits the paired sender's LAN exception.
+    pub(super) fn for_encrypted_hls(&self) -> Self {
+        Self::public().allowing(
+            self.allowed
+                .iter()
+                .copied()
+                .filter(|a| a.ip().is_loopback()),
+        )
+    }
+
+    /// Check before DNS. A name resolving to a test server is not permission
+    /// to use plaintext. The resolver still checks every address for both schemes.
+    pub(super) fn permits_encrypted_transport(&self, target: &Target) -> bool {
+        match target.scheme() {
+            Scheme::Https => true,
+            Scheme::Sender(_) => false,
+            Scheme::Http => target.socket().is_some_and(|(host, port)| {
+                host.parse::<IpAddr>().is_ok_and(|ip| {
+                    ip.is_loopback() && self.allowed.contains(&SocketAddr::new(ip, port))
+                })
+            }),
+        }
+    }
+
     /// Also permits the paired sender's own address, which it uses for videos
     /// stored on it. Never an address of this machine.
     pub(super) fn with_sender(mut self, sender: IpAddr) -> Self {
@@ -379,8 +403,32 @@ mod tests {
 
     #[test]
     fn debug_output_hides_the_url() {
-        let shown = format!("{:?}", target("https://secret.test/token"));
-        assert!(!shown.contains("secret") && !shown.contains("token"));
+        let shown = format!("{:?}", target("https://secret.test/token?signature=fake"));
+        assert!(!shown.contains("secret") && !shown.contains("token") && !shown.contains("fake"));
+    }
+
+    #[test]
+    fn encrypted_hls_drops_sender_access_and_only_allows_http_to_numeric_fixture_sockets() {
+        let sender = "192.0.2.5:7001".parse::<SocketAddr>().unwrap();
+        let policy = Policy::public().with_sender(sender.ip()).allowing([
+            "127.0.0.1:8000".parse().unwrap(),
+            "[::1]:8001".parse().unwrap(),
+            "192.0.2.6:8000".parse().unwrap(),
+        ]);
+        let restricted = policy.for_encrypted_hls();
+        assert!(policy.permits(sender));
+        assert!(!restricted.permits(sender));
+        assert!(!restricted.permits("192.0.2.6:8000".parse().unwrap()));
+        let allowed = |text| policy.permits_encrypted_transport(&target(text));
+        assert!(allowed("https://example.test/key"));
+        assert!(allowed("http://127.0.0.1:8000/key"));
+        assert!(allowed("http://[::1]:8001/key"));
+        assert!(!allowed("http://localhost:8000/key"));
+        assert!(!allowed("http://127.0.0.1:8001/key"));
+        assert!(!allowed("http://192.0.2.5:7001/key"));
+        assert!(!allowed("http://192.0.2.6:8000/key"));
+        assert!(!allowed("http://example.test/key"));
+        assert!(!allowed("mlhls://127.0.0.1:8000/key"));
     }
 
     #[test]

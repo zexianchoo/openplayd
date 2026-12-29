@@ -17,7 +17,7 @@
 [T1 evidence, source review and proposed limits](m1-transport.md). Combined probe replay passes. Only the [opt-in local ingress](../integrate-receiver-runtime/tasks.md) accepts a bounded SDP body. Upstream network behavior remains unverified.
 
 ## 3. M2 Discovery
-- [ ] 3.1 Complete the [discovery change](../add-receiver-discovery/tasks.md) and attach T2 second-host evidence. [Discovery acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md): isolated listener and fake-registrar tests pass locally. [Daemon wired, second-host evidence pending](../implement-m2-discovery/evidence.md).
+- [ ] 3.1 Complete the [discovery change](../add-receiver-discovery/tasks.md) and attach T2 second-host evidence. [Discovery acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md): isolated listener and fake-registrar tests pass locally. [Two LAN cycles passed](../implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc); interface changes and the full platform matrix remain open.
 
 ## 4. M3 Session lifecycle
 [Issue #4](https://github.com/zexianchoo/openplayd/issues/4) · [Task specs and progress](../implement-m3-sessions/tasks.md) · [T3 evidence and blockers](../implement-m3-sessions/evidence.md). The registry now drives local publication, authorized paired output and HLS control. These use scoped policies, not Apple pairing.
@@ -122,3 +122,42 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 - [ ] 16.3 [Upstream comparison](../qualify-receiver-e2e/specs/upstream-differential/spec.md): map every stable behavior to tests. Capture paired reference and candidate results, including intentional differences.
 - [ ] 16.4 [Physical journeys](../qualify-receiver-e2e/specs/physical-airplay-journeys/spec.md): run the Apple sender matrix, measure actual output, test recovery and verify rollback for each claimed combination.
 - [ ] 16.5 [Release evidence](../qualify-receiver-e2e/specs/release-evidence-matrix/spec.md): automate bounded test tiers and artifact checks, perform integrated lifecycle and timing soaks, and publish the reviewed per-platform evidence matrix.
+
+## 17. M16 Opt-in encrypted HLS playback
+
+[Change](../play-encrypted-hls/tasks.md) · [T16](testing.md#acceptance-matrix)
+
+- [x] 17.1 [Select supported encryption](../play-encrypted-hls/specs/hls-identity-playlists/spec.md)
+- [x] 17.2 [Play bounded whole segments](../play-encrypted-hls/specs/hls-segment-playback/spec.md)
+
+## 18. M17 Session-bound HLS access
+
+[Change](../scope-hls-key-access/tasks.md) · [T17](testing.md#acceptance-matrix)
+
+- [x] 18.1 [Restrict key requests](../scope-hls-key-access/specs/hls-key-transport/spec.md)
+- [x] 18.2 [Isolate playback generations](../scope-hls-key-access/specs/hls-key-lifetime/spec.md)
+
+## 19. M18 Opt-in AirPlay PIN
+
+[Change](../make-airplay-pin-opt-in/tasks.md) · [T18](testing.md#acceptance-matrix)
+
+- [ ] 19.1 [Select the PIN policy explicitly](../make-airplay-pin-opt-in/specs/airplay-pin-policy/spec.md)
+- [ ] 19.2 [Isolate guest playback from trusted pairing](../make-airplay-pin-opt-in/specs/airplay-guest-session/spec.md)
+
+## 20. M19 Receiver metrics and Prometheus
+
+[Change](../expose-receiver-metrics/tasks.md) · [T19](testing.md#acceptance-matrix)
+
+- [x] 20.1 [Collect bounded in-process measurements](../expose-receiver-metrics/specs/receiver-telemetry/spec.md)
+- [x] 20.2 [Expose a bounded local scraper](../expose-receiver-metrics/specs/prometheus-loopback/spec.md)
+- [x] 20.3 [Bind metrics to the receiver lifetime](../expose-receiver-metrics/specs/metrics-cli/spec.md)
+- [x] 20.4 [Measure before and after tuning](../expose-receiver-metrics/specs/receiver-performance/spec.md)
+
+## 21. M20 Receiver lifecycle performance
+
+[Change](../tune-receiver-lifecycle/tasks.md) · [T20](testing.md#acceptance-matrix)
+
+- [x] 21.1 [Finish a publication without an idle tick](../tune-receiver-lifecycle/specs/ingress-completion/spec.md)
+- [x] 21.2 [Wake idle receiver admission on stop](../tune-receiver-lifecycle/specs/receiver-stop-wake/spec.md)
+- [x] 21.3 [Wake the metrics endpoint on drop](../tune-receiver-lifecycle/specs/exporter-stop-wake/spec.md)
+- [x] 21.4 [Rank measured issues and recheck each fix](../tune-receiver-lifecycle/specs/receiver-contention/spec.md)

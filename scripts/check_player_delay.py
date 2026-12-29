@@ -5,6 +5,8 @@ frames and samples in real time. SDL's dummy video driver saves every picture it
 is given, and its disk audio driver appends every buffer it is given to a file.
 So the delays end where ffplay hands media to SDL. They leave out the display,
 the audio device and its buffers, and Bluetooth. Manual only, about 7 minutes.
+With the receiver's arguments the first numbered PCM frame must be zero.
+With --sound-args report the index without enforcing it, for comparisons.
 """
 import argparse
 import array
@@ -190,15 +192,22 @@ def sound(args, chunks, options, folder):
         written = play(args, header, chunks, CHUNK / RATE, options, folder, watch)
     finally:
         os.close(pipe)
-    heard, at = {}, 0
+    heard, at, first = {}, 0, None
     for when, size in growth:
         while at < size:
             block = data[at:at + BUFFER]
             at += BUFFER
             for low, high in struct.iter_unpack('<HH', block[:len(block) // 4 * 4]):
+                if not high:  # SDL can supply silence before the first numbered frame.
+                    continue
                 n = (high - 1 << 15) + low
-                if high and n % CHUNK == 0:
+                if first is None:
+                    first = n
+                if n % CHUNK == 0:
                     heard.setdefault(n // CHUNK, when)
+    print(f'  sound: first PCM frame {first}')
+    if first != 0 and not options.sound_args:
+        raise SystemExit('sound: expected PCM frame 0 after initial silence')
     early, late = (sum(gap for t, gap in gaps if low <= t - written[0] < high)
                    for low, high in ((0, 2), (2, len(written) * CHUNK / RATE)))
     print(f'  sound: silent gaps {1000 * early:.0f} ms in the first 2 s, '

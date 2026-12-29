@@ -2,6 +2,18 @@
 
 Run from the repository root with Python 3.10+. Use only owned synthetic fixtures. Never put raw credentials, endpoints, personal identifiers or media in a record. Keep sanitized review artifacts separately by SHA-256. Digests identify inputs, not attestations of authenticity.
 
+## Metrics and response time (20.4)
+
+Build the default executable and run `python3 -B scripts/e2e/metrics.py` on POSIX. To compare two builds, supply paths to **trusted local** binaries in the order to run, for example `python3 -B scripts/e2e/metrics.py ./before ./after ./after ./before`. Use the same build profile and host. Each child gets fresh ephemeral loopback ports, 100 sequential OPTIONS connections and a parallel series of 100 scrapes, plus a partial request and a rejected path. Check that admitted connections match exactly, active connections drain, no private marker appears and SIGINT succeeds.
+
+`status_line` measures connect through the RTSP status line; `options` and `metrics` include the complete reply through EOF. Child CPU includes startup and shutdown. These results describe the control plane, not a video speedup. Report all failures and machine load; keep timing out of pass/fail assertions.
+
+For media, use `cargo test --locked --features direct --test direct telemetry_tracks_paired_playback_through_stop -- --nocapture`. A simulated paired sender plays generated MP4 through FFmpeg. Live HTTP shows active playback; final counts must equal the independent in-memory picture and stereo sinks and active gauges must drain. No physical device, public network or real credentials are needed.
+
+## Loaded receiver checks (21.1–21.4)
+
+Run `python3 -B -m scripts.e2e.contention --binary ./before --compare ./after --trials 4` on POSIX. See the [ranked baseline and case definitions](contention.md) and [T20 comparison](../../openspec/changes/tune-receiver-lifecycle/tasks.md). These tests keep clear PCM publication separate from control-plane scrapes.
+
 ## Short external sender check (16.2)
 
 On POSIX with FFmpeg and libx264, build both **from the same clean candidate** with default features. The paired check needs the separate 16.1 `openplayd-consumer` fixture with `--receive` support. Missing binaries are errors, not skips. Never substitute an internal handler, test wrapper or a second copy of the CLI.

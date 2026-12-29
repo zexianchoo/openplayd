@@ -44,8 +44,9 @@ The [T2](../../../migrate-uxplay-to-rust/testing.md#acceptance-matrix) harness S
 #### Scenario: Occupied port or registration denied
 - **WHEN** the listener port is occupied or the interface changes before registration
 - **THEN** the registrar receives no request
-- **WHEN** the registrar rejects a bound endpoint
-- **THEN** startup reports failure and the same port is available again
+- **WHEN** the fake registrar rejects a bound loopback endpoint with `PermissionDenied` or `HostUnreachable`
+- **THEN** listener startup preserves the error kind, releases the port and neither retries on another interface nor withdraws an unissued registration
+- **AND** a host-unreachable result alone is not evidence of a particular permission setting
 
 #### Scenario: No matching backend acknowledgement
 - **WHEN** the selected multicast membership is absent, an error or name conflict occurs during startup, or the deadline expires without a matching announcement

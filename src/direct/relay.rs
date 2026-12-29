@@ -157,8 +157,14 @@ impl Relay {
         {
             let mut cache = lock(&shared.cache);
             cache.queue.clear();
-            let loaded = |entry: &Entry| matches!(entry, Entry::Ready(_));
-            cache.entries.retain(|_, entry| loaded(entry));
+            // A seek is a new authorization boundary. Keep clear media warm,
+            // but never reuse a decrypted segment without a fresh key request.
+            cache.entries.retain(|part, entry| {
+                matches!(entry, Entry::Ready(_))
+                    && shared
+                        .resource(*part)
+                        .is_some_and(|r| r.encryption.is_none())
+            });
         }
         shared.changed.notify_all();
         let (name, demuxer, skip) = match &shared.source {
@@ -358,6 +364,7 @@ impl Shared {
                 let resource = Resource {
                     target: target.clone(),
                     range: None,
+                    encryption: None,
                 };
                 return self.file(&socket, generation, &resource, *size, *kind, range);
             }
@@ -432,11 +439,20 @@ impl Shared {
     }
 
     fn fetch(&self, resource: &Resource, generation: u64) -> Result<Vec<u8>, Failure> {
-        let (_, bytes) = self.fetcher(generation).ok_or(Failure::Temporary)?.read(
-            &resource.target,
-            resource.range,
-            MAX_SEGMENT,
-        )?;
+        let fetcher = self.fetcher(generation).ok_or(Failure::Temporary)?;
+        if let Some(cipher) = &resource.encryption {
+            // Fetch the ciphertext first so a slow body cannot hold a key.
+            let bytes = fetcher.read_encrypted_segment(&resource.target, MAX_SEGMENT)?;
+            if self.stale(generation) {
+                return Err(Failure::Final(Reason::Unavailable));
+            }
+            let key = fetcher.read_key(&cipher.key)?;
+            if self.stale(generation) {
+                return Err(Failure::Final(Reason::Unavailable));
+            }
+            return super::encrypted::transport(bytes, &key, &cipher.iv);
+        }
+        let (_, bytes) = fetcher.read(&resource.target, resource.range, MAX_SEGMENT)?;
         // A playlist or a page here could make the decoder open something else.
         match is_segment(&bytes) {
             true => Ok(bytes),
@@ -484,10 +500,21 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    fn prefetch(&self) {
+    fn resource(&self, part: Part) -> Option<&Resource> {
         let Source::Playlists { video, sound } = &self.source else {
-            return;
+            return None;
         };
+        let media = match part {
+            Part::Segment(1, _) | Part::Map(1, _) => sound.as_ref()?,
+            _ => video,
+        };
+        resource(media, part)
+    }
+
+    fn prefetch(&self) {
+        if !matches!(self.source, Source::Playlists { .. }) {
+            return;
+        }
         loop {
             let mut cache = lock(&self.cache);
             let part = loop {
@@ -520,12 +547,8 @@ impl Shared {
             let generation = self.generation.load(Ordering::SeqCst);
             cache.entries.insert(part, Entry::Loading(generation));
             drop(cache);
-            let media = match part {
-                Part::Segment(1, _) | Part::Map(1, _) => sound.as_ref(),
-                _ => Some(video),
-            };
-            let bytes = media
-                .and_then(|media| resource(media, part))
+            let bytes = self
+                .resource(part)
                 .and_then(|resource| self.fetch(resource, generation).ok());
             self.finish(part, generation, bytes.map(Arc::new));
         }
@@ -678,6 +701,7 @@ fn listing(media: &Media, list: usize, first: usize) -> String {
         }
         // Newer decoders check that the name fits the content.
         let extension = match segment.resource.target.file().rsplit_once('.') {
+            _ if segment.resource.encryption.is_some() => "ts",
             _ if segment.map.is_some() => "m4s",
             Some((_, name @ ("aac" | "ac3" | "ec3" | "mp3"))) => name,
             Some((_, "mp4" | "m4s" | "m4a" | "m4v" | "cmfv" | "cmfa")) => "m4s",
@@ -764,6 +788,71 @@ mod tests {
 
     fn near(url: &str, name: &str) -> String {
         format!("{}/{name}", url.rsplit_once('/').unwrap().0)
+    }
+
+    fn encrypted_source(origin: &Origin) -> Source {
+        let text = b"#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"/key?access=fixture\"\n#EXTINF:2,\n/clip.ts\n#EXT-X-ENDLIST\n";
+        let Playlist::Media(video) = playlist::parse(
+            text,
+            &origin.target("/index.m3u8"),
+            1080,
+            &crate::direct::Hls::default().with_aes128(),
+        )
+        .unwrap() else {
+            panic!("expected media")
+        };
+        Source::Playlists { video, sound: None }
+    }
+
+    #[test]
+    fn encrypted_hls_seek_requires_new_authorization_and_hides_key_urls() {
+        let calls = AtomicUsize::new(0);
+        let segment = crate::direct::encrypted::tests::seal(&packet(1));
+        let origin = Origin::new(move |path, _| match path {
+            "/clip.ts" => Reply::ok(&segment),
+            "/key?access=fixture" if calls.fetch_add(1, Ordering::SeqCst) == 0 => {
+                Reply::ok(&[7; 16])
+            }
+            _ => Reply::status(403),
+        });
+        let relay = relay(&origin, encrypted_source(&origin));
+        let first = relay.begin(Duration::ZERO);
+        let (_, list) = get(&first.url, None);
+        let list = String::from_utf8(list).unwrap();
+        assert!(list.contains("0/0.ts"));
+        for word in ["KEY", "key", "fixture", "access", "clip", "http:"] {
+            assert!(!list.contains(word));
+        }
+        let old = near(&first.url, "0/0.ts");
+        assert_eq!(get(&old, None).1, packet(1));
+        let fresh = relay.begin(Duration::ZERO);
+        assert!(get(&old, None).0.contains(" 404 "));
+        assert!(get(&near(&fresh.url, "0/0.ts"), None).1.is_empty());
+        assert_eq!(relay.failure(), Some(Reason::Unavailable));
+    }
+
+    #[test]
+    fn encrypted_hls_seek_cancels_a_pending_key_without_poisoning_its_successor() {
+        let (hit, pending) = mpsc::channel();
+        let calls = AtomicUsize::new(0);
+        let segment = crate::direct::encrypted::tests::seal(&packet(3));
+        let origin = Origin::new(move |path, _| match path {
+            "/clip.ts" => Reply::ok(&segment),
+            "/key?access=fixture" if calls.fetch_add(1, Ordering::SeqCst) == 0 => {
+                hit.send(()).unwrap();
+                Reply::hang()
+            }
+            "/key?access=fixture" => Reply::ok(&[7; 16]),
+            _ => Reply::status(403),
+        });
+        let relay = relay(&origin, encrypted_source(&origin));
+        let old = near(&relay.begin(Duration::ZERO).url, "0/0.ts");
+        let blocked = thread::spawn(move || get(&old, None));
+        pending.recv_timeout(Duration::from_secs(3)).unwrap();
+        let fresh = relay.begin(Duration::ZERO);
+        assert!(blocked.join().unwrap().1.is_empty());
+        assert_eq!(get(&near(&fresh.url, "0/0.ts"), None).1, packet(3));
+        assert_eq!(relay.failure(), None);
     }
 
     #[test]

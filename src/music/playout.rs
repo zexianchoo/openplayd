@@ -63,6 +63,7 @@ pub(super) struct Playout<'a> {
     boundary: Option<(u16, u32)>,
     pub gain: Gain,
     pub sink: Box<dyn Sink>,
+    media: Option<crate::telemetry::MediaSession>,
 }
 
 impl<'a> Playout<'a> {
@@ -85,7 +86,13 @@ impl<'a> Playout<'a> {
             boundary: None,
             gain: Gain::new(gain),
             sink,
+            media: None,
         })
+    }
+
+    pub fn with_metrics(mut self, metrics: Option<&crate::telemetry::Metrics>) -> Self {
+        self.media = metrics.map(|m| m.media(crate::session::ownership::Route::Music));
+        self
     }
 
     pub fn push(&mut self, packet: RtpPacket<'_>) -> bool {
@@ -150,7 +157,11 @@ impl<'a> Playout<'a> {
             samples: &samples,
             playout: frame.playout,
             lost: self.audio.stats().lost,
-        })
+        })?;
+        if let Some(media) = &self.media {
+            media.metrics.pcm(samples.len());
+        }
+        Ok(())
     }
 }
 #[cfg(test)]
@@ -176,6 +187,42 @@ mod tests {
             timestamp: u32::from(sequence.wrapping_add(2)) * 352,
             payload: RAMP,
         }
+    }
+
+    #[test]
+    fn telemetry_counts_only_due_successful_pcm_and_one_stream_across_flush() {
+        let metrics = crate::telemetry::Metrics::default();
+        let clock = VirtualClock::default();
+        let (send, _recv) = mpsc::sync_channel(1);
+        let mut audio = Playout::new(
+            &clock,
+            Box::new(Memory(send)),
+            Settings::default(),
+            MusicSync::Off,
+        )
+        .unwrap()
+        .with_metrics(Some(&metrics));
+        assert_eq!(metrics.snapshot().music.active, 1);
+        assert!(audio.push(packet(0)));
+        audio.poll(|| true).unwrap();
+        assert_eq!(metrics.snapshot().audio_output_samples_total, 0);
+        clock.advance(HOLD);
+        audio.poll(|| true).unwrap();
+        assert_eq!(metrics.snapshot().audio_output_samples_total, 352 * 2);
+        audio.flush(1, packet(1).timestamp).unwrap();
+        assert!(audio.push(packet(1)));
+        clock.advance(HOLD);
+        assert_eq!(
+            audio.poll(|| true).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(audio);
+        let s = metrics.snapshot();
+        assert_eq!(s.audio_output_samples_total, 352 * 2);
+        assert_eq!(
+            (s.music.active, s.music.starts_total, s.music.ends_total),
+            (0, 1, 1)
+        );
     }
 
     #[test]

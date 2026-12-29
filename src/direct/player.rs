@@ -18,9 +18,14 @@ use crate::{
         gain, routing,
         video::{
             Profile,
-            stats::session::{Meter, Observer},
+            stats::{
+                Delivery,
+                session::{Meter, Observer},
+            },
         },
     },
+    session::ownership::Route,
+    telemetry::{MediaSession, Metrics},
 };
 use std::{
     io::{self, Write},
@@ -88,6 +93,7 @@ pub trait Ask: Send + Sync {
 
 /// A video to play.
 pub struct Item {
+    pub metrics: Option<Metrics>,
     pub gain: gain::Track,
     pub video: routing::Video,
     pub prepared: Option<Prepared>,
@@ -369,6 +375,7 @@ impl Item {
 }
 
 struct Clip {
+    media: Option<MediaSession>,
     meter: Option<Meter>,
     gain: gain::Track,
     video: routing::Video,
@@ -516,6 +523,9 @@ impl Engine {
                     self.sound = None;
                 }
                 clip.restart(position);
+                if let Some(media) = &mut clip.media {
+                    media.set_active(true);
+                }
                 clip.still = true;
                 clip.fruitless = 0;
                 clip.trial = false;
@@ -560,6 +570,7 @@ impl Engine {
             shared
         };
         self.clip = Some(Clip {
+            media: item.metrics.as_ref().map(|m| m.media(Route::Direct)),
             meter: self.profile.map(|p| Meter::new(p, self.observer.clone())),
             gain: item.gain,
             video: item.video,
@@ -754,6 +765,9 @@ impl Engine {
             clip.decoder = None;
             clip.still = false;
             clip.clock = None;
+            if let Some(media) = &mut clip.media {
+                media.set_active(false);
+            }
             self.update(|status| {
                 status.phase = Phase::Ended;
                 status.position = duration;
@@ -810,23 +824,17 @@ impl Engine {
             return Ok(POLL);
         }
         if let Some(picture) = decoder.picture() {
-            match video.write(&picture) {
-                Ok(count) if count == picture.len() => {
-                    if let (Some(meter), Some(profile)) = (&clip.meter, self.profile) {
-                        meter.picture(self.outputs.picture, profile.target().decoder);
-                    }
+            let metrics = clip.media.as_ref().map(|m| &m.metrics);
+            if !submit(video, &picture, metrics)? {
+                decoder.put_back(picture);
+                if now - due > LATE {
+                    clip.clock = None;
+                    self.update(|status| status.advancing = false);
                 }
-                // Part of a picture would shift every later one.
-                Ok(_) => return Err(Reason::Output),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    decoder.put_back(picture);
-                    if now - due > LATE {
-                        clip.clock = None;
-                        self.update(|status| status.advancing = false);
-                    }
-                    return Ok(POLL);
-                }
-                Err(_) => return Err(Reason::Output),
+                return Ok(POLL);
+            }
+            if let (Some(meter), Some(profile)) = (&clip.meter, self.profile) {
+                meter.picture(self.outputs.picture, profile.target().decoder);
             }
         }
         if now - due > LATE {
@@ -858,6 +866,9 @@ impl Engine {
                 clip.gain
                     .write(sound, &mut bytes)
                     .map_err(|_| Reason::Output)?;
+                if let Some(media) = &clip.media {
+                    media.metrics.pcm(bytes.len());
+                }
             }
         }
         let position = clip.origin + at(clip.shown - 1);
@@ -870,6 +881,27 @@ impl Engine {
         });
         Ok(Duration::ZERO)
     }
+}
+
+/// A blocked picture is put back, not dropped. A short write is terminal
+/// because it would shift every later picture. Not all outputs have a profile.
+fn submit(
+    video: &mut dyn Write,
+    picture: &[u8],
+    metrics: Option<&Metrics>,
+) -> Result<bool, Reason> {
+    let delivery = match video.write(picture) {
+        Ok(count) if count == picture.len() => Delivery::Submitted,
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+        _ => Delivery::Dropped,
+    };
+    if let Some(metrics) = metrics {
+        metrics.video(delivery);
+    }
+    if delivery == Delivery::Dropped {
+        return Err(Reason::Output);
+    }
+    Ok(true)
 }
 
 impl Clip {
@@ -909,6 +941,88 @@ impl Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn telemetry_direct_load_failure_ends_before_notice_and_only_once() {
+        // A sender-only playlist never reaches a resolver, relay or decoder.
+        struct Absent;
+        impl Ask for Absent {
+            fn ask(&self, _: &Target, _: Instant, _: &dyn Fn() -> bool) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        let metrics = Metrics::default();
+        let reader = metrics.clone();
+        let (send, recv) = mpsc::channel();
+        let outputs = Outputs {
+            picture: crate::direct::Picture {
+                width: 2,
+                height: 2,
+                rate: 1,
+            },
+            decoder: Default::default(),
+            policy: Policy::default(),
+            sound: None,
+            video: Box::new(|| panic!("unexpected output")),
+            notice: Box::new(move |notice| {
+                send.send((notice, reader.snapshot().direct.active))
+                    .unwrap()
+            }),
+        };
+        let player = Player::new(Arc::new(outputs), Hls::default(), None, Default::default());
+        player
+            .load(Item {
+                metrics: Some(metrics.clone()),
+                gain: gain::Track::new(Default::default()),
+                video: Default::default(),
+                prepared: None,
+                target: Target::parse("mlhls://localhost/private-test.m3u8").unwrap(),
+                start: Start::At(Duration::ZERO),
+                playing: true,
+                policy: Policy::default(),
+                ask: Arc::new(Absent),
+            })
+            .unwrap();
+        assert_eq!(recv.recv_timeout(APPLY).unwrap(), (Notice::Loading, 1));
+        assert_eq!(
+            recv.recv_timeout(APPLY).unwrap(),
+            (Notice::Failed(Reason::Unavailable), 0)
+        );
+        player.stop().unwrap();
+        let s = metrics.snapshot();
+        assert_eq!((s.direct.starts_total, s.direct.ends_total), (1, 1));
+        assert_eq!(s.video_frames_submitted_total, 0);
+        assert!(!metrics.prometheus().contains("private-test"));
+    }
+
+    #[test]
+    fn telemetry_retries_are_neither_drops_nor_submissions() {
+        let metrics = crate::telemetry::Metrics::default();
+        let mut sink = Vec::new();
+        let picture = [42; 6];
+        assert!(submit(&mut sink, &picture, Some(&metrics)).unwrap());
+        assert_eq!(sink, picture);
+        let mut short = [0; 4];
+        assert_eq!(
+            submit(&mut short.as_mut_slice(), &picture, Some(&metrics)),
+            Err(Reason::Output)
+        );
+        struct Busy;
+        impl Write for Busy {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(!submit(&mut Busy, &picture, Some(&metrics)).unwrap());
+        let s = metrics.snapshot();
+        assert_eq!(
+            (s.video_frames_submitted_total, s.video_frames_dropped_total),
+            (1, 1)
+        );
+    }
 
     #[test]
     fn a_slow_source_gets_more_time_but_not_forever() {

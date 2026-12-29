@@ -80,6 +80,11 @@ pub fn load(
     host: &dyn Host,
     hls: &super::Hls,
 ) -> Result<Source, Reason> {
+    // The playlist URL itself can also contain a signature. Refuse before
+    // probing it, not just when following the first encrypted segment.
+    if hls.aes128() && super::fetch::verbose_http() {
+        return Err(Reason::Denied);
+    }
     let loader = Loader {
         hls,
         height,

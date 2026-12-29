@@ -1,5 +1,6 @@
 //! Plays videos that a paired sender names by URL.
 mod decoder;
+mod encrypted;
 mod fetch;
 mod hls;
 mod player;

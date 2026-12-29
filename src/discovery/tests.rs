@@ -71,7 +71,7 @@ struct Fake {
     registrations: RefCell<Vec<Service>>,
     txt: RefCell<Vec<(&'static str, String)>>,
     withdrawals: Cell<usize>,
-    deny: bool,
+    registration_error: Option<io::ErrorKind>,
     fail_withdrawal: bool,
 }
 
@@ -93,8 +93,8 @@ impl<'a> Registrar for &'a Fake {
         assert_bound(service.endpoint);
         *self.txt.borrow_mut() = txt.to_vec();
         self.registrations.borrow_mut().push(service);
-        if self.deny {
-            return Err(io::ErrorKind::PermissionDenied.into());
+        if let Some(kind) = self.registration_error {
+            return Err(kind.into());
         }
         Ok(Ticket(self, service.endpoint))
     }
@@ -149,16 +149,21 @@ fn changes_during_startup_abort_without_switching_interfaces() {
 }
 
 #[test]
-fn registration_denial_closes_bound_port() {
-    let fake = Fake {
-        deny: true,
-        ..Fake::default()
-    };
-    let result = Bound::start(loopback(), &[], |_| Ok(7), &fake);
-    assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
-    assert_eq!(fake.registrations.borrow().len(), 1);
-    assert_released(fake.registrations.borrow()[0].endpoint);
-    assert_eq!(fake.withdrawals.get(), 0);
+fn registration_failure_preserves_error_and_closes_bound_port() {
+    for kind in [
+        io::ErrorKind::PermissionDenied,
+        io::ErrorKind::HostUnreachable,
+    ] {
+        let fake = Fake {
+            registration_error: Some(kind),
+            ..Fake::default()
+        };
+        let result = Bound::start(loopback(), &[], |_| Ok(7), &fake);
+        assert!(matches!(result, Err(e) if e.kind() == kind));
+        assert_eq!(fake.registrations.borrow().len(), 1);
+        assert_released(fake.registrations.borrow()[0].endpoint);
+        assert_eq!(fake.withdrawals.get(), 0);
+    }
 }
 
 #[test]

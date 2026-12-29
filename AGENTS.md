@@ -17,22 +17,32 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `scripts/continuity/` | Marked clip generator, loopback fault origin, output-only detector, headless Chrome reference player and the player that drives the receiver for that check |
 | `tests/continuity.rs` | Driver for that check, not a test by itself. Joins the direct receiver to a simulated paired sender on loopback and reports every picture and sound, needs `--features direct` |
 | `scripts/check_youtube_playback.py` | Manual anonymous seek, scrub, outage and next-film check inside the YouTube web player, never in CI and never evidence for the receiver |
+| `openspec/changes/play-encrypted-hls/` | M16: Opt-in encrypted HLS playback and T16 evidence |
+| `openspec/changes/scope-hls-key-access/` | M17: Session-bound HLS access and T17 evidence |
+| `openspec/changes/make-airplay-pin-opt-in/` | M18: Opt-in AirPlay PIN and T18 evidence |
+| `openspec/changes/tune-receiver-lifecycle/` | M20: Receiver lifecycle tuning and matched T20 evidence |
+| `openspec/changes/expose-receiver-metrics/` | M19: Receiver metrics and Prometheus and T19 evidence |
 | `openspec/changes/implement-direct-airplay-playback/` | Direct video receiver contract and evidence, and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
 | `scripts/check_ingress.py` | Independent FFmpeg fidelity checks and shared bounded in-memory RTSP publisher |
 | `tests/ingress.rs` | RTSP negotiation, media and repeated session teardown |
 | `openspec/changes/integrate-receiver-runtime/` | Integration and runtime qualification gates |
 | `src/native.rs` | Opt-in native connections: admits, pairs, encrypts and expires one session per socket. Serves `/info`, and dispatches only explicitly enabled mirror, direct and standalone music routes |
-| `src/direct/` | Clear videos by URL behind `direct`: address policy, bounded fetches, HLS variant and audio-language selection, loopback relay, FFmpeg decoding, playback engine and the owning sender's requests. Enabled only by `--direct` |
-| `tests/direct.rs` | Videos by URL through paired loopback control, generated audio languages, owner transitions, feedback and real FFmpeg into memory, needs `--features direct` and `ffmpeg` with libx264. One manual `ffplay` run with SDL's dummy drivers |
+| `src/direct/` | Videos by URL, including opt-in authorized AES-128 identity HLS, behind `direct`: address policy, bounded fetches, HLS variant and audio-language selection, loopback relay, FFmpeg decoding, playback engine and the owning sender's requests. Enabled only by `--direct` |
+| `tests/direct/` | Generated encrypted HLS VOD through paired control and FFmpeg to memory, key rotation, expiry and seek comparisons against clear output |
+| `tests/direct.rs` | Videos by URL through the public receiver with paired loopback control, live scrape and sink comparison, generated audio languages, owner transitions, feedback and real FFmpeg into memory, needs `--features direct` and `ffmpeg` with libx264. One manual `ffplay` run with SDL's dummy drivers |
 | `src/music/` | Standalone 44.1 kHz stereo ALAC behind `discovery,mirroring`: verified setup, peer-bound realtime RTP, audio-clock playout and sink hooks. Enabled only by `--music --bind IP:PORT --sound [DEVICE] [--artwork]` or `Receiver::with_music` |
 | `src/mirror/` | Paired mirror negotiation, bounded frame reports and authorized optional export taps. Timing, sender gain and routing for sound and picture |
 | `tests/native.rs` | Paired loopback control, mirror, gain, music and Unix export acceptance checks |
 | `tests/now_playing.rs` | Public artwork sink and grant teardown with synthetic loopback bodies and a memory display, needs `--features artwork` |
 | `tests/eld_tones.bin` | Synthetic AAC-ELD tones, 12 length-prefixed frames shared by the decoder and session tests |
-| `scripts/check_player_delay.py` | Manual, unseen and silent timing of both `ffplay` processes with the arguments in `src/output/player.rs`, never in CI. Needs macOS or Linux, `ffmpeg`, libx264 and SDL 2 |
+| `scripts/check_player_delay.py` | Manual, unseen and silent timing of both `ffplay` processes and first PCM frame check with the arguments in `src/output/player.rs`, never in CI. Needs macOS or Linux, `ffmpeg`, libx264 and SDL 2 |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
-| `src/main.rs` | Standalone CLI dispatch, explicit export selection, output and receiver lifecycle |
+| `src/main.rs` | Standalone CLI dispatch, explicit media and metrics exports, output and receiver lifecycle |
+| `src/telemetry.rs` | Receiver-scoped counters, snapshots and Prometheus text |
+| `src/telemetry/` | Optional bounded loopback HTTP exporter and socket tests |
+| `tests/metrics_cli.rs` | Process-level scrape, opt-in and cleanup checks |
+| `tests/telemetry.rs` | Public receiver lifecycle and aggregate privacy tests |
 | `src/receiver.rs` | Public validated listeners and finite clear ingress, explicit bind, effective capabilities, bounded admission, transport outcomes and shutdown |
 | `src/lib.rs` | Library exports and per-connection entry point |
 | `tests/control.rs` | Loopback integration tests using ephemeral ports and informational CLI checks |
@@ -58,7 +68,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker, native, mirror, music and direct diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs and the independent public Rust consumer in `m15/consumer/` |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
-| `scripts/e2e/` | T15 loopback sender for CLI and public consumer, clear PCM and decoded picture controls, pinned observation comparison and per-claim evidence checks. Never operates devices or the upstream service |
+| `scripts/e2e/` | T19–20 receiver response, scrape and lifecycle measurements, T15 loopback sender for CLI and public consumer, clear PCM and decoded picture controls, pinned observation comparison and per-claim evidence checks. Never operates devices or the upstream service |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
 | `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch, response encoding and a separate native pairing request parser with opt-in private DACP headers |
 | `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and native plaintext control with an encryption handover |
@@ -96,7 +106,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 
 - Read your issue, integration prerequisites, [source map](openspec/changes/migrate-uxplay-to-rust/design.md) and [test gate](openspec/changes/migrate-uxplay-to-rust/testing.md). Use one branch/worktree per issue. Never edit a sibling worktree or publish to main from a worker.
 - If a prerequisite has not landed, work on separable fixtures and interfaces first. Do not duplicate the prerequisite. Record integration blockers in the handoff.
-- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube checks may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. Do not import credentials, private captures or anything that plays protected (DRM) video. The one FairPlay exception is the [mirroring setup and key unwrap](openspec/changes/implement-m9-mirroring/design.md#fairplay-setup-and-mirror-keys).
+- Keep the default listener local. No implicit multicast or external network in tests. Only the manually invoked YouTube checks may contact the public player, never in CI. Use owned clear fixtures and deterministic clocks. M16/M17 may encrypt these fixtures locally using synthetic identity keys. Do not import credentials, private captures or anything that plays protected (DRM) video. The one FairPlay exception is the [mirroring setup and key unwrap](openspec/changes/implement-m9-mirroring/design.md#fairplay-setup-and-mirror-keys).
 - Check existing tests first. Add a failing regression case before fixing a bug. Keep parsing independent of sockets and rendering. Bound inputs and queues. Return errors instead of panicking on sender data.
 - Credit upstream adaptations with path, revision, notices and change date. Review new dependency licenses. Avoid unrelated lockfile changes.
 
@@ -131,7 +141,7 @@ For receiver lifecycle changes, also run `cargo test --locked --manifest-path te
 
 For local `--hls` output changes, also run `python3 scripts/check_hls.py` after the default build with FFmpeg and libx264 available. Keep the input operator-selected, flat, finite and clear. Do not resolve segment URLs or follow segment symlinks.
 
-For native pairing changes, run `cargo test --locked --features discovery,pairing` and `cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings`. For mirroring or standalone music changes, run both with `discovery,mirroring` as well. For direct playback changes, run both with `direct`, which needs `ffmpeg`. Reach local origins only through `Policy::allowing` in tests, and never log an address, URL or sender. Never print a PIN anywhere but the operator's terminal, and never format provider errors or outcomes.
+For native pairing changes, run `cargo test --locked --features discovery,pairing` and `cargo clippy --locked --features discovery,pairing --all-targets -- -D warnings`. For mirroring or standalone music changes, run both with `discovery,mirroring` as well. For direct playback changes, run both with `direct`, which needs `ffmpeg` with libx264 and crypto output. Reach local origins only through `Policy::allowing` in tests, and never log an address, URL or sender. Never print a PIN anywhere but the operator's terminal, and never format provider errors or outcomes.
 
 For optional native output changes, run `cargo test --locked --features gstreamer --test gstreamer` and `cargo clippy --locked --features gstreamer --all-targets -- -D warnings` with the GStreamer SDK and base plugins. Supply trusted bounded sinks explicitly and use only in-memory appsinks in tests. Never select a device automatically.
 

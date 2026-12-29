@@ -23,6 +23,28 @@ Check with `cargo test --locked --features discovery,mirroring`.
 
 ## Evidence
 
+### Physical iPhone to Mac, December 29, 2026 UTC
+
+**Pairing and visible screen: pass for this run.** Build `f81bad1` on macOS 27.3 arm64, Rust debug `--features discovery,mirroring`, FFmpeg 8.0; binary SHA-256 `8dedd29082cb30968a82b9b0b70b6e2518584285546d159181a7bfe8bd2ed4f2`. Run `openplayd --mirror --bind <LAN-IP>:<port> --null-sound` in a terminal. Select openplayd from the iPhone Screen Mirroring picker and enter the receiver PIN on the phone. No persistent trust.
+
+A second host resolved the matching native service. The receiver opened its H.264 `ffplay` child and active connections; the player remained present for over two minutes before the session ended. **The operator confirmed seeing the iPhone screen on the Mac.** WindowServer visibility queries did not establish presentation; the confirmation is from the operator, not a frame counter. No phone contents, PIN or identifiers retained.
+
+This result is for the PIN flow, not guest access or direct playback. The iOS version, cause of disconnect, rotation, frame cadence, latency, speaker output, sync and reconnect were not established. No full T9 pass.
+
+### First PCM frame, December 28, 2026
+
+At `c66348c` on macOS 27.3 arm64, `python3 scripts/check_player_delay.py --only sound --runs 1 --seconds 8` with the new first-frame check failed: `ffplay` 8.0 handed stereo frame 4096 to SDL first, skipping about 93 ms. This uses only generated numbered frames and SDL's disk driver, not a physical device or an Apple sender.
+
+| Sound options tested on the same eight seconds of PCM | First stereo frame in two runs | Median delay after two seconds |
+| --- | --- | --- |
+| Previous `-fflags nobuffer -probesize 32 -analyzeduration 0` | 4096, 4096 | 46, 45 ms |
+| Remove only `-fflags nobuffer` | 0, 0 | 164, 118 ms |
+| Replace the three options with `-nofind_stream_info` | 0, 0 | 45, 46 ms |
+
+The receiver already specifies rate, channels and sample format. It now skips stream analysis and checks the same flags at startup. Repeat the command above for the new default, or pass the full previous `SOUND_ARGS` with `--sound-args` for comparison. The final comparison saw frame 4096 with the old flags and frame 0 with the new ones. With stdin kept open, the final 480-frame marker was still missing in both. Two 12 s runs with `--runs 2 --seconds 12 --fps 30` also started sound at frame 0. They missed 7 and 3 of 360 pictures respectively and one audio marker each. The simulated sink reported 0 and 12 ms of silent gaps after the first two seconds. The check measures player startup, not complete or synchronized playback.
+
+`cargo test --locked --features discovery,mirroring --lib unsupported_pcm_startup_option_fails_the_output_check` first reported an unexpected success from a stand-in lacking the option, then passed. The full `discovery,mirroring` and `direct` suites and all-target Clippy passed. `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cargo test --locked --features direct --test direct ffplay_keeps_up_unseen_through_seeks_and_stops -- --ignored` passed too. The Debian wrapper accepted the new arguments on macOS with dummy SDL and reported a missing output name. `bash -n scripts/check_debian_bundle.sh` passed, not a Debian container or device test. T9 remains open.
+
 ### Merged code, simulated only
 
 [PR #30](https://github.com/zexianchoo/openplayd/pull/30) reports 156 passing tests with `discovery,mirroring` on macOS. The frame tests use synthetic secrets and an independent sender, not device captures.

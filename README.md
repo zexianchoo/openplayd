@@ -93,7 +93,7 @@ Want to try playback without an Apple device? [Stream from FFmpeg](docs/receiver
 ![Mirrored screen, video URL or ALAC stream → paired openplayd session → video frames or PCM audio](docs/assets/routes.svg)
 
 - **Show a screen** with [`--mirror`](docs/receiver-guide.md#try-screen-mirroring). Watch H.264 video in a window, with optional sound.
-- **Play a video by URL** with [`--direct`](docs/receiver-guide.md#try-playing-videos-directly). Use a complete file or HLS video, not a watch page, live stream, DRM video or private network URL.
+- **Play a video by URL** with [`--direct`](docs/receiver-guide.md#try-playing-videos-directly). Use a complete file or HLS video (including [opt-in AES-128](docs/receiver-guide.md#encrypted-hls)), not a watch page, live stream, DRM video or private network URL.
 - **Listen without video** with [`--music`](docs/receiver-guide.md#standalone-music). Stream real-time ALAC in 44.1 kHz stereo and optionally show cover art in a Unix terminal.
 
 Pairings are temporary by default. To keep them across restarts, [set up persistent pairing](docs/receiver-guide.md#persistent-pairing).

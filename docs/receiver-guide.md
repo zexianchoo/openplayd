@@ -5,7 +5,7 @@
 Run commands from the repository root. The default build uses a local RTSP listener. Only enable discovery or native receiver modes on a trusted network. Use low speaker volume for the first test and keep pairing PINs out of logs.
 
 - **Local inputs:** [Audio and video](#receive-a-local-stream) · [HLS playlist](#pipe-a-local-hls-playlist-to-a-player) · [YouTube relay](#run-the-youtube-end-to-end-relay-check)
-- **Network setup:** [Discovery](#optional-discovery) · [Pairing](#try-native-pairing) · [Storage](#persistent-pairing)
+- **Network setup:** [Discovery](#optional-discovery) · [Pairing](#try-native-pairing) · [Storage](#persistent-pairing) · [Metrics](#local-metrics)
 - **Playback:** [Mirroring](#try-screen-mirroring) · [Music](#standalone-music) · [Direct video](#try-playing-videos-directly)
 - **Output:** [Sound devices](#choose-where-sound-plays) · [Gain](#sender-volume) · [Sync](#routing-and-timing) · [Profiles and export](#profiles-and-optional-exports)
 - **Platforms:** [Debian 13](#try-it-on-a-debian-13-tv-computer) · [GStreamer](#check-the-native-adapters)
@@ -41,6 +41,33 @@ cargo run --quiet --locked -- --hls ./recording/index.m3u8 | ffplay -f mpegts -i
 
 This one-shot mode opens no listener and does not fetch URLs. It copies the listed MPEG-TS segments to binary stdout without decoding. Use a finite FFmpeg-style version 3 media playlist with `ENDLIST` and simple sibling filenames. The limits are 64 KiB per playlist, 512 entries and 1 MiB per segment. Master playlists, live updates, protected content, unsupported tags, paths and symlink entries are rejected. A later error can leave an already-written prefix. See the [profile](../openspec/changes/implement-m6-hls/design.md#local-output-73) and [decode check](../openspec/changes/implement-m6-hls/evidence.md#local-output-73).
 
+## Local metrics
+
+To check the receiver from the same computer, start the local probe with metrics enabled:
+
+```sh
+cargo run --locked -- --metrics 127.0.0.1:9797 --port 0
+```
+
+In a second terminal, run `curl -fsS http://127.0.0.1:9797/metrics`. To monitor playback instead, put `--metrics 127.0.0.1:9797` **before** `--mirror`, `--direct` or `--music` in the examples below. The option also works before `--native` and the advertised OPTIONS probe. You can use `[::1]:9797` instead, or choose port `0` and read the assigned address from stderr.
+
+For Prometheus on the same machine, add a job under `scrape_configs`:
+
+```yaml
+scrape_configs:
+  - job_name: openplayd
+    static_configs:
+      - targets: ['127.0.0.1:9797']
+```
+
+- `openplayd_active_connections` counts open control connections. `openplayd_rejections_total` counts capacity refusals, not incorrect PINs. Look at `openplayd_pairing_total{outcome="failure"}` for unsuccessful or abandoned pairing attempts.
+- `openplayd_active_media_sessions`, `openplayd_media_starts_total` and `openplayd_media_ends_total` distinguish `mirror`, `direct` and `music`. A direct clip resumed after reaching its end starts a new active interval.
+- `rate(openplayd_video_frames_submitted_total[1m])` estimates frames per second sent to output, **not** confirmed monitor refresh. Compare it with `openplayd_video_frames_dropped_total`. `openplayd_audio_output_samples_total` counts individual PCM channel samples, two per stereo sample frame.
+
+HTTP is off unless requested. The endpoint is local and unauthenticated: other users of the computer can read these totals. openplayd does not push metrics anywhere, save history, or include PINs, addresses, device names, media titles or URLs. Stopping the receiver closes the endpoint. A new process starts at zero.
+
+For Rust applications, keep a clone of `openplayd::telemetry::Metrics::default()` and pass it to `receiver.with_metrics(metrics.clone())` before `start()`. Call `metrics.snapshot()` for typed counters or `metrics.prometheus()` for text. To serve HTTP separately, retain the guard returned by `openplayd::telemetry::http::Exporter::bind(addr, metrics)` until shutdown.
+
 ## Optional discovery
 
 To check whether another computer can find openplayd on a trusted LAN, replace `192.168.1.42` with the receiver’s LAN address:
@@ -51,7 +78,7 @@ cargo run --locked \
   --advertise --bind 192.168.1.42:7000
 ```
 
-This advertises the RTSP `OPTIONS` probe, **not** a media receiver. Press **Ctrl+C** to withdraw it. See the [two-computer discovery result](#what-has-been-tested).
+This advertises the RTSP `OPTIONS` probe, **not** a media receiver. Press **Ctrl+C** to withdraw it. A [Debian peer found the macOS probe](../openspec/changes/implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc) and confirmed shutdown twice.
 
 ## Try native pairing
 
@@ -162,12 +189,27 @@ cargo run --release --locked \
 
 Enter the four-digit PIN from the terminal on the sending device. By default, openplayd remembers paired senders until it stops. Omit `--sound` for video only, or [choose the output](#choose-where-sound-plays). To allow mirroring as well, use `--mirror --bind 192.168.1.42:7000 --direct --sound` after the `--`.
 
-- **What plays:** clear, complete videos over HTTP or HTTPS, as one file (such as MP4) or as HLS. The default output is 1280x720 at 30 pictures per second.
-- **What is refused:** protected or live videos, speeds other than normal, and addresses on your own network or this computer.
+- **What plays by default:** clear, complete videos over HTTP or HTTPS, as one file (such as MP4) or as HLS. The default output is 1280x720 at 30 pictures per second.
+- **What is refused:** DRM or live videos, speeds other than normal, and addresses on your own network or this computer.
 - **Who controls it:** the sender that started the video. Others are refused until it ends or stops unless `--takeover` is enabled.
 - **When the source fails:** the receiver retries. If the source sends nothing or almost nothing and no new picture can be shown for 12 seconds, it closes the window and tells the sender that playback failed, instead of leaving a frozen picture. On a slow connection that keeps sending, it buffers for up to 60 seconds before it gives up. The terminal says why, without naming the video.
 
 Press **Ctrl+C** to stop, then start your previous receiver. This example never saves pairings to disk or records video.
+
+### Encrypted HLS
+
+If your provider supplies an authorized AES-128 HLS stream, add `--hls-aes128` to direct mode:
+
+```sh
+cargo run --release --locked --features direct -- \
+  --direct --bind 192.168.1.42:7000 --sound --hls-aes128
+```
+
+Use a complete playlist with whole MPEG-TS (`.ts`) segments and identity keys. The media playlist, encrypted segments and key must use HTTPS. The key must come from the same origin as the media playlist. Encrypted segments and keys cannot redirect. Key rotation and signed key URLs work without copying cookies or passwords. If access expires, start the video again with a fresh URL.
+
+This does not support DRM, SAMPLE-AES, encrypted byte ranges or encrypted fragmented MP4. The local `--hls` command still accepts only clear recordings.
+
+In Rust, pass `openplayd::direct::Hls::default().with_aes128()` to `Receiver::with_direct_hls` on the native receiver. Keep the host’s maximum log level at Info or lower throughout playback: verbose HTTP logs can expose signed addresses, so this option refuses to load videos at Debug or Trace.
 
 ## Try it on a Debian 13 TV computer
 

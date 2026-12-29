@@ -45,6 +45,11 @@ The receiver SHALL play mirrored sound only when the operator adds `--sound` to 
 - **THEN** sound plays only on the output with exactly that name, and `--sound` alone uses the system's default output
 - **AND** if the output does not open, or the player ignores the choice, startup fails before listening or advertising and no other output is used
 
+#### Scenario: First PCM frame at the player
+- **WHEN** `python3 scripts/check_player_delay.py --only sound --runs 1 --seconds 8` sends numbered stereo frames to `ffplay` using the receiver's sound arguments
+- **THEN** after any initial silence the SDL disk driver receives frame zero first, not a stream with its opening audio discarded during probing
+- **AND** missing or nonzero first frames fail this silent check without claiming physical playback
+
 #### Scenario: Supported sound request
 - **WHEN** a paired session requests type 96 with `ct` 8, `spf` 480, `audioFormat` 0x1000000 and either a 32-byte `shk` or, without one, a `streamConnectionID`
 - **THEN** the reply names a data and a control UDP port, and in-order AAC-ELD frames reach the sound output as 44.1 kHz stereo PCM

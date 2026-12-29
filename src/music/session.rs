@@ -57,6 +57,7 @@ struct Stream<'a> {
 
 pub(crate) struct Session<'a> {
     stage: &'a Stage,
+    metrics: Option<crate::telemetry::Metrics>,
     gate: OutputGate,
     gain: gain::Settings,
     sync: MusicSync,
@@ -71,6 +72,7 @@ impl<'a> Session<'a> {
     pub fn new(stage: &'a Stage, clock: &'a VirtualClock, gate: OutputGate) -> Self {
         Self {
             stage,
+            metrics: None,
             gate,
             gain: gain::Settings::default(),
             sync: MusicSync::Off,
@@ -80,6 +82,11 @@ impl<'a> Session<'a> {
             playing_since: None,
             activity: Duration::ZERO,
         }
+    }
+
+    pub fn with_metrics(mut self, metrics: Option<crate::telemetry::Metrics>) -> Self {
+        self.metrics = metrics;
+        self
     }
 
     /// Settings are copied into each newly authorized stream, never inherited
@@ -304,7 +311,8 @@ impl<'a> Session<'a> {
                     (self.stage.output.open)(owner, expires)?,
                     self.gain,
                     self.sync,
-                )?,
+                )?
+                .with_metrics(self.metrics.as_ref()),
                 claim,
             };
             Ok((stream, ports))

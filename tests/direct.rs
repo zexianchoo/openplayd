@@ -1,6 +1,9 @@
 //! Videos by URL through the real control path, relay and FFmpeg, into outputs in
 //! memory. The sender is the provider crate's, so this shows self-consistency,
-//! not Apple interoperability. Needs `ffmpeg` with libx264.
+//! not Apple interoperability. Needs `ffmpeg` with libx264 and, for the
+//! encrypted HLS fixtures, its crypto output protocol.
+#[path = "direct/encrypted.rs"]
+mod encrypted;
 #[path = "../src/direct/testing.rs"]
 mod testing;
 
@@ -23,7 +26,7 @@ use plist::{Dictionary, Value};
 use std::{
     fs,
     io::{self, Read, Write},
-    net::{Shutdown, SocketAddr, TcpListener},
+    net::{Shutdown, TcpStream},
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
@@ -236,7 +239,8 @@ fn consecutive(numbers: &[usize]) {
 }
 
 struct Home {
-    address: SocketAddr,
+    running: openplayd::receiver::Running,
+    metrics: openplayd::telemetry::Metrics,
     pins: Mutex<mpsc::Receiver<String>>,
     room: Arc<Room>,
 }
@@ -358,17 +362,16 @@ fn house(
     };
     let reports = room.clone();
     assert!(receiver.observe_video(move |summary| *reports.report.lock().unwrap() = Some(summary)));
-    let receiver = Arc::new(receiver);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let receiver = receiver.clone();
-            thread::spawn(move || receiver.serve(stream));
-        }
-    });
+    let metrics = openplayd::telemetry::Metrics::default();
+    let running = openplayd::receiver::Receiver::loopback(([127, 0, 0, 1], 0).into())
+        .unwrap()
+        .with_native(receiver)
+        .with_metrics(metrics.clone())
+        .start()
+        .unwrap();
     Home {
-        address,
+        running,
+        metrics,
         pins: Mutex::new(pins),
         room,
     }
@@ -382,7 +385,7 @@ struct Phone {
 impl Home {
     fn connect(&self) -> ControlChannel {
         ControlChannel::builder("127.0.0.1")
-            .port(self.address.port())
+            .port(self.running.local_addr().port())
             .timeout(Duration::from_secs(5))
             .connect()
             .unwrap()
@@ -620,6 +623,54 @@ fn a_profiled_seek_retires_stalled_outputs_and_keeps_half_rate() {
             PICTURE.height
         ))
     );
+}
+
+#[test]
+fn telemetry_tracks_paired_playback_through_stop() {
+    use openplayd::telemetry::http::Exporter;
+    let origin = Origin::new(healthy);
+    let mut home = home(&[&origin]);
+    let exporter = Exporter::bind(([127, 0, 0, 1], 0).into(), home.metrics.clone()).unwrap();
+    let scrape = || {
+        let mut socket = TcpStream::connect(exporter.local_addr()).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        socket
+            .write_all(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut reply = String::new();
+        socket.take(32768).read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200 "));
+        assert!(!reply.contains("film.mp4"));
+        reply.split_once("\r\n\r\n").unwrap().1.to_owned()
+    };
+    assert!(scrape().contains("openplayd_connections_total 0\n"));
+    let mut phone = home.phone();
+    assert_eq!(phone.play(&origin.url("/film.mp4"), 0.0), 200);
+    home.room.expect(0, 8);
+    let live = scrape();
+    assert!(live.contains("openplayd_active_media_sessions{route=\"direct\"} 1\n"));
+    assert!(live.contains("openplayd_pairing_total{outcome=\"success\"} 1\n"));
+    let start = home.room.count();
+    consecutive(&home.room.expect(start, 10));
+    assert!(home.metrics.snapshot().video_frames_submitted_total > start as u64);
+    phone.channel.stop_playback().unwrap();
+    drop(phone);
+    home.running.shutdown().unwrap();
+    let frames = home.room.count();
+    let samples = home.room.samples.load(Ordering::SeqCst) * 2;
+    assert!(samples > 0);
+    let end = scrape();
+    assert!(end.contains(&format!(
+        "openplayd_video_frames_submitted_total {frames}\n"
+    )));
+    assert!(end.contains(&format!("openplayd_audio_output_samples_total {samples}\n")));
+    assert!(end.contains("openplayd_video_frames_dropped_total 0\n"));
+    assert!(end.contains("openplayd_active_connections 0\n"));
+    assert!(end.contains("openplayd_active_media_sessions{route=\"direct\"} 0\n"));
+    assert!(end.contains("openplayd_media_ends_total{route=\"direct\"} 1\n"));
+    eprintln!("verified {frames} submitted frames, {samples} PCM channel samples, no drops");
 }
 
 #[test]

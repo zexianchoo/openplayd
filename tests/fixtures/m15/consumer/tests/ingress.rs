@@ -56,6 +56,30 @@ fn reject_before_open_and_unwind_after_open_failure() {
     first.shutdown().unwrap();
 }
 
+#[test]
+fn completion_preserves_sink_failure_and_worker_panic() {
+    struct Fault(bool);
+    impl Write for Fault {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            assert!(!self.0, "planted sink panic");
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    for (panic, expected) in [(false, Error::Publication), (true, Error::Worker)] {
+        let instance = Ingress::new(local(), Profile::L16, 1)
+            .unwrap()
+            .start(|_| Ok(Fault(panic)))
+            .unwrap();
+        let addr = instance.local_addr();
+        let _client = publish(addr, 9);
+        assert_eq!(instance.wait(), Err(expected));
+        TcpListener::bind(addr).unwrap();
+    }
+}
+
 struct Blocked {
     stop: Cancellation,
     entered: mpsc::SyncSender<Vec<u8>>,

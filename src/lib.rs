@@ -23,3 +23,4 @@ pub mod output;
 pub mod playback;
 pub mod receiver;
 pub mod session;
+pub mod telemetry;

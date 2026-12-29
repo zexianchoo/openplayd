@@ -7,6 +7,7 @@ use crate::{
     control::native::{Accepts, Decoder, MediaType, Reject, Request, Response, Route, Status},
     discovery::native::{FEATURES, MODEL, NativeIdentity},
     session::{Command, ConnectionId, Phase, Registry, SessionId, Shutdown, State},
+    telemetry::Metrics,
     transport::native::{MAX_IDLE, NativeControl, REQUEST_LIMIT, write_by},
 };
 use cidermill_airplay::{cipher::EncryptedTransport, pairing::SessionKeys};
@@ -35,6 +36,7 @@ use crate::session::{
 
 /// One pairing identity shared by every connection of this process.
 pub struct Receiver {
+    metrics: Option<Metrics>,
     #[cfg(feature = "mirroring")]
     output_gate: OutputGate,
     pairing: Pairing,
@@ -106,6 +108,7 @@ impl Receiver {
         let auth_timeout = auth_timeout.min(AUTH_TIMEOUT);
         let grant_lifetime = grant_lifetime.min(GRANT_LIFETIME);
         Self {
+            metrics: None,
             #[cfg(feature = "mirroring")]
             output_gate: OutputGate::new(Ownership::Hold),
             pairing: Pairing::new(grant_lifetime).describe(FEATURES, MODEL),
@@ -129,6 +132,11 @@ impl Receiver {
             #[cfg(feature = "direct")]
             direct: None,
         }
+    }
+
+    pub(crate) fn with_metrics(mut self, metrics: Option<Metrics>) -> Self {
+        self.metrics = metrics;
+        self
     }
 
     /// Supply a receiver-local gate shared with a supporting desktop backend.
@@ -353,6 +361,7 @@ impl Receiver {
         sessions: &mut Sessions,
         id: &SessionId,
     ) -> io::Result<Option<Verified>> {
+        let mut attempt = None;
         loop {
             let Some(request) = control.receive(MAX_IDLE)? else {
                 return Ok(None);
@@ -364,6 +373,11 @@ impl Receiver {
             if request.route == Route::Info {
                 control.reply(&self.info()?)?;
                 continue;
+            }
+            // One attempt may span several requests. Include abandoned attempts,
+            // but not connections that only query OPTIONS or /info.
+            if let Some(metrics) = &self.metrics {
+                attempt.get_or_insert_with(|| metrics.pairing());
             }
             let now = self.now();
             let Ok(reply) = requests.handle(request.route.path(), &request.body, now) else {
@@ -392,8 +406,12 @@ impl Receiver {
                     return Err(denied());
                 }
                 control.reply(&response)?;
+                let socket = control.into_encrypted()?;
+                if let Some(attempt) = attempt {
+                    attempt.verified();
+                }
                 return Ok(Some(Verified {
-                    socket: control.into_encrypted()?,
+                    socket,
                     channel,
                     keys,
                     controller,
@@ -437,6 +455,7 @@ impl Receiver {
                 accepts.media = true;
                 let control = socket.try_clone()?;
                 let session = crate::mirror::Session::new(control, verified.keys, outputs)
+                    .with_metrics(self.metrics.clone())
                     .with_profile(
                         self.mirror_profile.routed(self.routing.video),
                         self.video_observer.clone(),
@@ -469,7 +488,8 @@ impl Receiver {
                             socket.try_clone()?,
                             grant_deadline,
                         )
-                        .with_output(self.gain, self.routing.video),
+                        .with_output(self.gain, self.routing.video)
+                        .with_metrics(self.metrics.clone()),
                 )
             }
             None => None,
@@ -495,6 +515,7 @@ impl Receiver {
             accepts.media = true;
             crate::music::Session::new(stage, &music_clock, self.output_gate.clone())
                 .with_output(self.gain, self.routing.music)
+                .with_metrics(self.metrics.clone())
         });
         let mut decoder = Decoder::accepting(accepts);
         #[cfg(all(unix, feature = "mirroring"))]

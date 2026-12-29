@@ -159,6 +159,7 @@ pub(crate) mod session {
     /// runs on a frame or under a lock. The last owner emits one summary.
     pub(crate) struct Meter {
         observer: Observer,
+        metrics: Option<crate::telemetry::Metrics>,
         frames: Mutex<Frames>,
         start: Instant,
     }
@@ -166,11 +167,19 @@ pub(crate) mod session {
         pub fn new(profile: Profile, observer: Observer) -> Self {
             Self {
                 observer,
+                metrics: None,
                 frames: Mutex::new(Frames::new(profile)),
                 start: Instant::now(),
             }
         }
+        pub fn with_metrics(mut self, metrics: Option<crate::telemetry::Metrics>) -> Self {
+            self.metrics = metrics;
+            self
+        }
         pub fn record(&self, outcome: Delivery) {
+            if let Some(metrics) = &self.metrics {
+                metrics.video(outcome);
+            }
             let mut frames = self.frames.lock().unwrap_or_else(PoisonError::into_inner);
             frames.report.codec = Some(Codec::H264);
             frames.record(self.start.elapsed(), outcome);

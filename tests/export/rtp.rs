@@ -14,35 +14,51 @@ fn pair(pt: u8, bytes: u32) -> (UdpSocket, Forwarder) {
     .unwrap();
     (listener, route)
 }
-fn receive(sock: &UdpSocket, seq: &mut u16, time: u32, pt: u8) -> (bool, Vec<u8>) {
-    let mut data = [0; 1500];
-    let size = sock.recv(&mut data).unwrap();
-    assert!(size <= 1200);
-    assert_eq!(data[0], 128);
-    assert_eq!(data[1] & 127, pt);
-    assert_eq!(data[2..4], seq.to_be_bytes());
-    *seq = seq.wrapping_add(1);
-    assert_eq!(data[4..8], time.to_be_bytes());
-    (data[1] & 128 != 0, data[12..size].to_vec())
+#[derive(Default)]
+struct Packets {
+    seq: u16,
+    stream: Vec<u8>,
+}
+impl Packets {
+    fn receive(&mut self, sock: &UdpSocket, time: u32, pt: u8) -> (bool, Vec<u8>) {
+        let mut data = [0; 1500];
+        let size = sock.recv(&mut data).unwrap();
+        assert!((12..=1200).contains(&size));
+        self.stream.extend((size as u16).to_be_bytes());
+        self.stream.extend(&data[..size]);
+        assert_eq!(data[0], 128);
+        assert_eq!(data[1] & 127, pt);
+        assert_eq!(data[2..4], self.seq.to_be_bytes());
+        self.seq = self.seq.wrapping_add(1);
+        assert_eq!(data[4..8], time.to_be_bytes());
+        (data[1] & 128 != 0, data[12..size].to_vec())
+    }
 }
 #[test]
 fn one_second_l16_on_only_selected_socket() {
+    collect_l16();
+}
+fn collect_l16() -> (Packets, Vec<u8>) {
+    let mut pcm = Vec::new();
     let (listener, mut audio) = pair(96, 200000);
     let observer = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let mut seq = 0;
+    let mut packets = Packets::default();
     for i in 0..100u32 {
         let mut block = vec![];
         let mut expected = vec![];
-        for n in 0..441u16 {
+        for frame in i * 441..(i + 1) * 441 {
+            let n = frame as u16;
             for value in [n, !n] {
                 block.extend(value.to_le_bytes());
                 expected.extend(value.to_be_bytes())
             }
         }
         audio.pcm(2, i * 441, &block).unwrap();
+        pcm.extend(block);
         let mut received = vec![];
         while received.len() < expected.len() {
-            let (_, data) = receive(&listener, &mut seq, i * 441 + received.len() as u32 / 4, 96);
+            let (_, data) = packets.receive(&listener, i * 441 + received.len() as u32 / 4, 96);
+            assert!(!data.is_empty() && data.len().is_multiple_of(4));
             received.extend(data)
         }
         assert_eq!(received, expected)
@@ -51,13 +67,14 @@ fn one_second_l16_on_only_selected_socket() {
     observer.set_nonblocking(true).unwrap();
     assert!(observer.recv(&mut [0; 1]).is_err());
     assert!(listener.recv(&mut [0; 1]).is_err());
+    (packets, pcm)
 }
 #[test]
 fn both_fragmentation_formats_and_failed_audio_route() {
     for hevc in [false, true] {
         let (listener, mut video) = pair(104, 200000);
         let (_other, mut audio) = pair(100, 16 * 15);
-        let mut seq = 0;
+        let mut packets = Packets::default();
         for i in 0..30 {
             let result = audio.pcm(2, i, &[0; 4]);
             assert_eq!(result.is_ok(), i < 15);
@@ -74,7 +91,7 @@ fn both_fragmentation_formats_and_failed_audio_route() {
                 .unwrap();
             let mut decoded = vec![];
             loop {
-                let (last, data) = receive(&listener, &mut seq, 3000 * i, 104);
+                let (last, data) = packets.receive(&listener, 3000 * i, 104);
                 let header = if hevc {
                     assert_eq!(data[..2], [98, 1]);
                     2
@@ -102,10 +119,16 @@ fn both_fragmentation_formats_and_failed_audio_route() {
     }
 }
 /// Independent depayloader, including the header bits preserved in FU packets.
-fn depayload(sock: &UdpSocket, seq: &mut u16, time: u32, hevc: bool) -> (bool, Vec<u8>, bool) {
+fn depayload(
+    sock: &UdpSocket,
+    packets: &mut Packets,
+    time: u32,
+    pt: u8,
+    hevc: bool,
+) -> (bool, Vec<u8>, bool) {
     let mut out = vec![];
     loop {
-        let (marker, data) = receive(sock, seq, time, 102);
+        let (marker, data) = packets.receive(sock, time, pt);
         let index = if hevc && data[0] >> 1 & 63 == 49 {
             2
         } else if !hevc && data[0] & 31 == 28 {
@@ -133,6 +156,9 @@ fn depayload(sock: &UdpSocket, seq: &mut u16, time: u32, hevc: bool) -> (bool, V
 #[test]
 #[ignore = "manual: FFmpeg with libx264 and libx265"]
 fn decode_collected_pictures_in_both_formats() {
+    check_pictures(false);
+}
+fn check_pictures(gst: bool) {
     use std::process::Command;
     for hevc in [false, true] {
         let (codec, encoder, format, params, settings) = if hevc {
@@ -198,8 +224,9 @@ fn decode_collected_pictures_in_both_formats() {
                 n[0] & 31 == 9
             }
         };
-        let (sock, mut forward) = pair(102, 2 * 1024 * 1024);
-        let mut seq = 0;
+        let pt = if gst { 96 } else { 102 };
+        let (sock, mut forward) = pair(pt, 2 * 1024 * 1024);
+        let mut packets = Packets::default();
         let mut pictures = 0;
         let mut fragments = 0;
         let mut output = vec![];
@@ -207,7 +234,7 @@ fn decode_collected_pictures_in_both_formats() {
             let last = nals.get(i + 1).is_none_or(aud);
             let time = pictures * 3000;
             forward.nal(2, codec, time, last, nal).unwrap();
-            let (marked, raw, fragmented) = depayload(&sock, &mut seq, time, hevc);
+            let (marked, raw, fragmented) = depayload(&sock, &mut packets, time, pt, hevc);
             assert_eq!(marked, last);
             assert_eq!(raw, *nal);
             output.extend([0, 0, 0, 1]);
@@ -242,8 +269,54 @@ fn decode_collected_pictures_in_both_formats() {
             .unwrap();
         assert!(result.status.success() && result.stderr.is_empty());
         assert_eq!(result.stdout.len(), 30 * 160 * 96 * 3 / 2);
+        if gst {
+            let codec = if hevc { "265" } else { "264" };
+            gst_decode(
+                &packets.stream,
+                &format!(
+                    "application/x-rtp-stream,media=video,clock-rate=90000,encoding-name=H{codec},payload=96 ! rtpstreamdepay ! rtph{codec}depay ! h{codec}parse ! avdec_h{codec} ! videoconvert ! video/x-raw,format=I420"
+                ),
+                &result.stdout,
+            );
+        }
     }
 }
+// UxPlay v1.73.7 README.txt, -artp and -vrtp (see M14 evidence).
+// Replay the UDP datagrams with RFC 4571 framing so the receiver sees a
+// deterministic EOF. Never open the example's actual speaker or window.
+fn gst_decode(capture: &[u8], pipeline: &str, expected: &[u8]) {
+    let files = Files::new();
+    let input = files.0.join("stream.rtp");
+    fs::write(&input, capture).unwrap();
+    let result = std::process::Command::new("gst-launch-1.0")
+        .args(["-q", "fdsrc", "fd=0", "!"])
+        .args(pipeline.split_whitespace())
+        .args(["!", "fdsink", "fd=1", "sync=false"])
+        .stdin(fs::File::open(input).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout.len(), expected.len(), "{pipeline}");
+    let mismatch = result.stdout.iter().zip(expected).position(|(a, b)| a != b);
+    assert_eq!(mismatch, None, "first mismatched byte: {pipeline}");
+}
+
+#[test]
+#[ignore = "manual: GStreamer RTP, parsers, libav and FFmpeg with libx264/libx265"]
+fn uxplay_receiver_recipes() {
+    let (capture, pcm) = collect_l16();
+    gst_decode(
+        &capture.stream,
+        "application/x-rtp-stream,media=audio,payload=96,clock-rate=44100,encoding-name=L16,format=S16BE,channels=2 ! rtpstreamdepay ! rtpL16depay ! audioconvert ! audio/x-raw,format=S16LE,channels=2,rate=44100",
+        &pcm,
+    );
+    check_pictures(true);
+}
+
 #[test]
 fn refuse_nonlocal_invalid_or_unowned() {
     for addr in [
