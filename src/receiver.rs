@@ -21,6 +21,10 @@ use std::{
 #[cfg(feature = "discovery")]
 use crate::discovery::AdvertisedListener;
 use crate::telemetry::Metrics;
+#[cfg(unix)]
+use nix::poll::{PollFd, PollFlags, poll};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 
 pub const MAX_CONNECTIONS: usize = 32;
 const POLL: Duration = Duration::from_millis(10);
@@ -242,6 +246,8 @@ pub struct Running {
     capabilities: Capabilities,
     outcomes: mpsc::Receiver<SessionOutcome>,
     stop: Option<mpsc::Sender<()>>,
+    #[cfg(unix)]
+    wake: Option<UnixStream>,
     supervisor: Option<JoinHandle<Result<(), Error>>>,
     result: Result<(), Error>,
 }
@@ -253,15 +259,25 @@ impl Running {
         run: impl FnOnce(Control) -> Result<(), Error> + Send + 'static,
     ) -> Result<Self, Error> {
         let (stop, stopped) = mpsc::channel();
+        #[cfg(unix)]
+        let (wake, wake_reader) = UnixStream::pair().map_err(|_| Error::Worker)?;
         let (events, outcomes) = mpsc::sync_channel(MAX_CONNECTIONS * 2);
+        let control = Control {
+            stopped,
+            events,
+            #[cfg(unix)]
+            wake_reader,
+        };
         let supervisor = thread::Builder::new()
-            .spawn(move || run(Control { stopped, events }))
+            .spawn(move || run(control))
             .map_err(|_| Error::Worker)?;
         Ok(Self {
             addr,
             capabilities,
             outcomes,
             stop: Some(stop),
+            #[cfg(unix)]
+            wake: Some(wake),
             supervisor: Some(supervisor),
             result: Ok(()),
         })
@@ -302,9 +318,13 @@ impl Running {
     /// cancellation and polls once. Longer budgets are capped at two seconds.
     pub fn shutdown_timeout(&mut self, budget: Duration) -> Result<(), Error> {
         let deadline = Instant::now() + budget.min(STOP_LIMIT);
-        self.stop.take(); // disconnect wakes the supervisor even when idle
+        // Publish cancellation before waking either the idle listener or
+        // a supervisor parked on a publication. Neither wake implies success.
+        self.stop.take();
+        #[cfg(unix)]
+        self.wake.take();
         if let Some(supervisor) = &self.supervisor {
-            supervisor.thread().unpark(); // also wake an active publication
+            supervisor.thread().unpark();
         }
         while !self.is_finished() {
             if Instant::now() >= deadline {
@@ -335,6 +355,8 @@ impl Drop for Running {
 struct Control {
     stopped: mpsc::Receiver<()>,
     events: mpsc::SyncSender<SessionOutcome>,
+    #[cfg(unix)]
+    wake_reader: UnixStream,
 }
 
 impl Control {
@@ -435,18 +457,24 @@ impl Listener {
         .map_err(|_| Error::Listener)
     }
 
-    // Readiness wakes admission immediately. Still check cancellation, finished
-    // workers and interface changes at the existing idle cadence.
     #[cfg(unix)]
-    fn wait_for_input(&self, _: &Control) -> Result<(), Error> {
-        use nix::poll::{PollFd, PollFlags, poll};
+    fn input_fds<'a>(&'a self, control: &'a Control) -> Result<[PollFd<'a>; 2], Error> {
         use std::os::fd::AsFd;
         let socket = match self {
             Self::Local(socket) => socket,
             #[cfg(feature = "discovery")]
             Self::Advertised(service) => service.listener().map_err(|_| Error::Listener)?,
         };
-        let mut fds = [PollFd::new(socket.as_fd(), PollFlags::POLLIN)];
+        Ok([
+            PollFd::new(socket.as_fd(), PollFlags::POLLIN),
+            PollFd::new(control.wake_reader.as_fd(), PollFlags::POLLIN),
+        ])
+    }
+
+    // Keep the idle cadence for reaping workers and checking interfaces.
+    #[cfg(unix)]
+    fn wait_for_input(&self, control: &Control) -> Result<(), Error> {
+        let mut fds = self.input_fds(control)?;
         match poll(&mut fds, POLL.as_millis() as u16) {
             Ok(_) | Err(nix::errno::Errno::EINTR) => Ok(()),
             Err(_) => Err(Error::Listener),
@@ -607,6 +635,30 @@ impl Drop for Workers {
             let _ = worker.join();
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn shutdown_makes_idle_listener_poll_ready() {
+    let listener = Listener::local(([127, 0, 0, 1], 0).into()).unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let mut running = Running::spawn(
+        listener.local_addr().unwrap(),
+        Capabilities::OptionsOnly,
+        move |control| {
+            tx.send(control).unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    // Observe readiness directly, without racing a scheduler against POLL.
+    let control = rx.recv_timeout(STOP_LIMIT).unwrap();
+    let mut fds = listener.input_fds(&control).unwrap();
+    assert_eq!(poll(&mut fds, 0u16).unwrap(), 0);
+    running.shutdown().unwrap();
+    assert!(control.stopping());
+    assert_eq!(poll(&mut fds, 0u16).unwrap(), 1);
+    assert!(listener.accept().unwrap().is_none());
 }
 
 #[cfg(all(test, feature = "discovery", target_os = "macos"))]
