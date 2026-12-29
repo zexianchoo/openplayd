@@ -1,6 +1,6 @@
 # Migration test plan
 
-T0–T19 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
+T0–T20 below are proposed acceptance gates, **not** results. The reference binary, media fixtures, comparison runner and lab devices are not prerequisites for ordinary contributors.
 
 ## Run today
 
@@ -52,6 +52,7 @@ See the [opt-in player test](../qualify-youtube-playback/tasks.md) for browser p
 | [T17 Session-bound HLS access](../scope-hls-key-access/tasks.md) | Run the scoped parser, transport and generated paired tests. | Require bounded, origin-limited requests, refusal on expiry, cancellation and fresh session isolation. |
 | [T18 Opt-in AirPlay PIN](../make-airplay-pin-opt-in/tasks.md) | Review guest support and exercise both policies with simulated and physical senders. | Require isolated guest reconnects, explicit PIN enforcement and no downgrade or guest registration. |
 | [T19 Receiver metrics](../expose-receiver-metrics/tasks.md) | Scrape local CLI and paired sessions; compare matched runs before and after tuning. | Require bounded private aggregates, negative controls, teardown and preserved output. |
+| [T20 Receiver lifecycle](../tune-receiver-lifecycle/tasks.md) | Alternate matched stop, scrape, contention and repeated PCM trials. | Require unmodified admission limits, exact markers, prompt cancellation, failure controls and rebind. |
 
 ## Measurement and device runs
 

@@ -20,6 +20,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `openspec/changes/play-encrypted-hls/` | M16: Opt-in encrypted HLS playback and T16 evidence |
 | `openspec/changes/scope-hls-key-access/` | M17: Session-bound HLS access and T17 evidence |
 | `openspec/changes/make-airplay-pin-opt-in/` | M18: Opt-in AirPlay PIN and T18 evidence |
+| `openspec/changes/tune-receiver-lifecycle/` | M20: Receiver lifecycle tuning and matched T20 evidence |
 | `openspec/changes/expose-receiver-metrics/` | M19: Receiver metrics and Prometheus and T19 evidence |
 | `openspec/changes/implement-direct-airplay-playback/` | Direct video receiver contract and evidence, and local seek, buffering and freeze qualification |
 | `openspec/changes/qualify-youtube-playback/` | Browser relay versus physical YouTube AirPlay acceptance |
