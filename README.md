@@ -29,15 +29,19 @@ cd openplayd
 
 ### Try screen mirroring
 
-Install FFmpeg with `ffplay`. Use a trusted network and replace `192.168.1.42` with the LAN address of the computer running openplayd. In a terminal, start the receiver with the volume low, or omit `--sound` for video only:
+Install FFmpeg with `ffplay`. On macOS, allow Local Network access for your terminal app. Use a trusted network and replace `192.168.1.42` with the LAN address of the computer running openplayd.
+
+Start with the volume low, or omit `--sound` for video only:
 
 ```sh
-cargo run --release --locked --features discovery,mirroring -- \
-  --mirror --bind 192.168.1.42:7000 --sound
+cargo run --release --locked \
+  --features discovery,mirroring \
+  -- --mirror \
+  --bind 192.168.1.42:7000 --sound
 ```
 
-1. On your Mac, look for **openplayd** under **Screen Mirroring**.
-2. Select it and enter the four-digit PIN from the terminal. If the connection succeeds, your desktop appears in an `ffplay` window.
+1. On your iPhone or Mac, open **Control Center → Screen Mirroring**.
+2. Select **openplayd** and enter the four-digit PIN from the terminal. Your screen appears in an `ffplay` window.
 3. Press **Ctrl+C** in the terminal to stop.
 
 [Check device compatibility](docs/receiver-guide.md#what-has-been-tested) before setting up a dedicated receiver.
@@ -57,8 +61,13 @@ In a second terminal, start Python 3, paste this code and press Enter on a blank
 ```python
 import socket
 
-with socket.create_connection(("127.0.0.1", 7000), timeout=3) as s:
-    s.sendall(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+addr = ("127.0.0.1", 7000)
+request = b"OPTIONS * RTSP/1.0\r\n"
+request += b"CSeq: 1\r\n\r\n"
+with socket.create_connection(
+    addr, timeout=3
+) as s:
+    s.sendall(request)
     s.shutdown(socket.SHUT_WR)
     print(s.makefile("r").read())
 ```
@@ -80,13 +89,9 @@ Want to try playback without an Apple device? [Stream from FFmpeg](docs/receiver
 
 ![Mirrored screen, video URL or ALAC stream → paired openplayd session → video frames or PCM audio](docs/assets/routes.svg)
 
-| Goal | Mode | What to expect |
-| :--- | :--- | :--- |
-| Show a screen | [`--mirror`](docs/receiver-guide.md#try-screen-mirroring) | H.264 video in a window, with optional sound. |
-| Play a video by URL | [`--direct`](docs/receiver-guide.md#try-playing-videos-directly) | A complete file or HLS video, including [opt-in AES-128](docs/receiver-guide.md#encrypted-hls). No watch pages, live streams or DRM. |
-| Listen without video | [`--music`](docs/receiver-guide.md#standalone-music) | Real-time ALAC in 44.1 kHz stereo. Optional cover art in a Unix terminal. |
-
-**Compatibility:** iPhone support is unverified. Direct video and music have been tested with simulated senders only. [See results by mode](docs/receiver-guide.md#what-has-been-tested).
+- **Show a screen** with [`--mirror`](docs/receiver-guide.md#try-screen-mirroring). Watch H.264 video in a window, with optional sound.
+- **Play a video by URL** with [`--direct`](docs/receiver-guide.md#try-playing-videos-directly). Use a complete file or HLS video (including [opt-in AES-128](docs/receiver-guide.md#encrypted-hls)), not a watch page, live stream, DRM video or private network URL.
+- **Listen without video** with [`--music`](docs/receiver-guide.md#standalone-music). Stream real-time ALAC in 44.1 kHz stereo and optionally show cover art in a Unix terminal.
 
 Pairings are temporary by default. To keep them across restarts, [set up persistent pairing](docs/receiver-guide.md#persistent-pairing).
 
@@ -97,13 +102,17 @@ Pairings are temporary by default. To keep them across restarts, [set up persist
 If the two projects are side by side, add `openplayd = { path = "../openplayd" }` under `[dependencies]` in your app’s `Cargo.toml`. This starts the local listener on a free port, prints its address and shuts it down:
 
 ```rust
-use openplayd::receiver::{Error, Receiver};
+use openplayd::receiver::{
+    Error, Receiver,
+};
 
 fn main() -> Result<(), Error> {
-    let receiver = Receiver::loopback(([127, 0, 0, 1], 0).into())?;
-    let mut running = receiver.start()?;
-    println!("Listening on {}", running.local_addr());
-    running.shutdown()
+    let addr = ([127, 0, 0, 1], 0);
+    let receiver =
+        Receiver::loopback(addr.into())?;
+    let mut server = receiver.start()?;
+    println!("{}", server.local_addr());
+    server.shutdown()
 }
 ```
 

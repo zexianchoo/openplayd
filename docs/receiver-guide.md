@@ -4,25 +4,29 @@
 
 Run commands from the repository root. The default build uses a local RTSP listener. Only enable discovery or native receiver modes on a trusted network. Use low speaker volume for the first test and keep pairing PINs out of logs.
 
-| Local inputs | Paired inputs | Output and testing |
-| --- | --- | --- |
-| [Audio and video](#receive-a-local-stream) | [Pairing and storage](#try-native-pairing) | [Sound devices](#choose-where-sound-plays) |
-| [HLS playlist](#pipe-a-local-hls-playlist-to-a-player) | [Mirroring](#try-screen-mirroring) | [Gain](#sender-volume) · [Sync](#routing-and-timing) |
-| [Discovery](#optional-discovery) | [Music](#standalone-music) | [Profiles and export](#profiles-and-optional-exports) |
-| [YouTube relay](#run-the-youtube-end-to-end-relay-check) | [Direct video](#try-playing-videos-directly) | [Debian 13](#try-it-on-a-debian-13-tv-computer) · [GStreamer](#check-the-native-adapters) |
+- **Local inputs:** [Audio and video](#receive-a-local-stream) · [HLS playlist](#pipe-a-local-hls-playlist-to-a-player) · [YouTube relay](#run-the-youtube-end-to-end-relay-check)
+- **Network setup:** [Discovery](#optional-discovery) · [Pairing](#try-native-pairing) · [Storage](#persistent-pairing)
+- **Playback:** [Mirroring](#try-screen-mirroring) · [Music](#standalone-music) · [Direct video](#try-playing-videos-directly)
+- **Output:** [Sound devices](#choose-where-sound-plays) · [Gain](#sender-volume) · [Sync](#routing-and-timing) · [Profiles and export](#profiles-and-optional-exports)
+- **Platforms:** [Debian 13](#try-it-on-a-debian-13-tv-computer) · [GStreamer](#check-the-native-adapters)
 
 ## Receive a local stream
 
 Start one receiver per stream. Only use a trusted local publisher: there is no password. Redirect binary stdout to a file or a decoder. The receiver exits after one connection by default. For L16 only, append `--sessions N` (1 to 1000) after the port to concatenate that many sequential sessions. Each session has its own timeline and buffers. A failed session stops the run. PAUSE or FLUSH discards pending media, and RECORD resumes a paused sender.
 
 ```sh
-cargo run --locked -- --receive l16 7000 > received.pcm
+cargo run --locked -- \
+  --receive l16 7000 > received.pcm
 ```
 
 In another terminal, send two seconds of stereo audio:
 
 ```sh
-ffmpeg -re -f lavfi -i 'sine=frequency=523:duration=2' -ac 2 -ar 44100 -c:a pcm_s16be -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:7000/stream
+ffmpeg -re -f lavfi \
+  -i 'sine=frequency=523:duration=2' \
+  -ac 2 -ar 44100 -c:a pcm_s16be \
+  -f rtsp -rtsp_transport tcp \
+  rtsp://127.0.0.1:7000/stream
 ```
 
 The output is 44.1 kHz stereo signed 16-bit big-endian PCM. For video, use `--receive h264 7000 > received.h264` and send H.264 with in-band parameter sets. Output is Annex B. Only one track over interleaved TCP is accepted. To check both modes with generated inputs, run `cargo build --locked` then `python3 scripts/check_ingress.py` with FFmpeg and libx264 installed.
@@ -39,7 +43,15 @@ This one-shot mode opens no listener and does not fetch URLs. It copies the list
 
 ## Optional discovery
 
-Only on a trusted LAN, use `cargo run --locked --features discovery -- --advertise --bind <local-ip>:7000` with a specific local interface address. This advertises the OPTIONS probe, **not** the media receiver. Stop with Ctrl+C to withdraw the record. Second-host discovery tests remain outstanding.
+To check whether another computer can find openplayd on a trusted LAN, replace `192.168.1.42` with the receiver’s LAN address:
+
+```sh
+cargo run --locked \
+  --features discovery -- \
+  --advertise --bind 192.168.1.42:7000
+```
+
+This advertises the RTSP `OPTIONS` probe, **not** a media receiver. Press **Ctrl+C** to withdraw it. See the [two-computer discovery result](#what-has-been-tested).
 
 ## Try native pairing
 
@@ -48,7 +60,9 @@ Use `--native` only to test pairing. It refuses all media requests. To see a des
 On a trusted network, replace `192.168.1.42` with the receiver's LAN address and run:
 
 ```sh
-cargo run --release --locked --features discovery,pairing -- --native --bind 192.168.1.42:7000
+cargo run --release --locked \
+  --features discovery,pairing -- \
+  --native --bind 192.168.1.42:7000
 ```
 
 Keep the terminal open for the PIN. Startup fails if you redirect stdout. On macOS, the terminal app needs Local Network access to announce the receiver. By default, each connection needs a new PIN.
@@ -66,8 +80,10 @@ The private `pairings.json` registry lives in `~/Library/Application Support/ope
 For video only, install FFmpeg with `ffplay` and replace `192.168.1.42` with the receiver's address on your trusted network:
 
 ```sh
-cargo run --release --locked --features discovery,mirroring -- \
-  --mirror --bind 192.168.1.42:7000
+cargo run --release --locked \
+  --features discovery,mirroring \
+  -- --mirror \
+  --bind 192.168.1.42:7000
 ```
 
 Choose **openplayd** under **Screen Mirroring** and enter the four-digit PIN from the terminal. Only one screen can be shown at a time. Close the `ffplay` window to end the session or press **Ctrl+C** in the terminal to stop the receiver.
@@ -104,8 +120,10 @@ Use `--music` for real-time Apple Lossless (ALAC) audio without a video window. 
 Install FFmpeg with `ffplay`. On a trusted network, replace `192.168.1.42` with the receiver's LAN address and run this in a terminal for the pairing PIN:
 
 ```sh
-cargo run --release --locked --features discovery,mirroring -- \
-  --music --bind 192.168.1.42:7000 --sound
+cargo run --release --locked \
+  --features discovery,mirroring \
+  -- --music \
+  --bind 192.168.1.42:7000 --sound
 ```
 
 Keep `--sound` for the default output or add an [exact device name](#choose-where-sound-plays) after it. The receiver checks the output before announcing itself on the network.
@@ -121,7 +139,9 @@ For a silent test without advertising or a device, use `cargo test --locked --fe
 To inspect a high-refresh preference without starting a receiver:
 
 ```sh
-cargo run --locked -- --check-video --mirror-video 1280x720@144:24 --direct-video 1920x1080@240:30
+cargo run --locked -- --check-video \
+  --mirror-video 1280x720@144:24 \
+  --direct-video 1920x1080@240:30
 ```
 
 Here `@144` requests a display refresh rate in Hz and `:24` requests a video frame rate in fps. The built-in player has no display probe. For these two requests it prints `selected=60Hz confirmed=unknown fallback=true`. It neither changes the monitor mode nor measures the display. A library host can supply real display modes to `Request::resolve_display` and report an observed rate separately. See [display readback](../openspec/changes/configure-media-output/tasks.md#134-display-refresh-readback-6-21).
@@ -135,13 +155,15 @@ With `--direct`, the sender supplies a video URL and openplayd fetches and plays
 Install `ffmpeg` and `ffplay`. On a trusted network, replace `192.168.1.42` with the receiver's LAN address and run:
 
 ```sh
-cargo run --release --locked --features direct -- --direct --bind 192.168.1.42:7000 --sound
+cargo run --release --locked \
+  --features direct -- --direct \
+  --bind 192.168.1.42:7000 --sound
 ```
 
 Enter the four-digit PIN from the terminal on the sending device. By default, openplayd remembers paired senders until it stops. Omit `--sound` for video only, or [choose the output](#choose-where-sound-plays). To allow mirroring as well, use `--mirror --bind 192.168.1.42:7000 --direct --sound` after the `--`.
 
-- **What plays:** complete files (such as MP4) and on-demand HLS over HTTP or HTTPS. By default, media must be unencrypted. The default output is 1280x720 at 30 pictures per second.
-- **What is refused:** DRM, live videos, playback speeds other than normal and unapproved local addresses.
+- **What plays by default:** clear, complete videos over HTTP or HTTPS, as one file (such as MP4) or as HLS. The default output is 1280x720 at 30 pictures per second.
+- **What is refused:** DRM or live videos, speeds other than normal, and addresses on your own network or this computer.
 - **Who controls it:** the sender that started the video. Others are refused until it ends or stops unless `--takeover` is enabled.
 - **When the source fails:** the receiver retries. If the source sends nothing or almost nothing and no new picture can be shown for 12 seconds, it closes the window and tells the sender that playback failed, instead of leaving a frozen picture. On a slow connection that keeps sending, it buffers for up to 60 seconds before it gives up. The terminal says why, without naming the video.
 
@@ -168,25 +190,29 @@ In Rust, pass `openplayd::direct::Hls::default().with_aes128()` to `Receiver::wi
 
 You need an x86_64 computer with a Wayland desktop that is already running, and `ffplay` (`sudo apt install ffmpeg`). Use a trusted LAN.
 
-1. **Copy.** Open the latest passing [Rust workflow run](https://github.com/zexianchoo/openplayd/actions/workflows/test.yml), note the number in its URL, and run this on your own computer. Artifacts expire after 30 days.
+1. **Copy.** Open a passing [Rust workflow run](https://github.com/zexianchoo/openplayd/actions/workflows/test.yml) on `main`. Replace `123456789` with the run ID from its URL and `user@tv` with your desktop login and host. Run these commands on your own computer with the GitHub CLI. Artifacts expire after 30 days.
 
    ```sh
-   gh run download <run-number> -R zexianchoo/openplayd -n openplayd-debian13-x86_64
-   scp openplayd-debian13-x86_64.tar.gz <user>@<tv-computer>:
+   bundle=openplayd-debian13-x86_64
+   gh run download 123456789 \
+     -R zexianchoo/openplayd \
+     -n "$bundle"
+   scp "$bundle.tar.gz" user@tv:
    ```
 
 2. **Check.** Log in as the desktop user. The check starts no receiver and leaves UxPlay alone. It opens the sound output for a moment of silence and does not change the volume.
 
    ```sh
-   ssh -t <user>@<tv-computer>
-   tar xzf openplayd-debian13-x86_64.tar.gz && cd openplayd-debian13-x86_64
+   ssh -t user@tv
+   bundle=openplayd-debian13-x86_64
+   tar xzf "$bundle.tar.gz"
+   cd "$bundle"
    ./try_mirror.sh check
    ```
 
-3. **Start.** If UxPlay runs, stop its service yourself. The script refuses to start beside it. Then choose `openplayd` under Screen Mirroring on the sender and type the PIN from this terminal. The bundled player requests full screen.
+3. **Start.** If UxPlay is running, stop it first with `systemctl --user stop uxplay.service`, substituting your service name. The script refuses to start beside it. Run the command below, choose **openplayd** under **Screen Mirroring** and enter the PIN from this terminal. The bundled player requests full screen.
 
    ```sh
-   systemctl --user stop <uxplay-service>
    ./try_mirror.sh start
    ```
 
@@ -194,7 +220,9 @@ You need an x86_64 computer with a Wayland desktop that is already running, and 
 5. **Go back to UxPlay.** Run this from your own computer. It also works if openplayd crashed or the connection dropped, because it first stops any openplayd and players left running. It does not change whether UxPlay starts at boot.
 
    ```sh
-   ssh <user>@<tv-computer> openplayd-debian13-x86_64/try_mirror.sh back
+   bundle=openplayd-debian13-x86_64
+   ssh user@tv \
+     "$bundle/try_mirror.sh" back
    ```
 
 The TV needs no keyboard. Everything is in that one folder, and nothing starts by itself. To remove it, delete the folder and the archive.
@@ -203,12 +231,13 @@ If the check picks the wrong network, port or sound output, set them: `ADDRESS=<
 
 ## What has been tested
 
-| Mode | Result | Limits |
-| --- | --- | --- |
-| [Screen mirroring](../COMPATIBILITY.md#--mirror-with-a-real-mac) | One Mac paired and displayed its own desktop and a moving test pattern for 33 seconds, until the receiver was stopped. | No verified iPhone or second-computer setup. Delay, frame rate and reconnects weren't measured in that run. |
-| [Mirrored sound](../openspec/changes/implement-m9-mirroring/tasks.md#--mirror---sound-with-a-real-mac-december-25-2026) | A test build decoded a tone sent by the same Mac. | Output went to a silent test device. Only a simulated sender was used to check audio and video timing. |
-| [Video by URL](../openspec/changes/implement-direct-airplay-playback/tasks.md#evidence) | A simulated sender played generated videos from a local test server. | No Apple device or YouTube app was used. The [browser relay](#run-the-youtube-end-to-end-relay-check) is a separate test. |
-| [Standalone music](../openspec/changes/add-receiver-parity/music.md#paired-route-and-cli) | A simulated sender streamed ALAC. The decoded stereo samples matched the expected audio in memory. | No physical sender or speakers were used. |
+These results describe individual setups. They don’t certify every device or operating system.
+
+- **[Screen mirroring](../COMPATIBILITY.md#--mirror-with-a-real-mac):** An iPhone paired with a macOS 27.3 receiver and the user confirmed the phone screen appeared on the Mac. This QA run used `--mirror --null-sound` (silent) on December 29, 2026 UTC. A separate Mac test showed the desktop and a moving pattern for 33 seconds. Neither run measured delay, frame rate or reconnect behavior.
+- **[Mirrored sound](../openspec/changes/implement-m9-mirroring/tasks.md#--mirror---sound-with-a-real-mac-december-25-2026):** A test build decoded a tone sent by the same Mac. Output went to a silent test device, not speakers. Only a simulated sender was used to check audio and video timing.
+- **[Video by URL](../openspec/changes/implement-direct-airplay-playback/tasks.md#evidence):** A simulated sender played generated videos from a local test server. No Apple device or YouTube app was used. The [browser relay](#run-the-youtube-end-to-end-relay-check) is a separate test.
+- **[Standalone music](../openspec/changes/add-receiver-parity/music.md#paired-route-and-cli):** A simulated sender streamed ALAC. The decoded stereo samples matched the expected audio in memory. No physical sender or speakers were used.
+- **[Discovery](#optional-discovery):** On one IPv4 LAN, a Debian 13 computer found the macOS probe, received an `OPTIONS` reply and saw the service disappear after shutdown. Both runs passed. This checked discovery and withdrawal, not pairing or playback.
 
 See the [compatibility report](../COMPATIBILITY.md) for the full results, including [local FFmpeg and HLS checks](../COMPATIBILITY.md#integrated-local-checks-december-21-2026).
 
