@@ -29,6 +29,7 @@ const NANOS: i64 = 1_000_000_000;
 #[derive(Clone)]
 pub struct Picture {
     clock: Sync,
+    pub(super) metrics: Option<crate::telemetry::Metrics>,
     #[cfg(unix)]
     pub export: Option<(u64, Arc<crate::export::Tap>)>,
     start: Instant,
@@ -49,6 +50,7 @@ impl Picture {
     pub fn new() -> Self {
         Self {
             clock: Sync::ON,
+            metrics: None,
             #[cfg(unix)]
             export: None,
             start: Instant::now(),
@@ -127,6 +129,10 @@ pub struct Lineup {
 }
 
 impl Lineup {
+    pub(super) fn metrics(&self) -> Option<&crate::telemetry::Metrics> {
+        self.picture.metrics.as_ref()
+    }
+
     pub fn new(picture: Picture) -> Self {
         Self {
             picture,

@@ -455,6 +455,7 @@ impl Receiver {
                 accepts.media = true;
                 let control = socket.try_clone()?;
                 let session = crate::mirror::Session::new(control, verified.keys, outputs)
+                    .with_metrics(self.metrics.clone())
                     .with_profile(
                         self.mirror_profile.routed(self.routing.video),
                         self.video_observer.clone(),
@@ -487,7 +488,8 @@ impl Receiver {
                             socket.try_clone()?,
                             grant_deadline,
                         )
-                        .with_output(self.gain, self.routing.video),
+                        .with_output(self.gain, self.routing.video)
+                        .with_metrics(self.metrics.clone()),
                 )
             }
             None => None,
@@ -513,6 +515,7 @@ impl Receiver {
             accepts.media = true;
             crate::music::Session::new(stage, &music_clock, self.output_gate.clone())
                 .with_output(self.gain, self.routing.music)
+                .with_metrics(self.metrics.clone())
         });
         let mut decoder = Decoder::accepting(accepts);
         #[cfg(all(unix, feature = "mirroring"))]

@@ -253,3 +253,141 @@ mod pairing {
         }
     }
 }
+
+#[cfg(all(feature = "discovery", feature = "mirroring"))]
+pub(crate) use media::MediaSession;
+
+#[cfg(all(feature = "discovery", feature = "mirroring"))]
+mod media {
+    use super::*;
+    use crate::{output::video::stats::Delivery, session::ownership::Route};
+
+    /// Owned by one clip or stream group, never a socket or an individual request.
+    pub(crate) struct MediaSession {
+        pub(crate) metrics: Metrics,
+        route: Route,
+        active: bool,
+    }
+
+    impl Metrics {
+        pub(crate) fn media(&self, route: Route) -> MediaSession {
+            let mut session = MediaSession {
+                metrics: self.clone(),
+                route,
+                active: false,
+            };
+            session.set_active(true);
+            session
+        }
+
+        pub(crate) fn video(&self, delivery: Delivery) {
+            let count = match delivery {
+                Delivery::Dropped => &self.counters.dropped,
+                Delivery::Submitted | Delivery::Presented => &self.counters.submitted,
+            };
+            count.fetch_add(1, Relaxed);
+        }
+
+        pub(crate) fn pcm(&self, bytes: usize) {
+            self.counters
+                .samples
+                .fetch_add((bytes / size_of::<i16>()) as u64, Relaxed);
+        }
+    }
+
+    impl MediaSession {
+        /// A direct clip can be retained after EOF and resumed by a seek.
+        pub(crate) fn set_active(&mut self, active: bool) {
+            if self.active == active {
+                return;
+            }
+            self.active = active;
+            let counters = &self.metrics.counters;
+            let sessions = match self.route {
+                Route::Direct => &counters.direct,
+                Route::Mirror => &counters.mirror,
+                Route::Music => &counters.music,
+            };
+            let count = if active {
+                &sessions.starts
+            } else {
+                &sessions.ends
+            };
+            count.fetch_add(1, Relaxed);
+        }
+    }
+
+    impl Drop for MediaSession {
+        fn drop(&mut self) {
+            self.set_active(false);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "discovery", feature = "mirroring"))]
+mod tests {
+    use super::*;
+    use crate::{
+        output::video::{
+            Profile,
+            stats::{Delivery, session::Meter},
+        },
+        session::ownership::Route,
+    };
+
+    #[test]
+    fn telemetry_mirror_meter_is_live_not_replayed_at_close() {
+        let metrics = Metrics::default();
+        let meter =
+            Meter::new(Profile::MIRROR, Default::default()).with_metrics(Some(metrics.clone()));
+        meter.record(Delivery::Dropped);
+        meter.record(Delivery::Submitted);
+        let s = metrics.snapshot();
+        assert_eq!(
+            (s.video_frames_submitted_total, s.video_frames_dropped_total),
+            (1, 1)
+        );
+        drop(meter);
+        assert_eq!(metrics.snapshot().video_frames_submitted_total, 1);
+    }
+
+    #[test]
+    fn telemetry_session_ends_once_on_drop_or_explicit_end() {
+        let metrics = Metrics::default();
+        metrics.pairing().verified();
+        let mirror = metrics.media(Route::Mirror);
+        let mut clip = metrics.media(Route::Direct);
+        assert_eq!(metrics.snapshot().pairing_success_total, 1);
+        assert!(
+            metrics
+                .prometheus()
+                .contains("openplayd_active_media_sessions{route=\"mirror\"} 1\n")
+        );
+        clip.set_active(true);
+        clip.set_active(false);
+        assert_eq!(metrics.snapshot().direct.active, 0);
+        clip.set_active(true);
+        drop(mirror);
+        assert_eq!(metrics.snapshot().direct.active, 1);
+        clip.set_active(false);
+        drop(clip);
+        let s = metrics.snapshot();
+        assert_eq!(
+            s.mirror,
+            Media {
+                active: 0,
+                starts_total: 1,
+                ends_total: 1
+            }
+        );
+        assert_eq!(
+            s.direct,
+            Media {
+                active: 0,
+                starts_total: 2,
+                ends_total: 2
+            }
+        );
+        assert_eq!(s.music, Media::default());
+    }
+}

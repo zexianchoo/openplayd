@@ -100,6 +100,7 @@ impl Stage {
     ) -> Session<'_> {
         Session {
             stage: self,
+            metrics: None,
             gain: Default::default(),
             video: Default::default(),
             gate,
@@ -228,6 +229,7 @@ fn question(target: &Target, id: u64, session: Option<&str>) -> Option<Vec<u8>> 
 /// One authorized connection. Dropping it stops the video that it started.
 pub struct Session<'a> {
     stage: &'a Stage,
+    metrics: Option<crate::telemetry::Metrics>,
     gain: gain::Settings,
     video: routing::Video,
     gate: OutputGate,
@@ -252,6 +254,11 @@ impl Drop for Session<'_> {
 type Answer = Result<Response, Status>;
 
 impl Session<'_> {
+    pub fn with_metrics(mut self, metrics: Option<crate::telemetry::Metrics>) -> Self {
+        self.metrics = metrics;
+        self
+    }
+
     pub fn with_output(mut self, gain: gain::Settings, video: routing::Video) -> Self {
         self.gain = gain;
         self.video = video;
@@ -427,6 +434,7 @@ impl Session<'_> {
         let track = gain::Track::new(self.gain);
         let gain = track.control();
         let mut item = Item {
+            metrics: self.metrics.clone(),
             gain: track,
             video: self.video,
             prepared: None,

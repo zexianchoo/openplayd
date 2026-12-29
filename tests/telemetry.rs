@@ -149,7 +149,12 @@ fn native_probes_are_not_pairing_attempts_and_an_invalid_attempt_counts_once() {
         );
         assert_eq!(metrics.snapshot().pairing_failure_total, 0);
         let mut invalid = TcpStream::connect(server.local_addr()).unwrap();
-        invalid.write_all(b"POST /pair-verify RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/octet-stream\r\nContent-Length: 1\r\n\r\n!").unwrap();
+        invalid
+            .write_all(
+                b"POST /pair-verify RTSP/1.0\r\nCSeq: 1\r\n\
+              Content-Type: application/octet-stream\r\nContent-Length: 1\r\n\r\n!",
+            )
+            .unwrap();
         assert_eq!(
             server.outcomes().recv_timeout(WAIT).unwrap(),
             SessionOutcome::Failed
