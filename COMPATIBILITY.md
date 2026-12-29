@@ -4,6 +4,10 @@
 
 No Apple device is supported yet. One Mac has mirrored its screen to the experimental `--mirror` mode in short runs, and has sent sound to a test build of it, described next. Sound is optional (`--sound`), and its timing against the picture was only tested with a simulated sender. Pairing with `--native` has only been tested with simulated senders.
 
+## iPhone to Mac screen mirroring
+
+A physical iPhone paired by PIN and the operator confirmed a visible picture on macOS 27.3 using the [silent QA receiver](openspec/changes/implement-m9-mirroring/tasks.md#physical-iphone-to-mac-december-29-2026-utc). This checks one video path, not physical audio, reconnects or the full release matrix.
+
 ## `--mirror` with a real Mac
 
 **Short runs, not support.** On December 25, 2026, release builds ran on the same Mac as the sender, on macOS arm64.
