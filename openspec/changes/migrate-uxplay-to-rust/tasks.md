@@ -17,7 +17,7 @@
 [T1 evidence, source review and proposed limits](m1-transport.md). Combined probe replay passes. Only the [opt-in local ingress](../integrate-receiver-runtime/tasks.md) accepts a bounded SDP body. Upstream network behavior remains unverified.
 
 ## 3. M2 Discovery
-- [ ] 3.1 Complete the [discovery change](../add-receiver-discovery/tasks.md) and attach T2 second-host evidence. [Discovery acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md): isolated listener and fake-registrar tests pass locally. [Daemon wired, second-host evidence pending](../implement-m2-discovery/evidence.md).
+- [ ] 3.1 Complete the [discovery change](../add-receiver-discovery/tasks.md) and attach T2 second-host evidence. [Discovery acceptance](../implement-m2-discovery/specs/discovery-acceptance/spec.md): isolated listener and fake-registrar tests pass locally. [Two LAN cycles passed](../implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc); interface changes and the full platform matrix remain open.
 
 ## 4. M3 Session lifecycle
 [Issue #4](https://github.com/zexianchoo/openplayd/issues/4) · [Task specs and progress](../implement-m3-sessions/tasks.md) · [T3 evidence and blockers](../implement-m3-sessions/evidence.md). The registry now drives local publication, authorized paired output and HLS control. These use scoped policies, not Apple pairing.

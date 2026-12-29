@@ -116,7 +116,7 @@ At the historical preflight revision only:
 
 ## Physical senders
 
-This table covers `main` only. All rows are unverified. **Blocked** means no complete sender-to-output path is available, not that a device failed. Discovery is opt-in, and its second-host test (T2) is still open. The [probe runs](#temporary-probe-with-a-real-mac) used different code, so they do not change any row. The OS names are targets, not support claims.
+This table covers `main` only. All rows are unverified. **Blocked** means no complete sender-to-output path is available, not that a device failed. Discovery is opt-in. A [two-host probe](openspec/changes/implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc) passed on one LAN; T2 still needs the platform and interface checks. The [probe runs](#temporary-probe-with-a-real-mac) used different code, so they do not change any row. The OS names are targets, not support claims.
 
 | Receiver target / output backend | Sender | Discovery | Authorization | Audio | Mirroring | Pause/resume | Stop | Reconnect | HLS |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

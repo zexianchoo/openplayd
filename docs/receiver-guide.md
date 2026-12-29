@@ -39,7 +39,7 @@ This one-shot mode opens no listener and does not fetch URLs. It copies the list
 
 ## Optional discovery
 
-Only on a trusted LAN, use `cargo run --locked --features discovery -- --advertise --bind <local-ip>:7000` with a specific local interface address. This advertises the OPTIONS probe, **not** the media receiver. Stop with Ctrl+C to withdraw the record. Second-host discovery tests remain outstanding.
+Only on a trusted LAN, use `cargo run --locked --features discovery -- --advertise --bind <local-ip>:7000` with a specific local interface address. This advertises the OPTIONS probe, **not** the media receiver. Stop with Ctrl+C to withdraw the record. A [Debian peer found the macOS probe](../openspec/changes/implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc) and confirmed shutdown twice.
 
 ## Try native pairing
 

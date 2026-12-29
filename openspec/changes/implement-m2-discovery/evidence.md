@@ -41,6 +41,21 @@ No successful registration, peer resolution, OPTIONS, interface change, withdraw
 
 **Offline follow-up.** `cargo test --locked --features discovery` passed 190 tests, 2 ignored. `discovery::tests::registration_failure_preserves_error_and_closes_bound_port` injected `HostUnreachable` and `PermissionDenied` separately after a real loopback TCP bind. Each error reached the caller unchanged, with one registration attempt, no withdrawal and a reusable port. This fake registrar does not exercise multicast. `cargo clippy --locked --features discovery --all-targets -- -D warnings` passed.
 
+## Two-host retry, December 29, 2026 UTC
+
+**Passed for one trusted IPv4 LAN.** QA commit `f81bad1`, macOS 27.3 arm64, Rust 1.100.1. Build: `cargo build --offline --locked -j1 --features discovery --bin openplayd`. Debug SHA-256: `e7a0486c655ef9cdf6826526322559e1747f7ee5f549b45400645343e10b95ad`. The responsible terminal's Local Network switch was already on. No permission or routing changes were made. The earlier host-unreachable error did not recur; its cause remains unknown.
+
+The Debian 13 observer ran `avahi-browse -rp _airplay._tcp`. No matching instance appeared during default loopback startup (2 s) or an occupied-port refusal (1.5 s, exit 1). Start `target/debug/openplayd --advertise --bind <selected-ipv4>:<unused-port>` on the Mac. Resolve the service on the observer, connect to the resolved endpoint, send OPTIONS with CSeq 841 and check the entire reply. Stop with SIGINT and repeat on the same port.
+
+The first harness treated another browser event as an unexpected instance. Counting distinct service names instead revealed one service on two observer interfaces on the same LAN. Both resolved to the selected address and port in both cycles. Each TCP response was RTSP 200, matching CSeq, Public: OPTIONS only, zero-length body.
+
+| Cycle | First resolution after launch | SIGINT to exit 0 | Peer removals after SIGINT |
+| --- | --- | --- | --- |
+| 1 | 996 ms | 4 ms | 1013 and 1148 ms |
+| 2 | 801 ms | 4 ms | 1006 and 1030 ms |
+
+After each stop the peer's TCP connection was refused and no announcement returned during a one-second observation. These are observer event timings over SSH, not packet or cache-expiry measurements. No independent off-link observer, live interface loss, other receiver OS or Apple sender was tested here. The rest of T2 stays open.
+
 ## Remaining manual procedure
 
 After separate authorization on a trusted test LAN, record the receiver and observer OS versions, commit, sanitized interface and commands per the [evidence template](../migrate-uxplay-to-rust/testing.md#evidence-record-one-per-case).
