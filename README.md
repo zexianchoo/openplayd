@@ -18,6 +18,9 @@
 
 Run it from a terminal or [embed it in a Rust app](#rust-library). It’s an independent Rust rewrite of [UxPlay](https://github.com/FDH2/UxPlay).
 
+> [!NOTE]
+> **openplayd is under active development and is not yet stable.** Command-line options and Rust APIs may change between releases.
+
 ## Quick start
 
 With Git and stable Rust installed, get the source:
