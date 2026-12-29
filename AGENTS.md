@@ -30,7 +30,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `tests/native.rs` | Paired loopback control, mirror, gain, music and Unix export acceptance checks |
 | `tests/now_playing.rs` | Public artwork sink and grant teardown with synthetic loopback bodies and a memory display, needs `--features artwork` |
 | `tests/eld_tones.bin` | Synthetic AAC-ELD tones, 12 length-prefixed frames shared by the decoder and session tests |
-| `scripts/check_player_delay.py` | Manual, unseen and silent timing of both `ffplay` processes with the arguments in `src/output/player.rs`, never in CI. Needs macOS or Linux, `ffmpeg`, libx264 and SDL 2 |
+| `scripts/check_player_delay.py` | Manual, unseen and silent timing of both `ffplay` processes and first PCM frame check with the arguments in `src/output/player.rs`, never in CI. Needs macOS or Linux, `ffmpeg`, libx264 and SDL 2 |
 | `scripts/check_pairing.py` | Manual pairing check with an independent client, never in CI because it advertises on an interface |
 | `src/main.rs` | Standalone CLI dispatch, explicit export selection, output and receiver lifecycle |
 | `src/receiver.rs` | Public validated listeners and finite clear ingress, explicit bind, effective capabilities, bounded admission, transport outcomes and shutdown |

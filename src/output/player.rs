@@ -48,14 +48,11 @@ const PICTURE_LIMIT: usize = 2;
 
 /// Skips the 44-byte WAV header and names its format instead. FFmpeg's WAV reader
 /// holds back the first 64 KiB, which would delay all sound by about 260 ms.
-/// `-ch_layout` needs FFmpeg 5.1, and [`Player::check_sound`] fails without it.
-const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -nodisp -fflags nobuffer -probesize 32 \
-                          -analyzeduration 0 -f s16le -sample_rate 44100 -ch_layout stereo \
+/// The format is fully specified. Probing with `nobuffer` discarded the first
+/// 4096 stereo frames on FFmpeg 8.0. `-ch_layout` needs FFmpeg 5.1.
+const SOUND_ARGS: &str = "-hide_banner -loglevel quiet -autoexit -nodisp -nofind_stream_info \
+                          -f s16le -sample_rate 44100 -ch_layout stereo \
                           -skip_initial_bytes 44 -i -";
-
-/// As [`SOUND_ARGS`], but reports errors.
-const CHECK_ARGS: &str = "-hide_banner -loglevel error -autoexit -nodisp -f s16le -sample_rate 44100 \
-                          -ch_layout stereo -skip_initial_bytes 44 -i -";
 
 /// `ffplay` has no option for the output device. SDL, which it plays through,
 /// reads the name from here and fails if no device has it.
@@ -157,10 +154,9 @@ impl Player {
     }
 
     fn opens(&self, device: Option<&OsStr>, limit: Duration) -> io::Result<bool> {
-        let mut child = self
-            .command(CHECK_ARGS, device)
-            .stderr(Stdio::piped())
-            .spawn()?;
+        // Exercise the same input options as playback, but report device errors.
+        let args = SOUND_ARGS.replace("-loglevel quiet", "-loglevel error");
+        let mut child = self.command(&args, device).stderr(Stdio::piped()).spawn()?;
         // Small enough for any pipe, so a player that never reads cannot block this.
         let mut clip = [0; 4000];
         clip[..44].copy_from_slice(&wav_header());
@@ -766,6 +762,16 @@ mod tests {
     /// Behaves like `ffplay` with one output called `Desk`, which is the default.
     const ONE_OUTPUT: &str = "cat > /dev/null\n\
         [ \"${SDL_AUDIO_DEVICE_NAME-Desk}\" = Desk ] || echo 'audio open failed' >&2";
+
+    #[test]
+    fn unsupported_pcm_startup_option_fails_the_output_check() {
+        let script = Script::new(
+            "no-pcm-option",
+            "for arg do [ \"$arg\" != -nofind_stream_info ] || exit 1; done\ncat > /dev/null",
+        );
+        let error = script.player().for_sound(None).check_sound().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+    }
 
     #[test]
     fn a_sound_output_is_checked_by_its_exact_name() {

@@ -175,8 +175,8 @@ WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland WAYLAND_DEBUG=1 bin/ffplay \
 video=$!
 # Match the receiver's fixed 44-byte header, without FFmpeg's extra WAV metadata.
 { head -c 44 /dev/zero; ffmpeg -v error -f lavfi -i anullsrc=r=44100:cl=stereo -t 3 -f s16le -; } |
-    bin/ffplay -hide_banner -loglevel error -autoexit -nodisp -fflags nobuffer \
-        -probesize 32 -analyzeduration 0 -f s16le -sample_rate 44100 -ch_layout stereo \
+    bin/ffplay -hide_banner -loglevel error -autoexit -nodisp -nofind_stream_info \
+        -f s16le -sample_rate 44100 -ch_layout stereo \
         -skip_initial_bytes 44 -i - &
 sound=$!
 # Peak memory of each player, which the limit in try_mirror.sh is based on.
