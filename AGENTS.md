@@ -68,7 +68,7 @@ Keep one row per direct child of `src/`, `tests/`, `scripts/`, `.github/workflow
 | `src/diagnostics.rs` | Help and version on stdout, closed set of process, worker, native, mirror, music and direct diagnostics on stderr |
 | `tests/fixtures/` | Owned synthetic inputs and the independent public Rust consumer in `m15/consumer/` |
 | `scripts/compare_m0.py` | T0 process comparison against the synthetic lifecycle specification |
-| `scripts/e2e/` | T19 local receiver response and scrape measurements, T15 loopback sender for CLI and public consumer, clear PCM and decoded picture controls, pinned observation comparison and per-claim evidence checks. Never operates devices or the upstream service |
+| `scripts/e2e/` | T19–20 receiver response, scrape and lifecycle measurements, T15 loopback sender for CLI and public consumer, clear PCM and decoded picture controls, pinned observation comparison and per-claim evidence checks. Never operates devices or the upstream service |
 | `openspec/changes/implement-m0-reference/` | M0 task contracts for source mapping, reference comparison and startup diagnostics |
 | `src/control/` | Bounded framing, bodyless RTSP parsing, method dispatch, response encoding and a separate native pairing request parser with opt-in private DACP headers |
 | `src/transport/` | TCP deadlines, chunk replay, clear RTSP ingress, H.264 RTP depacketization and native plaintext control with an encryption handover |

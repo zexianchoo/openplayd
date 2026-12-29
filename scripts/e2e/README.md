@@ -10,6 +10,10 @@ Build the default executable and run `python3 -B scripts/e2e/metrics.py` on POSI
 
 For media, use `cargo test --locked --features direct --test direct telemetry_tracks_paired_playback_through_stop -- --nocapture`. A simulated paired sender plays generated MP4 through FFmpeg. Live HTTP shows active playback; final counts must equal the independent in-memory picture and stereo sinks and active gauges must drain. No physical device, public network or real credentials are needed.
 
+## Loaded receiver checks (21.1–21.4)
+
+Run `python3 -B -m scripts.e2e.contention --binary ./before --compare ./after --trials 4` on POSIX. See the [ranked baseline and case definitions](contention.md) and [T20 comparison](../../openspec/changes/tune-receiver-lifecycle/tasks.md). These tests keep clear PCM publication separate from control-plane scrapes.
+
 ## Short external sender check (16.2)
 
 On POSIX with FFmpeg and libx264, build both **from the same clean candidate** with default features. The paired check needs the separate 16.1 `openplayd-consumer` fixture with `--receive` support. Missing binaries are errors, not skips. Never substitute an internal handler, test wrapper or a second copy of the CLI.

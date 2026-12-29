@@ -157,7 +157,7 @@ For M7, require T8 before claiming native pairing and T8 plus T9 before claiming
 
 [Change](../tune-receiver-lifecycle/tasks.md) · [T20](testing.md#acceptance-matrix)
 
-- [ ] 21.1 [Finish a publication without an idle tick](../tune-receiver-lifecycle/specs/ingress-completion/spec.md)
-- [ ] 21.2 [Wake idle receiver admission on stop](../tune-receiver-lifecycle/specs/receiver-stop-wake/spec.md)
-- [ ] 21.3 [Wake the metrics endpoint on drop](../tune-receiver-lifecycle/specs/exporter-stop-wake/spec.md)
-- [ ] 21.4 [Rank measured issues and recheck each fix](../tune-receiver-lifecycle/specs/receiver-contention/spec.md)
+- [x] 21.1 [Finish a publication without an idle tick](../tune-receiver-lifecycle/specs/ingress-completion/spec.md)
+- [x] 21.2 [Wake idle receiver admission on stop](../tune-receiver-lifecycle/specs/receiver-stop-wake/spec.md)
+- [x] 21.3 [Wake the metrics endpoint on drop](../tune-receiver-lifecycle/specs/exporter-stop-wake/spec.md)
+- [x] 21.4 [Rank measured issues and recheck each fix](../tune-receiver-lifecycle/specs/receiver-contention/spec.md)
