@@ -4,7 +4,7 @@ use openplayd::{
     telemetry::Metrics,
 };
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::TcpStream,
     time::Duration,
 };
@@ -64,6 +64,37 @@ fn live_counts_are_private_to_the_handle_and_survive_shutdown() {
     assert_eq!(b.snapshot().active_connections, 1);
     second.shutdown().unwrap();
     assert_eq!(b.snapshot().active_connections, 0);
+}
+
+#[test]
+fn shutdown_joins_idle_and_mid_header_peers_before_returning() {
+    let metrics = Metrics::default();
+    let mut server = receiver().with_metrics(metrics.clone()).start().unwrap();
+    let mut idle = probe(&server);
+    let mut partial = probe(&server);
+    partial.write_all(b"OPT").unwrap();
+    assert_eq!(metrics.snapshot().active_connections, 2);
+
+    // Neither client cooperates with shutdown by closing its write side.
+    server.shutdown().unwrap();
+    assert!(server.is_finished());
+    assert_eq!(metrics.snapshot().active_connections, 0);
+    assert_eq!(metrics.snapshot().connections_total, 2);
+    for peer in [&mut idle, &mut partial] {
+        assert_eq!(
+            server.outcomes().try_recv().unwrap(),
+            SessionOutcome::Cancelled
+        );
+        match peer.read(&mut [0]) {
+            Ok(0) => (),
+            Err(e) if e.kind() == ErrorKind::ConnectionReset => (),
+            other => panic!("expected connection closure, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        server.outcomes().try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
 }
 
 #[test]

@@ -25,6 +25,7 @@ use crate::telemetry::Metrics;
 use nix::poll::{PollFd, PollFlags, poll};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MAX_CONNECTIONS: usize = 32;
 const POLL: Duration = Duration::from_millis(10);
@@ -152,7 +153,7 @@ impl Receiver {
                 ),
             };
             let native = native.with_metrics(self.metrics.clone());
-            return listener.start(caps, self.metrics, move |socket| native.serve(socket));
+            return listener.start(caps, self.metrics, move |socket, _| native.serve(socket));
         }
         let listener = match self.endpoint {
             Endpoint::Local(addr) => Listener::local(addr)?,
@@ -163,7 +164,11 @@ impl Receiver {
                     .ok_or(Error::Discovery)?,
             ),
         };
-        listener.start(Capabilities::OptionsOnly, self.metrics, crate::serve)
+        #[cfg(not(windows))]
+        let serve_probe = |socket, _: &AtomicBool| crate::serve(socket);
+        #[cfg(windows)]
+        let serve_probe = serve_windows_probe;
+        listener.start(Capabilities::OptionsOnly, self.metrics, serve_probe)
     }
 }
 
@@ -509,7 +514,7 @@ impl Listener {
         self,
         caps: Capabilities,
         metrics: Option<Metrics>,
-        serve: impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static,
+        serve: impl Fn(TcpStream, &AtomicBool) -> io::Result<()> + Send + Sync + 'static,
     ) -> Result<Running, Error> {
         let addr = self.local_addr()?;
         Running::spawn(addr, caps, move |control| {
@@ -521,7 +526,7 @@ impl Listener {
         mut self,
         control: Control,
         metrics: Option<&Metrics>,
-        serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
+        serve: Arc<impl Fn(TcpStream, &AtomicBool) -> io::Result<()> + Send + Sync + 'static>,
     ) -> Result<(), Error> {
         let mut workers = Workers(Vec::with_capacity(MAX_CONNECTIONS));
         let result = self
@@ -544,7 +549,7 @@ impl Listener {
         &mut self,
         control: &Control,
         metrics: Option<&Metrics>,
-        serve: Arc<impl Fn(TcpStream) -> io::Result<()> + Send + Sync + 'static>,
+        serve: Arc<impl Fn(TcpStream, &AtomicBool) -> io::Result<()> + Send + Sync + 'static>,
         workers: &mut Workers,
     ) -> Result<(), Error> {
         #[cfg(feature = "discovery")]
@@ -571,15 +576,17 @@ impl Listener {
             }
             // Let the last socket close with the worker, not at the next reap.
             // A supervisor can still wake any live worker during shutdown.
-            let guard = Arc::new(stream.try_clone().map_err(|_| Error::Worker)?);
+            let guard = Arc::new(WorkerSocket {
+                socket: stream.try_clone().map_err(|_| Error::Worker)?,
+                cancelled: AtomicBool::new(false),
+            });
             let cancel = Arc::downgrade(&guard);
             let serve = Arc::clone(&serve);
             let connection = metrics.map(Metrics::connected);
             let worker = thread::Builder::new()
                 .spawn(move || {
-                    let _socket = guard;
                     let _connection = connection;
-                    serve(stream).is_ok()
+                    serve(stream, &guard.cancelled).is_ok()
                 })
                 .map_err(|_| Error::Worker)?;
             workers.0.push((cancel, worker));
@@ -588,7 +595,12 @@ impl Listener {
     }
 }
 
-struct Workers(Vec<(Weak<TcpStream>, JoinHandle<bool>)>);
+struct WorkerSocket {
+    socket: TcpStream,
+    cancelled: AtomicBool,
+}
+
+struct Workers(Vec<(Weak<WorkerSocket>, JoinHandle<bool>)>);
 
 impl Workers {
     fn reap(&mut self, control: &Control) -> Result<(), Error> {
@@ -607,8 +619,9 @@ impl Workers {
 
     fn cancel(&self) {
         for (socket, _) in &self.0 {
-            if let Some(socket) = socket.upgrade() {
-                let _ = socket.shutdown(Shutdown::Both);
+            if let Some(guard) = socket.upgrade() {
+                guard.cancelled.store(true, Ordering::Release);
+                let _ = guard.socket.shutdown(Shutdown::Both);
             }
         }
     }
@@ -635,6 +648,96 @@ impl Drop for Workers {
             let _ = worker.join();
         }
     }
+}
+
+// A shutdown on a duplicate socket need not wake an already pending Winsock
+// recv. Check the worker's stop flag between bounded waits, without restarting
+// the header deadline or losing buffered bytes on a short timeout.
+#[cfg(any(windows, test))]
+fn serve_windows_probe(socket: TcpStream, cancelled: &AtomicBool) -> io::Result<()> {
+    use crate::control::{Frame, Response, dispatch};
+    use crate::transport::native::REQUEST_LIMIT;
+    use std::io::{BufReader, Read};
+
+    struct ProbeReader<'a> {
+        socket: &'a TcpStream,
+        cancelled: &'a AtomicBool,
+        deadline: Instant,
+    }
+    impl Read for ProbeReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            while !self.cancelled.load(Ordering::Acquire) {
+                let left = self.deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(ErrorKind::TimedOut.into());
+                }
+                self.socket
+                    .set_read_timeout(Some(left.min(Duration::from_millis(200))))?;
+                match self.socket.read(buf) {
+                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                        continue;
+                    }
+                    result => return result,
+                }
+            }
+            Ok(0)
+        }
+    }
+
+    socket.set_write_timeout(Some(REQUEST_LIMIT))?;
+    let mut input = BufReader::with_capacity(
+        4096,
+        ProbeReader {
+            socket: &socket,
+            cancelled,
+            deadline: Instant::now(),
+        },
+    );
+    let mut frame = Frame::default();
+    while !cancelled.load(Ordering::Acquire) {
+        input.get_mut().deadline = Instant::now() + REQUEST_LIMIT;
+        let Some(bytes) = frame.read(&mut input)? else {
+            break;
+        };
+        let response = dispatch(bytes);
+        response.write_to(&socket)?;
+        if matches!(response, Response::BadRequest) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn probe_cancels_even_when_socket_shutdown_does_not_wake_read() {
+    use std::io::Read;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    peer.set_read_timeout(Some(STOP_LIMIT)).unwrap();
+    let socket = listener.accept().unwrap().0;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    let (done, result) = mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        let _ = done.send(serve_windows_probe(socket, &flag));
+    });
+    peer.write_all(b"OPT").unwrap();
+    // A short cancellation check is not a framing timeout.
+    assert!(matches!(
+        result.recv_timeout(Duration::from_millis(350)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    peer.write_all(b"IONS * RTSP/1.0\r\nCSeq: 7\r\n\r\n")
+        .unwrap();
+    let expected = b"RTSP/1.0 200 OK\r\nCSeq: 7\r\nPublic: OPTIONS\r\nContent-Length: 0\r\n\r\n";
+    let mut reply = vec![0; expected.len()];
+    peer.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply, expected);
+    // No socket shutdown or peer close to rescue a blocked read.
+    cancelled.store(true, Ordering::Release);
+    result.recv_timeout(STOP_LIMIT).unwrap().unwrap();
+    worker.join().unwrap();
+    assert_eq!(peer.read(&mut reply).unwrap(), 0);
 }
 
 #[cfg(all(test, unix))]
