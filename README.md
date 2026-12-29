@@ -7,38 +7,72 @@
 </p>
 
 <p align="center">
-  <a href="#try-it"><strong>Quick start</strong></a> ·
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="#check-the-local-listener">Local check</a> ·
   <a href="#receiver-modes">Receiver modes</a> ·
   <a href="#rust-library">Rust library</a> ·
-  <a href="docs/receiver-guide.md">CLI guide</a> ·
-  <a href="COMPATIBILITY.md">Compatibility</a>
+  <a href="docs/receiver-guide.md">Receiver guide</a>
 </p>
 
-**openplayd** is an independent Rust rewrite of [UxPlay](https://github.com/FDH2/UxPlay). Run the receiver from a terminal or embed it in a Rust program. The same library powers both paths.
+**openplayd** turns your computer into an AirPlay receiver. Mirror a screen in a window, play a video by URL, or listen to lossless audio without opening a video player.
 
-> [!IMPORTANT]
-> Native AirPlay is experimental. One Mac paired and mirrored its own desktop for 33 seconds. Direct video and standalone music have only been tested with simulated senders. There’s no verified iPhone setup yet. [What we measured →](COMPATIBILITY.md)
+Run it from a terminal or [embed it in a Rust app](#rust-library). It’s an independent Rust rewrite of [UxPlay](https://github.com/FDH2/UxPlay).
 
-## Try it
+## Quick start
 
-With stable Rust and Git installed, start a local RTSP server. No FFmpeg, Apple device or LAN advertisement is needed.
+With Git and stable Rust installed, get the source:
 
 ```sh
 git clone https://github.com/zexianchoo/openplayd.git
 cd openplayd
+```
+
+### Try screen mirroring
+
+Install FFmpeg with `ffplay`. On macOS, allow Local Network access for your terminal app. Use a trusted network and replace `192.168.1.42` with the LAN address of the computer running openplayd.
+
+Start with the volume low, or omit `--sound` for video only:
+
+```sh
+cargo run --release --locked \
+  --features discovery,mirroring \
+  -- --mirror \
+  --bind 192.168.1.42:7000 --sound
+```
+
+1. On your iPhone or Mac, open **Control Center → Screen Mirroring**.
+2. Select **openplayd** and enter the four-digit PIN from the terminal. Your screen appears in an `ffplay` window.
+3. Press **Ctrl+C** in the terminal to stop.
+
+[Check device compatibility](docs/receiver-guide.md#what-has-been-tested) before setting up a dedicated receiver.
+
+<a name="try-it"></a>
+
+### Check the local listener
+
+No Apple device or FFmpeg needed. With no options, openplayd listens only on `127.0.0.1:7000` and answers RTSP `OPTIONS` requests. It doesn't advertise on your network or play media.
+
+```sh
 cargo run --locked
 ```
 
-In a second terminal, send an `OPTIONS` request with Python 3:
+In a second terminal, start Python 3, paste this code and press Enter on a blank line:
 
 ```python
 import socket
 
-with socket.create_connection(("127.0.0.1", 7000), timeout=3) as s:
-    s.sendall(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+addr = ("127.0.0.1", 7000)
+request = b"OPTIONS * RTSP/1.0\r\n"
+request += b"CSeq: 1\r\n\r\n"
+with socket.create_connection(
+    addr, timeout=3
+) as s:
+    s.sendall(request)
     s.shutdown(socket.SHUT_WR)
     print(s.makefile("r").read())
 ```
+
+You should see:
 
 ```text
 RTSP/1.0 200 OK
@@ -47,51 +81,42 @@ Public: OPTIONS
 Content-Length: 0
 ```
 
-This checks the listener, not media playback. Stop it with **Ctrl+C**. If port 7000 is busy, use `cargo run --locked -- --port 0` and put the printed port in the probe.
+Stop the listener with **Ctrl+C**. If port 7000 is busy, run `cargo run --locked -- --port 0` and replace `7000` in the Python example with the printed port.
 
-**Want moving pictures instead?** [Send local H.264 or stereo PCM](docs/receiver-guide.md#receive-a-local-stream) with FFmpeg, or [pipe a local HLS recording to a player](docs/receiver-guide.md#pipe-a-local-hls-playlist-to-a-player).
+Want to try playback without an Apple device? [Stream from FFmpeg](docs/receiver-guide.md#receive-a-local-stream) or [play a local HLS recording](docs/receiver-guide.md#pipe-a-local-hls-playlist-to-a-player).
 
 ## Receiver modes
 
 ![Mirrored screen, video URL or ALAC stream → paired openplayd session → video frames or PCM audio](docs/assets/routes.svg)
 
-| Mode | Input | Output |
-| :--- | :--- | :--- |
-| [`--mirror`](docs/receiver-guide.md#try-screen-mirroring) | Screen capture | H.264 video in an `ffplay` window. Add `--sound` for mirrored audio. |
-| [`--direct`](docs/receiver-guide.md#try-playing-videos-directly) | Media URL | Plays a complete file or HLS video. No watch pages, live streams, DRM or private network URLs. |
-| [`--music`](docs/receiver-guide.md#standalone-music) | Real-time ALAC | 44.1 kHz stereo audio without a video window. Optional terminal artwork on Unix. |
+- **Show a screen** with [`--mirror`](docs/receiver-guide.md#try-screen-mirroring). Watch H.264 video in a window, with optional sound.
+- **Play a video by URL** with [`--direct`](docs/receiver-guide.md#try-playing-videos-directly). Use a complete file or HLS video, not a watch page, live stream, DRM video or private network URL.
+- **Listen without video** with [`--music`](docs/receiver-guide.md#standalone-music). Stream real-time ALAC in 44.1 kHz stereo and optionally show cover art in a Unix terminal.
 
-### Try screen mirroring
+Pairings are temporary by default. To keep them across restarts, [set up persistent pairing](docs/receiver-guide.md#persistent-pairing).
 
-Install FFmpeg with `ffplay`. On a trusted LAN, replace `192.168.1.42` with the receiver’s own LAN address and run this in an interactive terminal:
-
-```sh
-cargo run --release --locked --features discovery,mirroring -- \
-  --mirror --bind 192.168.1.42:7000 --sound
-```
-
-Choose **openplayd** in Screen Mirroring and enter the PIN shown in the terminal. Stop with **Ctrl+C**. Pairings are temporary by default. See [persistent pairing](docs/receiver-guide.md#try-native-pairing) for key storage and revocation.
-
-- **Audio:** [Choose an output](docs/receiver-guide.md#choose-where-sound-plays), [limit sender volume](docs/receiver-guide.md#sender-volume) or [adjust timing](docs/receiver-guide.md#routing-and-timing).
-- **Display:** [Inspect a 144 or 240 Hz request](docs/receiver-guide.md#profiles-and-optional-exports). The CLI does not switch monitor modes. Display Hz and video fps are independent.
-- **Linux:** [Try the Debian 13 bundle](docs/receiver-guide.md#try-it-on-a-debian-13-tv-computer), including the checks and steps to return to UxPlay.
+[Choose speakers](docs/receiver-guide.md#choose-where-sound-plays) · [Limit volume](docs/receiver-guide.md#sender-volume) · [Adjust sync](docs/receiver-guide.md#routing-and-timing) · [Check video settings](docs/receiver-guide.md#profiles-and-optional-exports) · [Try the Debian 13 TV bundle](docs/receiver-guide.md#try-it-on-a-debian-13-tv-computer)
 
 ## Rust library
 
-Use a local path dependency, for example `openplayd = { path = "../openplayd" }` for a sibling checkout. This example asks the OS for an available loopback port, starts the probe and shuts it down without installing a process-wide signal handler.
+If the two projects are side by side, add `openplayd = { path = "../openplayd" }` under `[dependencies]` in your app’s `Cargo.toml`. This starts the local listener on a free port, prints its address and shuts it down:
 
 ```rust
-use openplayd::receiver::{Error, Receiver};
+use openplayd::receiver::{
+    Error, Receiver,
+};
 
 fn main() -> Result<(), Error> {
-    let receiver = Receiver::loopback(([127, 0, 0, 1], 0).into())?;
-    let mut running = receiver.start()?;
-    println!("Listening on {}", running.local_addr());
-    running.shutdown()
+    let addr = ([127, 0, 0, 1], 0);
+    let receiver =
+        Receiver::loopback(addr.into())?;
+    let mut server = receiver.start()?;
+    println!("{}", server.local_addr());
+    server.shutdown()
 }
 ```
 
-For a complete program that waits for input or receives a stream, see the [standalone Rust consumer](tests/fixtures/m15/consumer/src/main.rs). It imports only the [public API](src/receiver.rs).
+See the [example app](tests/fixtures/m15/consumer/src/main.rs) for how to wait for input or receive a stream using the [public API](src/receiver.rs).
 
 ## Test and contribute
 
@@ -99,14 +124,7 @@ For a complete program that waits for input or receives a stream, see the [stand
 cargo test --locked
 ```
 
-CI builds and tests on Linux, macOS and Windows. The [offline playback checks](scripts/e2e/README.md) send generated media to both the CLI and the library consumer. They check decoded output and deliberately insert silence, repeated frames and missing frames to verify that the tests catch them.
-
-| If you want to… | Start here |
-| --- | --- |
-| Compare behavior with UxPlay | [Feature map](openspec/changes/migrate-uxplay-to-rust/parity.md) · [Reference and license inventory](openspec/changes/migrate-uxplay-to-rust/reference.md) |
-| Test a real sender | [Device test plan](openspec/changes/qualify-receiver-e2e/runbook.md) · [Compatibility report](COMPATIBILITY.md) |
-| Understand the code | [Source map](openspec/changes/migrate-uxplay-to-rust/design.md) · [RTSP contract](openspec/specs/rtsp-control/spec.md) · [Milestones](openspec/changes/migrate-uxplay-to-rust/tasks.md) |
-| Report a problem or send a patch | [Issues](https://github.com/zexianchoo/openplayd/issues) · [Contributing](CONTRIBUTING.md) · [Maintaining](MAINTAINING.md) |
+[Report a problem](https://github.com/zexianchoo/openplayd/issues) · [Contribute](CONTRIBUTING.md) · [Offline playback checks](scripts/e2e/README.md) · [Compatibility report](COMPATIBILITY.md) · [Compare with UxPlay](openspec/changes/migrate-uxplay-to-rust/parity.md)
 
 ## Credits and license
 
