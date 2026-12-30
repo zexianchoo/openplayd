@@ -5,6 +5,7 @@
 ## What Changes
 
 - Specify the existing loopback preflight and synthetic timing checks separately from the integrated [T7 gate](../migrate-uxplay-to-rust/testing.md#acceptance-matrix).
+- Allow explicitly labeled 0.x development prereleases without granting feature support. Review source and optional binary distributions separately.
 - Define how the [compatibility report](../../../COMPATIBILITY.md) records unsupported combinations and how the [release checklist](../../../MAINTAINING.md#m7-release-checklist-issue-8) uses evidence.
 - Track completed work and remaining blockers in [tasks](tasks.md) without closing either [parent task](../migrate-uxplay-to-rust/tasks.md#8-m7-release).
 

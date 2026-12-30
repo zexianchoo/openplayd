@@ -22,9 +22,20 @@ Start small: one active migration slice, one regression case per bug, one place 
 
 Compare the pinned UxPlay tag with upstream release notes. Classify each relevant change as applicable, intentionally different or deferred. Add a reproduction before porting a fix. Never move the reference silently. Review dependencies, licenses and CI action updates in separate PRs. Recheck open interoperability reports against the latest supported sender versions when hardware is available.
 
+## Development prereleases (0.x)
+
+Publish early versions so people can pin a build, try it and report problems. A GitHub **prerelease** is a development snapshot, not a promise of device support. It does not close [#8](https://github.com/zexianchoo/openplayd/issues/8). Use the full checklist below for stable releases and support claims, even on 0.x.
+
+1. **Pin the source.** Use a new `v0.MINOR.PATCH` tag at the tested commit. Check the manifest, both receiver lock entries and `openplayd --version` agree. Never move a published tag.
+2. **Check the candidate.** Require passing CI, `openspec validate --all --strict --no-interactive` and the [CLI and library smoke tests](scripts/e2e/README.md#short-external-sender-check-162). Record the source revision, results and known failures on the PR. A queued check is not a pass.
+3. **Review what ships.** For a source-only release inspect the archive for build instructions, licensing, attribution and notices, and exclude secrets or private captures. Do not bundle unreviewed third-party code. For each optional binary, also review the dependencies and notices it ships, provide matching source and build flags, run the packaged executable on its target platform and publish its SHA-256. Omit an unverified binary rather than blocking an otherwise eligible source preview. Unresolved obligations block the affected distribution.
+4. **Publish as a prerelease**, not Latest. Say “under active development, not stable.” Include changes, how to try it, tested platforms, known gaps, and how to return to the previous working revision. Check the public tag and release point to the intended source. This is not a crates.io publish or authorization to deploy.
+
+The physical sender matrix, full endurance runs and production rollback rehearsal are **not** prerequisites for a development preview. State what remains untested; never infer speaker output, device support or parity from synthetic tests.
+
 ## M7 release checklist (issue #8)
 
-Before promoting a feature or tagging a receiver release, attach evidence for each item to the candidate PR. Keep #8 open while required evidence is missing. Loopback OPTIONS tests alone cannot certify playback.
+Before publishing a stable release (including 1.0.0), promoting a feature as supported or claiming device compatibility, attach evidence for each item to the candidate PR. Keep #8 open while required evidence is missing. Loopback OPTIONS tests alone cannot certify playback.
 
 - [ ] Confirm #1 through #7 are integrated. Link T0–T6 evidence for every claim under the [test plan](openspec/changes/migrate-uxplay-to-rust/testing.md). Require green stable Rust checks on Linux, macOS and Windows and strict OpenSpec validation.
 - [ ] Run T7: 100 connect/stop cycles and 30 minutes of clear A/V with zero panics, deadlocks, leaked session slots or unexpected disconnects. Review timing, queue bounds, teardown, memory drift and interruption results against the test plan.
@@ -34,6 +45,6 @@ Before promoting a feature or tagging a receiver release, attach evidence for ea
 - [ ] Rehearse rollback in a disposable local checkout of the candidate. Disable the milestone's advertised capability, revert its integration commit and rerun the previous fixture set. Start with defaults and verify loopback-only binding, no advertisement and a successful OPTIONS probe. Record both revisions, commands, OS and outcomes.
 - [ ] List changes, limitations and tested rollback steps in release notes. Mark only evidenced tasks complete. Archive completed OpenSpec changes, update links and rerun validation.
 
-**Block release** on failed checks, missing evidence for advertised combinations, unresolved distribution obligations or an unverified rollback. Remove unsupported claims and disable the corresponding capabilities before reassessment.
+**Block stable release or support claims** on failed checks, missing evidence for advertised combinations, unresolved distribution obligations or an unverified rollback. Remove unsupported claims and disable the corresponding capabilities before reassessment.
 
 If a release regresses, document the affected versions and previous working tag. Revert the smallest change, retain the regression test and issue a new version rather than moving a published tag.

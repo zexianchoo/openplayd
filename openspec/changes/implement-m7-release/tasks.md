@@ -18,6 +18,10 @@ December 29, 2026 UTC: created GitHub release draft `502008774` for `v0.1.0` at 
 
 Linux [run 52468636770](https://github.com/zexianchoo/openplayd/actions/runs/52468636770) failed in the two-stall origin self-test. A 50 ms delay between HTTP headers and the first throttled write reproduced the same assertion on macOS: the first stall could take effect with zero bytes sent. [PR #58](https://github.com/zexianchoo/openplayd/pull/58) waits for a verified body byte before injecting either stall. Normal and forced-delay checks passed locally and the Linux self-test step passed on the PR. A subsequent build does not change the result for `3005720`. Recheck the exact release target and review distribution notices before tagging.
 
+## Development preview policy
+
+December 30, 2026 UTC: [8.2](specs/release-readiness/spec.md) separates a 0.x GitHub prerelease from stable promotion. Apply the [development checklist](../../../MAINTAINING.md#development-prereleases-0x) to new previews, including candidates first drafted under the stricter policy. Earlier draft decisions record their state at the time, not permanent blockers. No support or hardware gate below is waived.
+
 ## 8.1 [Compatibility matrix](specs/compatibility-matrix/spec.md)
 
 The manual headless soak is `cargo test --locked --all-features --test av realtime_native_soak -- --ignored --nocapture` with GStreamer available. It never selects a device. Do not count the accelerated callback check as this measurement. Each scheduled second is a separate monotonic deadline, including ten warm-up seconds before the 1,800 measured pairs. The test checks both queue levels on every enqueue and samples callback times rather than comparing assigned timestamps alone.
