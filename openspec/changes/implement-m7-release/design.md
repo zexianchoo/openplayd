@@ -13,6 +13,8 @@ Make the measurements reproducible and the promotion decision auditable. Do not 
 3. **Keep synthetic time explicit.** The [scorer](../../../tests/soak/sync.rs) uses fixed marker slots rather than zipping received events, so loss cannot shift later pairs into a false match. Only observed sink times from a full integrated run qualify for T7. Device output and fault runs are separate measurements.
 4. **Record gaps at the point of review.** Keep revision, environment, commands, measurements and limitations in the [report](../../../COMPATIBILITY.md). Link each checkpoint or blocker from [tasks](tasks.md). An absent capability differs from an untested available one. Never transfer a passing result between senders or output paths.
 
+5. **Separate a preview from support.** A 0.x GitHub prerelease pins tested source for early adopters. Check the files actually distributed. Missing binary review excludes that binary; missing device or soak evidence excludes support claims, not the source preview. Stable promotion still uses the complete M7 checklist.
+
 ## Risks / Trade-offs
 
 Short local runs cannot reveal all lifecycle leaks. Require the real registry, worker and socket counts after every stop. A source inventory can miss distributed plugins or notices. Check the candidate contents against the per-file ledger, not just the Cargo graph.
