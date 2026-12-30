@@ -83,7 +83,7 @@ pub fn information(help: bool) -> io::Result<()> {
         #[cfg(all(feature = "discovery", feature = "pairing"))]
         writeln!(
             out,
-            "    --persistent must immediately follow an enabled native mode, before --bind"
+            "    --persistent must immediately follow an enabled native mode, before --bind\n    --name NAME  AirPlay display name (default: openplayd). Place after the mode and optional --persistent, before --bind."
         )?;
         writeln!(
             out,

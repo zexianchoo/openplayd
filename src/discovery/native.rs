@@ -49,6 +49,7 @@ pub const SOURCE_VERSION: &str = "366.0";
 /// Public identity supplied by the pairing provider, so holding one means a
 /// provider exists. Not `Debug`: these values identify the receiver.
 pub struct NativeIdentity {
+    pub(crate) name: String,
     device_id: String,
     pairing_id: String,
     public_key: [u8; 32],
@@ -70,11 +71,29 @@ impl NativeIdentity {
             ));
         }
         Ok(Self {
+            name: "openplayd".to_owned(),
             device_id: device_id.to_owned(),
             pairing_id: pairing_id.to_owned(),
             public_key,
             features: FEATURES,
         })
+    }
+
+    /// The human-readable DNS-SD instance, not a host name or model.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    // Use only the already-public, validated device ID for custom hosts. No
+    // lossy transliteration of display labels or collisions between slugs.
+    pub(super) fn host(&self) -> String {
+        if self.name == "openplayd" {
+            return "openplayd.local.".into();
+        }
+        format!(
+            "airplay-{}.local.",
+            self.device_id.replace(':', "").to_ascii_lowercase()
+        )
     }
 
     /// Claims what `features` says. Only for a receiver that serves it.

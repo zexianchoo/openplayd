@@ -128,6 +128,10 @@ fn main() -> ExitCode {
             diagnostics::stderr(Event::NativeUsage);
             return ExitCode::FAILURE;
         }
+        let Ok(name) = config::native_name(&mut native_args) else {
+            diagnostics::stderr(Event::NativeUsage);
+            return ExitCode::FAILURE;
+        };
         let args = native_args.into_iter();
         let options = match mode.as_deref() {
             Some("--mirror") => Media::parse(true, false, args).map_err(|()| Event::MirrorUsage),
@@ -147,7 +151,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         options.and_then(|(addr, media)| {
-            run_native(addr, media, persistent, metrics, diagnostics::stderr)
+            run_native(addr, media, persistent, name, metrics, diagnostics::stderr)
         })
     } else {
         Config::parse(args)
@@ -294,6 +298,7 @@ fn run_native(
     _: SocketAddr,
     media: Option<Media>,
     _: bool,
+    _: Option<String>,
     _: Option<SocketAddr>,
     _: fn(Event),
 ) -> Result<(), Event> {
@@ -305,20 +310,24 @@ fn run_native(
     addr: SocketAddr,
     media: Option<Media>,
     persistent: bool,
+    name: Option<String>,
     metrics: Option<SocketAddr>,
     log: fn(Event),
 ) -> Result<(), Event> {
     use openplayd::native;
     use std::io::{IsTerminal, Write};
 
+    let mut receiver = native::Receiver::new(|pin| {
+        let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
+    });
+    if let Some(name) = name {
+        receiver = receiver.with_name(&name).map_err(|_| Event::NativeUsage)?;
+    }
     // The PIN is for a person at this terminal. Never let it reach a log file.
     if !io::stdout().is_terminal() {
         return Err(Event::NeedsTerminal);
     }
     let stopped = stop_signal()?;
-    let receiver = native::Receiver::new(|pin| {
-        let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
-    });
     let receiver = if persistent {
         trust_cli::enable(receiver).map_err(|_| Event::NativeUnavailable)?
     } else {

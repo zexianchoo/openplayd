@@ -59,7 +59,25 @@ impl Config {
     }
 }
 
-/// Arguments after a leading `--native`, `--mirror` or `--direct`: exactly `--bind IP:PORT`. Kept out of
+/// Parse after --persistent and before route-specific options. Never steal a
+/// sound device, export path or other value from later in the command.
+pub fn native_name(args: &mut Vec<OsString>) -> Result<Option<String>, ()> {
+    if args.iter().skip(1).any(|arg| arg == "--name") {
+        return Err(());
+    }
+    if args.first().is_none_or(|arg| arg != "--name") {
+        return Ok(None);
+    }
+    let name = args
+        .get(1)
+        .and_then(|arg| arg.to_str())
+        .ok_or(())?
+        .to_owned();
+    args.drain(..2);
+    Ok(Some(name))
+}
+
+/// Arguments after the native mode and identity options: exactly `--bind IP:PORT`. Kept out of
 /// `Config` so no probe or plain discovery invocation can select native mode.
 pub fn native_address(mut args: impl Iterator<Item = OsString>) -> Result<SocketAddr, ()> {
     match (args.next(), args.next(), args.next()) {

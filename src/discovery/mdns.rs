@@ -13,7 +13,7 @@ use socket2::{Domain, Socket, Type};
 
 use super::{Registrar, SERVICE_TYPE, Service, Txt, Withdrawal};
 
-pub(super) struct Mdns;
+pub(super) struct Mdns<'a>(pub(super) Option<&'a super::NativeIdentity>);
 
 pub(super) struct Registration {
     daemon: ServiceDaemon,
@@ -34,18 +34,24 @@ impl Service {
     }
 }
 
-fn record(service: Service, txt: &Txt) -> io::Result<ServiceInfo> {
-    let mut info = ServiceInfo::new(
-        SERVICE_TYPE,
-        "openplayd",
-        "openplayd.local.",
-        service.endpoint.ip(),
-        service.endpoint.port(),
-        txt,
-    )
-    .map_err(io::Error::other)?;
-    info.set_interfaces(vec![service.scope()]);
-    Ok(info)
+impl Mdns<'_> {
+    fn record(&self, service: Service, txt: &Txt) -> io::Result<ServiceInfo> {
+        let (name, hostname) = match self.0 {
+            Some(identity) => (identity.name(), identity.host()),
+            None => ("openplayd", "openplayd.local.".to_owned()),
+        };
+        let mut info = ServiceInfo::new(
+            SERVICE_TYPE,
+            name,
+            &hostname,
+            service.endpoint.ip(),
+            service.endpoint.port(),
+            txt,
+        )
+        .map_err(io::Error::other)?;
+        info.set_interfaces(vec![service.scope()]);
+        Ok(info)
+    }
 }
 
 /// mdns-sd only traces failed sends, then still reports an announcement. macOS
@@ -95,12 +101,12 @@ fn receive<T>(channel: &Receiver<T>, deadline: Instant) -> io::Result<T> {
         })
 }
 
-impl Registrar for Mdns {
+impl Registrar for Mdns<'_> {
     type Registration = Registration;
 
     fn register(&self, service: Service, txt: &Txt) -> io::Result<Registration> {
         check_multicast(service)?;
-        let info = record(service, txt)?;
+        let info = self.record(service, txt)?;
         let registration = Registration {
             name: info.get_fullname().to_owned(),
             daemon: ServiceDaemon::new().map_err(io::Error::other)?,
@@ -208,7 +214,9 @@ mod tests {
                 endpoint,
                 interface_index: 7,
             };
-            let info = record(service, &[]).unwrap();
+            let info = Mdns(None).record(service, &[]).unwrap();
+            assert_eq!(info.get_fullname(), "openplayd._airplay._tcp.local.");
+            assert_eq!(info.get_hostname(), "openplayd.local.");
             assert!(matches!(
                 (endpoint.is_ipv4(), service.scope()),
                 (true, IfKind::IndexV4(7)) | (false, IfKind::IndexV6(7))
@@ -231,7 +239,16 @@ mod tests {
             ("features", "0x0,0x14000".to_owned()),
             ("pk", "ab".repeat(32)),
         ];
-        let info = record(service, &txt).unwrap();
+        let mut identity = super::super::NativeIdentity::new(
+            "02:00:00:00:00:AF",
+            "11111111-1111-1111-1111-111111111111",
+            [1; 32],
+        )
+        .unwrap();
+        identity.name = "Café Lounge TV".into();
+        let info = Mdns(Some(&identity)).record(service, &txt).unwrap();
+        assert_eq!(info.get_fullname(), "Café Lounge TV._airplay._tcp.local.");
+        assert_eq!(info.get_hostname(), "airplay-0200000000af.local.");
         assert_eq!(info.get_type(), "_airplay._tcp.local.");
         assert_eq!(info.get_properties().len(), txt.len());
         for (key, value) in &txt {
@@ -248,6 +265,18 @@ mod tests {
             };
             assert!(check_multicast(service).is_err());
         }
+    }
+
+    #[test]
+    fn name_conflict_never_accepts_a_renamed_instance() {
+        let name = "Lounge TV._airplay._tcp.local.";
+        let conflict = mdns_sd::DnsNameChange {
+            original: name.into(),
+            new_name: "Lounge TV (2)._airplay._tcp.local.".into(),
+            rr_type: mdns_sd::RRType::SRV,
+            intf_name: "test".into(),
+        };
+        assert!(confirmed(name, DaemonEvent::NameChange(conflict)).is_err());
     }
 
     #[test]
