@@ -6,7 +6,7 @@ No Apple device is supported yet. One Mac has mirrored its screen to the experim
 
 ## iPhone to Mac screen mirroring
 
-A physical iPhone paired by PIN and the operator confirmed a visible picture on macOS 27.3 using the [silent QA receiver](openspec/changes/implement-m9-mirroring/tasks.md#physical-iphone-to-mac-december-29-2026-utc). This checks one video path, not physical audio, reconnects or the full release matrix.
+A physical iPhone paired by PIN and the operator confirmed a visible picture on macOS 27.3 using the [silent QA receiver](openspec/changes/implement-m9-mirroring/tasks.md#physical-iphone-to-mac-december-29-2026-utc). A [second trial](openspec/changes/implement-m9-mirroring/tasks.md#iphone-mirror-counters-december-30-2026-utc) counted decoded audio samples with `--null-sound`, which discards them. Neither trial verifies audible output, reliable reconnects or the full release matrix.
 
 ## `--mirror` with a real Mac
 

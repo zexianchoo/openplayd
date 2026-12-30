@@ -164,6 +164,21 @@ impl Peer {
 }
 
 #[test]
+fn native_name_bounds_and_info() {
+    for name in ["", " ", " x", "x ", "x\ny", "-x", &"é".repeat(32)] {
+        assert!(Receiver::new(|_| {}).with_name(name).is_err());
+    }
+    let name = format!("{} TV", "é".repeat(30));
+    let receiver = Arc::new(Receiver::new(|_| {}).with_name(&name).unwrap());
+    assert_eq!(receiver.identity().unwrap().name(), name);
+    let mut peer = connect(&receiver);
+    let info: plist::Dictionary = plist::from_bytes(&peer.request("GET /info", &[]).1).unwrap();
+    assert_eq!(info["name"].as_string(), Some(name.as_str()));
+    assert_eq!(info["model"].as_string(), Some("openplayd"));
+    peer.finish().unwrap();
+}
+
+#[test]
 fn pairs_encrypts_and_refuses_unimplemented_routes() {
     let (receiver, pins) = receiver();
     let mut peer = connect(&receiver);
@@ -175,6 +190,7 @@ fn pairs_encrypts_and_refuses_unimplemented_routes() {
         Some(FEATURES),
         "the connection and the advertisement must agree"
     );
+    assert_eq!(info["name"].as_string(), Some("openplayd"));
     assert_eq!(info["statusFlags"].as_unsigned_integer(), Some(0x208));
     assert!(!info.contains_key("displays"));
 
@@ -1555,15 +1571,25 @@ fn persistent_restart_and_external_forget_close_an_idle_encrypted_owner() {
     let (credentials, info) = {
         let (show, pins) = mpsc::channel();
         let receiver = Arc::new(
-            Receiver::new(move |pin| show.send(pin.to_owned()).unwrap()).with_trust(open()),
+            Receiver::new(move |pin| show.send(pin.to_owned()).unwrap())
+                .with_name("Lounge TV")
+                .unwrap()
+                .with_trust(open()),
         );
         let mut first = connect(&receiver);
         let info = first.request("GET /info", &[]);
+        let description: plist::Dictionary = plist::from_bytes(&info.1).unwrap();
+        assert_eq!(description["name"].as_string(), Some("Lounge TV"));
         let credentials = first.pair(&pins);
         first.finish().unwrap();
         (credentials, info)
     };
-    let receiver = Arc::new(Receiver::new(|_| panic!("unexpected PIN")).with_trust(open()));
+    let receiver = Arc::new(
+        Receiver::new(|_| panic!("unexpected PIN"))
+            .with_trust(open())
+            .with_name("Lounge TV")
+            .unwrap(),
+    );
     let mut second = connect(&receiver);
     let mut channel = second.verify(&credentials);
     assert!(second.sealed(&mut channel, "GET /info") == info);

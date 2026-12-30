@@ -39,7 +39,7 @@ impl AdvertisedListener {
         let Some(addr) = requested(advertise, bind)? else {
             return Ok(None);
         };
-        Bound::start(addr, &[], local_index, mdns::Mdns).map(|bound| Some(Self(bound)))
+        Bound::start(addr, &[], local_index, mdns::Mdns(None)).map(|bound| Some(Self(bound)))
     }
 
     /// Advertise native pairing on one explicit interface. Pass `None` when the
@@ -48,7 +48,13 @@ impl AdvertisedListener {
     pub fn bind_native(addr: SocketAddr, provider: Option<NativeIdentity>) -> io::Result<Self> {
         let identity = provider.ok_or_else(unavailable)?;
         if let Some(addr) = requested(true, Some(addr))? {
-            return Bound::start(addr, &identity.txt(), local_index, mdns::Mdns).map(Self);
+            return Bound::start(
+                addr,
+                &identity.txt(),
+                local_index,
+                mdns::Mdns(Some(&identity)),
+            )
+            .map(Self);
         }
         Err(io::ErrorKind::InvalidInput.into())
     }

@@ -9,6 +9,25 @@ Each library instance SHALL use a UTF-8 base name (`-n`, reference default `UxPl
 - **WHEN** bare `-m` is requested with an available interface
 - **THEN** the instance uses a generated ID rather than copying the interface address.
 
+### Requirement: Name the native AirPlay receiver
+
+The native receiver SHALL accept one explicit display name through the Rust API or `--name NAME` after the mode and optional `--persistent`, before `--bind`. This is an exact label without a hostname suffix; it does not change the separate `--receiver` policy. The default remains `openplayd`. Keep the model, trust keys, IDs and readiness line unchanged.
+
+#### Scenario: Validate a single label before startup
+
+- **WHEN** a label is outside 1–63 UTF-8 bytes, contains control characters, has surrounding whitespace or starts with a hyphen, or the option is duplicated or misplaced
+- **THEN** reject it before binding; allow internal spaces.
+
+#### Scenario: Custom name across discovery and pairing
+
+- **WHEN** a native, mirror, direct or music receiver selects a name with spaces
+- **THEN** the DNS-SD instance and plaintext and encrypted `/info` carry that exact name, even with restored trust. A separate valid host label identifies the endpoint. Registration conflicts still fail startup rather than renaming the receiver.
+
+#### Scenario: Verify on a trusted LAN
+
+- **WHEN** a named receiver starts, restarts with saved trust, and faces a second advertiser using the same name
+- **THEN** check the picker and resolved service from another device, reconnect, verify the second startup fails and confirm withdrawal after shutdown. Record physical results separately from offline record and loopback tests.
+
 ### Requirement: Resolve port plans
 
 The library SHALL support dynamic ports by default. Bare `-p` selects TCP 7100,7000,7001 and UDP 7011,6001,6000 in parser order. Accept one to three comma-separated ports for both transports or only the named `tcp` or `udp` transport. Fill missing slots consecutively after the last value. Require distinct ports within each triple in 1024–65535.

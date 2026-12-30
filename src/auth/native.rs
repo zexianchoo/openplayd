@@ -166,6 +166,8 @@ impl Pairing {
     /// ephemeral cache. Call before publishing identity or accepting senders.
     pub fn with_trust(mut self, store: Store) -> Self {
         let mut identity = store.identity();
+        // The display label is runtime configuration, not a stored credential.
+        identity.name = self.identity.name;
         identity.features = self.identity.features;
         identity.model = self.identity.model;
         identity.status_flags = self.identity.status_flags;
@@ -249,6 +251,16 @@ impl Pairing {
         plist::to_writer_binary(&mut body, &plist::Value::Dictionary(info))
             .map_err(|_| io::ErrorKind::InvalidData)?;
         Ok(body)
+    }
+
+    #[cfg(feature = "discovery")]
+    pub(crate) fn set_name(&mut self, name: &str) {
+        self.identity.name = name.to_owned();
+    }
+
+    #[cfg(feature = "discovery")]
+    pub(crate) fn name(&self) -> &str {
+        &self.identity.name
     }
 
     /// The MAC-shaped identifier to advertise (`deviceid`).

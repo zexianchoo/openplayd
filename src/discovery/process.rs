@@ -155,3 +155,58 @@ fn loopback_admits_32_probes_and_stops_with_active_clients() {
     #[cfg(not(unix))]
     drop(child);
 }
+
+#[cfg(all(feature = "discovery", feature = "pairing"))]
+#[test]
+fn native_name_is_in_help_and_reaches_terminal_check_without_advertising() {
+    use std::process::Command;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_openplayd"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = run(&["--help"]);
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--name NAME"));
+    for flags in [
+        &["--name"][..],
+        &["--name", ""],
+        &["--name", "--sound"],
+        &["--name", " untrimmed"],
+        &["--name", "private-marker", "--name", "again"],
+        &["--name", "private-marker", "--persistent"],
+        &["--bind", "192.0.2.1:7000", "--name", "private-marker"],
+    ] {
+        let mut args = vec!["--native"];
+        args.extend_from_slice(flags);
+        if !flags.contains(&"--bind") {
+            args.extend_from_slice(&["--bind", "192.0.2.1:7000"]);
+        }
+        let refused = run(&args);
+        assert_eq!(refused.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(error.contains("usage:"));
+        assert!(!error.contains("private-marker"));
+    }
+    let mut modes: Vec<&[&str]> = vec![&["--native"]];
+    if cfg!(feature = "mirroring") {
+        modes.extend_from_slice(&[&["--mirror", "--sound"], &["--music", "--sound"]]);
+    }
+    if cfg!(feature = "direct") {
+        modes.extend_from_slice(&[
+            &["--direct", "--sound"],
+            &["--mirror", "--direct", "--sound"],
+        ]);
+    }
+    for mode in modes {
+        let mut args = vec![mode[0], "--name", "Lounge TV", "--bind", "192.0.2.1:7000"];
+        args.extend_from_slice(&mode[1..]);
+        let named = run(&args);
+        args.drain(1..3);
+        let original = run(&args);
+        assert_eq!(named.status.code(), Some(1));
+        assert!(named.stdout.is_empty());
+        assert_eq!(named.stderr, original.stderr, "{mode:?}");
+        assert!(String::from_utf8_lossy(&named.stderr).contains("terminal"));
+    }
+}

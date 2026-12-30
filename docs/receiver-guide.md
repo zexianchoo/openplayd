@@ -80,6 +80,17 @@ cargo run --locked \
 
 This advertises the RTSP `OPTIONS` probe, **not** a media receiver. Press **Ctrl+C** to withdraw it. A [Debian peer found the macOS probe](../openspec/changes/implement-m2-discovery/evidence.md#two-host-retry-december-29-2026-utc) and confirmed shutdown twice.
 
+## Name your receiver
+
+Choose what appears in the AirPlay picker with `--name`. For example, on a trusted LAN:
+
+```sh
+cargo run --release --locked --features direct -- \
+  --mirror --name "Lounge TV" --bind 192.168.1.42:7000 --direct --sound
+```
+
+Replace the address with your own. Put `--name NAME` immediately after `--native`, `--mirror`, `--direct` or `--music` (after `--persistent` if used). The default is `openplayd`. Quote names with spaces. Use 1–63 UTF-8 bytes without surrounding whitespace, control characters or a leading hyphen. Choose a unique name: a reported discovery conflict stops startup. The Rust equivalent is `receiver.with_name("Lounge TV")?` on a `native::Receiver`. Renaming doesn't reset saved pairings.
+
 ## Try native pairing
 
 Use `--native` only to test pairing. It refuses all media requests. To see a desktop, [try screen mirroring](#try-screen-mirroring) instead. You don't need to run `--native` first.

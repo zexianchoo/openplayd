@@ -6,6 +6,12 @@ Update each item when evidence changes. A checked subtask is not acceptance of t
 
 **Backfill verification, December 21, 2026:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` passed (12 tests). Strict OpenSpec initially rejected standalone verification sections and then overlong requirements. After moving commands into scenarios, `openspec validate --all --strict --no-interactive` passed all four items and `python3 scripts/check_agents.py` covered 11 components. These local checks are not T7 acceptance.
 
+## 0.1.1 integration candidate
+
+December 30, 2026 UTC: prepare the 0.1.1 manifest and both dependency locks from `cb60183`. The independent test consumer retains its own package version. The [iPhone trial](../implement-m9-mirroring/tasks.md#iphone-mirror-counters-december-30-2026-utc) used the preceding source tree and a silent output, not a packaged 0.1.1 binary.
+
+For this candidate, check `openplayd --version` against `openplayd 0.1.1`, run the [paired CLI and consumer check](../../../scripts/e2e/README.md#short-external-sender-check-162) and verify the Debian 13 x86-64 artifact's source revision, checksum and headless smoke result. Pin test installs to the reviewed commit and archive digest, not a moving branch. Keep #8 open: these checks do not replace the candidate soak, physical output matrix, provenance and distribution review or rollback rehearsal. Do not publish a tag while those gates remain open.
+
 ## First versioned draft
 
 December 29, 2026 UTC: created GitHub release draft `502008774` for `v0.1.0` at `3005720`, prerelease selected. Verified it is unpublished, no assets, no public tag. [Source preflight and probe-only rollback](v0.1.0.md) are **not** release approval. The later metrics and lifecycle changes are outside that tree. Issues #3, #6 and #8 remain open.

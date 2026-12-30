@@ -91,6 +91,22 @@ impl Receiver {
         Self::with_limits(AUTH_TIMEOUT, GRANT_LIFETIME, show_pin)
     }
 
+    /// Set the exact AirPlay picker and /info name, independently of credentials.
+    /// One DNS-SD label: 1–63 UTF-8 bytes, no surrounding whitespace,
+    /// control characters or leading hyphen. Configure before binding.
+    pub fn with_name(mut self, name: &str) -> io::Result<Self> {
+        if name.is_empty()
+            || name.len() > 63
+            || name.trim() != name
+            || name.starts_with('-')
+            || name.chars().any(char::is_control)
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.pairing.set_name(name);
+        Ok(self)
+    }
+
     /// Select the protected identity before calling `identity` or binding.
     /// Keep a clone of `store` for local listing and revocation.
     pub fn with_trust(mut self, store: crate::auth::trust::Store) -> Self {
@@ -311,11 +327,12 @@ impl Receiver {
 
     /// The public identity to advertise.
     pub fn identity(&self) -> io::Result<NativeIdentity> {
-        let identity = NativeIdentity::new(
+        let mut identity = NativeIdentity::new(
             self.pairing.device_id(),
             self.pairing.identifier(),
             self.pairing.public_key(),
         )?;
+        identity.name = self.pairing.name().to_owned();
         #[cfg(feature = "mirroring")]
         return Ok(identity.claiming(self.features()));
         #[cfg(not(feature = "mirroring"))]
