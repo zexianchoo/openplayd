@@ -182,6 +182,8 @@ pub enum Event {
     NativeUnavailable,
     #[cfg(all(feature = "discovery", feature = "pairing"))]
     NeedsTerminal,
+    #[cfg(all(feature = "discovery", feature = "pairing"))]
+    Pairing(openplayd::native::PinEvent),
     MirrorUsage,
     MusicUsage,
     #[cfg(not(all(feature = "discovery", feature = "mirroring")))]
@@ -218,7 +220,24 @@ pub enum Event {
 }
 
 pub fn stderr(event: Event) {
-    let mut output = io::stderr().lock();
+    write_event(event, io::stderr().lock());
+}
+
+#[cfg(all(test, feature = "discovery", feature = "pairing"))]
+#[test]
+fn pin_events_are_exactly_two_fixed_lines() {
+    use openplayd::native::PinEvent;
+    let mut bytes = Vec::new();
+    for event in [PinEvent::Shown, PinEvent::Ended] {
+        write_event(Event::Pairing(event), &mut bytes);
+    }
+    assert_eq!(
+        bytes,
+        b"openplayd: pairing: PIN shown\nopenplayd: pairing: ended\n"
+    );
+}
+
+fn write_event(event: Event, mut output: impl Write) {
     let message = match event {
         Event::Listening(addr) => {
             let _ = writeln!(output, "openplayd: RTSP on {addr}");
@@ -238,6 +257,11 @@ pub fn stderr(event: Event) {
         Event::NativeUnavailable => "native pairing unavailable",
         #[cfg(all(feature = "discovery", feature = "pairing"))]
         Event::NeedsTerminal => "run this in a terminal, which is where it shows the pairing PIN",
+        #[cfg(all(feature = "discovery", feature = "pairing"))]
+        Event::Pairing(event) => match event {
+            openplayd::native::PinEvent::Shown => "pairing: PIN shown",
+            openplayd::native::PinEvent::Ended => "pairing: ended",
+        },
         Event::MirrorUsage => {
             "usage: openplayd --mirror --bind IP:PORT [--direct] [--sound [DEVICE]]"
         }

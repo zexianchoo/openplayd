@@ -163,6 +163,69 @@ impl Peer {
     }
 }
 
+fn prompt_receiver(
+    timeout: Duration,
+) -> (
+    Arc<Receiver>,
+    mpsc::Receiver<String>,
+    mpsc::Receiver<openplayd::native::PinEvent>,
+) {
+    let (show, pins) = mpsc::channel();
+    let (emit, events) = mpsc::channel();
+    let receiver =
+        Receiver::with_limits(timeout, WAIT, move |pin| show.send(pin.to_owned()).unwrap())
+            .with_pin_events(move |event| emit.send(event).unwrap());
+    (Arc::new(receiver), pins, events)
+}
+
+#[test]
+fn pin_events_end_on_setup_without_waiting_for_verify_or_playback() {
+    use openplayd::native::PinEvent::{Ended, Shown};
+    let (receiver, pins, events) = prompt_receiver(WAIT * 4);
+    let mut peer = connect(&receiver);
+    assert_eq!(peer.request("GET /info", &[]).0, 200);
+    assert!(events.try_recv().is_err());
+    let credentials = peer.pair(&pins);
+    assert_eq!(events.recv_timeout(WAIT).unwrap(), Shown);
+    assert_eq!(events.recv_timeout(WAIT).unwrap(), Ended);
+    let mut channel = peer.verify(&credentials);
+    assert_eq!(peer.sealed(&mut channel, "GET /info").0, 200);
+    peer.finish().unwrap();
+    assert!(events.try_recv().is_err());
+}
+
+#[test]
+fn pin_events_balance_on_repeat_disconnect_refusal_and_timeout() {
+    use openplayd::native::PinEvent::{Ended, Shown};
+    for cause in ["disconnect", "malformed", "timeout"] {
+        let limit = if cause == "timeout" {
+            Duration::from_secs(1)
+        } else {
+            WAIT * 4
+        };
+        let (receiver, _pins, events) = prompt_receiver(limit);
+        let mut peer = connect(&receiver);
+        for _ in 0..2 {
+            assert_eq!(peer.request("POST /pair-pin-start", &[]).0, 200);
+        }
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Shown);
+        assert!(events.try_recv().is_err());
+        match cause {
+            "disconnect" => peer.finish().unwrap(),
+            "malformed" => {
+                assert_eq!(peer.request("POST /pair-setup", &[1]).0, 400);
+                assert!(peer.finish().is_err());
+            }
+            _ => {
+                assert_eq!(peer.socket.read(&mut [0]).unwrap(), 0);
+                assert!(peer.finish().is_err());
+            }
+        }
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), Ended);
+        assert!(events.try_recv().is_err());
+    }
+}
+
 #[test]
 fn native_name_bounds_and_info() {
     for name in ["", " ", " x", "x ", "x\ny", "-x", &"é".repeat(32)] {

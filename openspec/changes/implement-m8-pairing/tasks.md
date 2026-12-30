@@ -85,3 +85,7 @@ These runs do not complete 9.2:
 - The sender and receiver were the same Mac. T2 second-host discovery is still outstanding.
 
 Existing [synthetic T3 results](../implement-m3-sessions/evidence.md) are a regression baseline, not T8 acceptance. Record the first blocked step for each unsupported combination in [COMPATIBILITY.md](../../../COMPATIBILITY.md).
+
+### Task 9.1, local PIN prompt visibility (2026-12-30)
+
+On macOS arm64, based on `5373670`, the new tests first failed because the event API was absent. With `--features direct`, seven focused checks passed: one exact diagnostic-output test, four loopback native tests and two provider tests. They cover setup completion before verification, repeated display, malformed setup, timeout, disconnect, encrypted requests, restart and log redaction. The two fixed stderr lines carry no PIN or sender data. Consumers must clear their counts on EOF or process death. These are not device or desktop tests; 9.2 remains open.

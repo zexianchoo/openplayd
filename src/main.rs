@@ -319,7 +319,8 @@ fn run_native(
 
     let mut receiver = native::Receiver::new(|pin| {
         let _ = writeln!(io::stdout(), "Pairing PIN: {pin}");
-    });
+    })
+    .with_pin_events(|event| diagnostics::stderr(Event::Pairing(event)));
     if let Some(name) = name {
         receiver = receiver.with_name(&name).map_err(|_| Event::NativeUsage)?;
     }
