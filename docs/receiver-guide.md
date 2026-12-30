@@ -105,6 +105,8 @@ cargo run --release --locked \
 
 Keep the terminal open for the PIN. Startup fails if you redirect stdout. On macOS, the terminal app needs Local Network access to announce the receiver. By default, each connection needs a new PIN.
 
+To show the terminal only while a PIN is needed, watch stderr for `openplayd: pairing: PIN shown` and `openplayd: pairing: ended`. Count overlapping prompts, hiding the terminal at zero. Clear the count on process exit or EOF. A repeat display in the same prompt doesn't increment the count. The end marker means the prompt closed, not that pairing succeeded. Never capture or log terminal stdout. Rust callers can subscribe with `with_pin_events`.
+
 A device may not list a receiver that offers no media. Only simulated senders have paired in this mode. [The Mac we tried](../COMPATIBILITY.md#temporary-probe-with-a-real-mac) needed a four-digit PIN and features that `--native` doesn't advertise.
 
 ## Persistent pairing

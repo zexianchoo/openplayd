@@ -40,6 +40,15 @@ The receiver SHALL discard stale decisions and cancel denied, expired or disconn
 - **WHEN** a provider rejects admission or an existing grant expires while paused
 - **THEN** stop the affected session, discard pending effects and emit no further output for that owner
 
+### Requirement: Report terminal prompt lifetime without secrets
+
+Native modes SHALL emit only the fixed lines `openplayd: pairing: PIN shown` and `openplayd: pairing: ended` on stderr for prompt visibility. Keep PIN digits on terminal stdout only. Expose equivalent payload-free events to Rust callers. Never include identifiers, addresses or secrets in these events.
+
+#### Scenario: Prompt closes on setup or cancellation
+- **WHEN** a connection displays a PIN, even if requested repeatedly
+- **THEN** emit one shown event for that prompt and exactly one end when setup consumes the PIN, authorization fails, the attempt times out or the connection leaves, without waiting for media teardown
+- **AND** keep independent attempts balanced and emit neither event for a connection without a prompt
+
 #### Verification
 
 Run `cargo test --locked --test control` and `cargo test --locked --test sessions` for regressions. For [9.1](../../tasks.md), run `cargo test --locked --features pairing --test pairing` and `cargo test --locked --features discovery,pairing --test native`. The first uses a deterministic clock and synthetic callbacks, the second real sockets and short real deadlines. Cover exact size and one byte over, completion just before and at timeout, two simultaneous owners, cancellation and reconnect. Assert allocation and cleanup counts and absence of canary provider data from captured logs.

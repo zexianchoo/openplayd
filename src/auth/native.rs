@@ -90,6 +90,8 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// Show this PIN before sending the reply.
     pub pin: Option<Pin>,
+    /// Successful setup spent the PIN. This does not grant media access.
+    pub pin_consumed: bool,
     /// Send this reply in plaintext, then use the channel for all later bytes.
     /// Media still has to wait for the registry to reach `Ready`.
     pub channel: Option<EncryptedTransport>,
@@ -572,13 +574,17 @@ impl Exchange {
                 controller,
                 controller_key,
             } => {
+                let paired = Reply {
+                    pin_consumed: true,
+                    ..reply(200, Some(body))
+                };
                 if let Some(trust) = &self.trust {
                     // M5 proved possession. Do not release the provider's M6
                     // acknowledgment before the private commit has succeeded.
                     trust
                         .enroll(controller, controller_key)
                         .map_err(|_| Error::Closed)?;
-                    return Ok((reply(200, Some(body)), Progress::Pending));
+                    return Ok((paired, Progress::Pending));
                 }
                 if let Some(known) = &self.known {
                     let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
@@ -589,7 +595,7 @@ impl Exchange {
                     known.push((controller.clone(), controller_key));
                 }
                 self.controller = Some((controller, controller_key));
-                (reply(200, Some(body)), Progress::Pending)
+                (paired, Progress::Pending)
             }
             PairingOutcome::Encrypt {
                 reply: body,
@@ -643,6 +649,7 @@ fn reply(status: u16, body: Option<Tlv8>) -> Reply {
         status,
         body: body.map_or_else(Vec::new, |tlv| tlv.encode()),
         pin: None,
+        pin_consumed: false,
         channel: None,
         keys: None,
         controller: None,

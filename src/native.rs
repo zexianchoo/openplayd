@@ -34,6 +34,24 @@ use crate::session::{
     ownership::{OutputGate, Ownership},
 };
 
+/// A terminal prompt's lifetime, not a grant or an authentication result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PinEvent {
+    Shown,
+    Ended,
+}
+
+type PinObserver = dyn Fn(PinEvent) + Send + Sync;
+
+// Scoped to authorization, never the longer-lived playback session.
+struct Prompt<'a>(&'a PinObserver);
+
+impl Drop for Prompt<'_> {
+    fn drop(&mut self) {
+        (self.0)(PinEvent::Ended);
+    }
+}
+
 /// One pairing identity shared by every connection of this process.
 pub struct Receiver {
     metrics: Option<Metrics>,
@@ -43,6 +61,7 @@ pub struct Receiver {
     origin: Instant,
     auth_timeout: Duration,
     show_pin: Box<dyn Fn(&str) + Send + Sync>,
+    pin_events: Option<Box<PinObserver>>,
     #[cfg(feature = "mirroring")]
     mirror: Option<crate::mirror::Outputs>,
     #[cfg(feature = "mirroring")]
@@ -91,6 +110,14 @@ impl Receiver {
         Self::with_limits(AUTH_TIMEOUT, GRANT_LIFETIME, show_pin)
     }
 
+    /// Observe prompt visibility without receiving the PIN. One Shown/Ended pair
+    /// per prompt; concurrent connections may overlap, so count active prompts.
+    /// The callback runs on connection workers and must not block or panic.
+    pub fn with_pin_events(mut self, notify: impl Fn(PinEvent) + Send + Sync + 'static) -> Self {
+        self.pin_events = Some(Box::new(notify));
+        self
+    }
+
     /// Set the exact AirPlay picker and /info name, independently of credentials.
     /// One DNS-SD label: 1–63 UTF-8 bytes, no surrounding whitespace,
     /// control characters or leading hyphen. Configure before binding.
@@ -131,6 +158,7 @@ impl Receiver {
             origin: Instant::now(),
             auth_timeout,
             show_pin: Box::new(show_pin),
+            pin_events: None,
             #[cfg(feature = "mirroring")]
             mirror: None,
             #[cfg(feature = "mirroring")]
@@ -379,6 +407,7 @@ impl Receiver {
         id: &SessionId,
     ) -> io::Result<Option<Verified>> {
         let mut attempt = None;
+        let mut prompt = None;
         loop {
             let Some(request) = control.receive(MAX_IDLE)? else {
                 return Ok(None);
@@ -403,6 +432,16 @@ impl Receiver {
             };
             if let Some(pin) = &reply.pin {
                 (self.show_pin)(pin.digits());
+                if let Some(notify) = self.pin_events.as_deref() {
+                    prompt.get_or_insert_with(|| {
+                        notify(PinEvent::Shown);
+                        Prompt(notify)
+                    });
+                }
+            }
+            if reply.pin_consumed {
+                // Setup and verification may be separated by an idle connection.
+                drop(prompt.take());
             }
             let status = match reply.status {
                 200 => Status::Ok,
