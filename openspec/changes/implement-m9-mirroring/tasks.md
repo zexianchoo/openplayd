@@ -23,6 +23,14 @@ Check with `cargo test --locked --features discovery,mirroring`.
 
 ## Evidence
 
+### iPhone mirror counters, December 30, 2026 UTC
+
+On macOS 27.3 arm64, the debug binary built with `--features direct,artwork` from the same tree as `cb60183` ran with `--metrics 127.0.0.1:<metrics-port> --mirror --bind <LAN-IP>:<port> --null-sound`. Select openplayd in the iPhone Screen Mirroring picker and pair using the terminal PIN. Only aggregate counters were collected.
+
+At 536 seconds of receiver uptime (not stream duration), the counters showed three successful and three unsuccessful pairing attempts, three mirror starts and two ends. The first session submitted 205 frames, the second added none and the third was still active. Cumulative totals: 2,511 video frames submitted, one drop reported and 7,560,960 PCM channel samples sent to the null output. The operator reported a picture but no sound. **The null output discards audio.** These samples do not establish non-silent content, speaker playback or A/V sync. The cause of the first two session endings was not established.
+
+Repeat with `--sound "MacBook Air Speakers"` instead of `--null-sound` for an audible check on this Mac. Confirm the selected speaker by listening, independently of counter movement. T9 remains open pending physical measurements.
+
 ### Physical iPhone to Mac, December 29, 2026 UTC
 
 **Pairing and visible screen: pass for this run.** Build `f81bad1` on macOS 27.3 arm64, Rust debug `--features discovery,mirroring`, FFmpeg 8.0; binary SHA-256 `8dedd29082cb30968a82b9b0b70b6e2518584285546d159181a7bfe8bd2ed4f2`. Run `openplayd --mirror --bind <LAN-IP>:<port> --null-sound` in a terminal. Select openplayd from the iPhone Screen Mirroring picker and enter the receiver PIN on the phone. No persistent trust.
